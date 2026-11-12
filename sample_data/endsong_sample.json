@@ -1,0 +1,41 @@
+[
+  {
+    "ts": "2024-03-01T10:00:00Z",
+    "master_metadata_track_name": "Starboy",
+    "master_metadata_album_artist_name": "The Weeknd",
+    "master_metadata_album_album_name": "Starboy",
+    "ms_played": 230400,
+    "spotify_track_uri": "spotify:track:7MXVkk9YM50ug0w6EHaft0"
+  },
+  {
+    "ts": "2024-03-01T10:05:00Z",
+    "master_metadata_track_name": "Blinding Lights",
+    "master_metadata_album_artist_name": "The Weeknd",
+    "master_metadata_album_album_name": "After Hours",
+    "ms_played": 200000,
+    "spotify_track_uri": "spotify:track:0VjIjW4GlUZAMYd2vXMi3b"
+  },
+  {
+    "ts": "2024-03-02T14:30:00Z",
+    "master_metadata_track_name": "Levitating",
+    "master_metadata_album_artist_name": "Dua Lipa",
+    "master_metadata_album_album_name": "Future Nostalgia",
+    "ms_played": 203000,
+    "spotify_track_uri": "spotify:track:463CkQjx2Zk1yXoBuierM9"
+  },
+  {
+    "ts": "2024-03-02T15:00:00Z",
+    "master_metadata_track_name": null,
+    "master_metadata_album_artist_name": null,
+    "episode_name": "Tech Talk Podcast",
+    "ms_played": 1800000
+  },
+  {
+    "ts": "2024-03-03T18:00:00Z",
+    "master_metadata_track_name": "Cruel Summer",
+    "master_metadata_album_artist_name": "Taylor Swift",
+    "master_metadata_album_album_name": "Lover",
+    "ms_played": 178000,
+    "spotify_track_uri": "spotify:track:1BxfuPKGuaTgP7aM0fbdwr"
+  }
+]

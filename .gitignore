@@ -1,0 +1,31 @@
+# Environments & Packages
+.venv/
+node_modules/
+.next/
+dist/
+build/
+
+# Local databases and SQLite WAL
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Credentials & Cache
+oauth.json
+browser.json
+headers_auth.json
+.spotify_cache
+.env
+.env.local
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# OS artifacts
+Thumbs.db
+[Ee]xternal/
+.DS_Store
