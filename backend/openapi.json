@@ -1,0 +1,3038 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "moosik API",
+    "description": "Local music analytics & companion platform for Spotify and YouTube Music",
+    "version": "2.0.0"
+  },
+  "paths": {
+    "/api/ingest/upload": {
+      "post": {
+        "tags": [
+          "ingest"
+        ],
+        "summary": "Upload Files",
+        "description": "Upload Spotify or Google Takeout JSON files or ZIP archives.",
+        "operationId": "upload_files_api_ingest_upload_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_files_api_ingest_upload_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/stats/summary": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "Read Summary",
+        "operationId": "read_summary_api_stats_summary_get",
+        "parameters": [
+          {
+            "name": "timeframe",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "4w, 6m, 1y, or all",
+              "default": "all",
+              "title": "Timeframe"
+            },
+            "description": "4w, 6m, 1y, or all"
+          },
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryStats"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/stats/top-artists": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "Read Top Artists",
+        "operationId": "read_top_artists_api_stats_top_artists_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "timeframe",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "all",
+              "title": "Timeframe"
+            }
+          },
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TopArtistItem"
+                  },
+                  "title": "Response Read Top Artists Api Stats Top Artists Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/stats/top-tracks": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "Read Top Tracks",
+        "operationId": "read_top_tracks_api_stats_top_tracks_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "timeframe",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "all",
+              "title": "Timeframe"
+            }
+          },
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TopTrackItem"
+                  },
+                  "title": "Response Read Top Tracks Api Stats Top Tracks Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/stats/top-genres": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "Read Top Genres",
+        "operationId": "read_top_genres_api_stats_top_genres_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "timeframe",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "all",
+              "title": "Timeframe"
+            }
+          },
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TopGenreItem"
+                  },
+                  "title": "Response Read Top Genres Api Stats Top Genres Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/stats/behavior": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "Read Behavior",
+        "operationId": "read_behavior_api_stats_behavior_get",
+        "parameters": [
+          {
+            "name": "timeframe",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "all",
+              "title": "Timeframe"
+            }
+          },
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
+            }
+          },
+          {
+            "name": "tz",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "Asia/Kolkata",
+              "title": "Tz"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BehaviorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/stats/trends": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "Read Trends",
+        "operationId": "read_trends_api_stats_trends_get",
+        "parameters": [
+          {
+            "name": "timeframe",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "all",
+              "title": "Timeframe"
+            }
+          },
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Date"
+            }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TrendItem"
+                  },
+                  "title": "Response Read Trends Api Stats Trends Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Read Settings",
+        "operationId": "read_settings_api_settings_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Update Setting",
+        "operationId": "update_setting_api_settings_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingItem"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingItem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/genre-status": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Read Genre Status",
+        "operationId": "read_genre_status_api_settings_genre_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenreSyncStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/sync-genres": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Trigger Genre Sync",
+        "operationId": "trigger_genre_sync_api_settings_sync_genres_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/ytm/status": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Get Ytm Status",
+        "operationId": "get_ytm_status_api_auth_ytm_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YTMAuthStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/ytm/device-code": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Start Ytm Device Code",
+        "operationId": "start_ytm_device_code_api_auth_ytm_device_code_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YTMDeviceCodeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/ytm/device-token": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Finish Ytm Device Token",
+        "operationId": "finish_ytm_device_token_api_auth_ytm_device_token_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/ytm/browser-headers": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Setup Ytm Browser Headers",
+        "operationId": "setup_ytm_browser_headers_api_auth_ytm_browser_headers_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrowserHeadersRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/ytm/logout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Ytm Logout",
+        "operationId": "ytm_logout_api_auth_ytm_logout_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/spotify/status": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Get Spotify Status",
+        "operationId": "get_spotify_status_api_auth_spotify_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpotifyAuthStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/spotify/login-url": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Get Spotify Login Url",
+        "operationId": "get_spotify_login_url_api_auth_spotify_login_url_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/spotify/callback": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Spotify Callback",
+        "operationId": "spotify_callback_api_auth_spotify_callback_get",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/spotify/logout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Spotify Logout",
+        "operationId": "spotify_logout_api_auth_spotify_logout_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/playlists": {
+      "get": {
+        "tags": [
+          "playlists"
+        ],
+        "summary": "List Library Playlists",
+        "operationId": "list_library_playlists_api_playlists_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/YTMPlaylistSummary"
+                  },
+                  "title": "Response List Library Playlists Api Playlists Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/playlists/{playlist_id}": {
+      "get": {
+        "tags": [
+          "playlists"
+        ],
+        "summary": "Get Playlist Detail",
+        "operationId": "get_playlist_detail_api_playlists__playlist_id__get",
+        "parameters": [
+          {
+            "name": "playlist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Playlist Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YTMPlaylistDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/playlists/{playlist_id}/dedup": {
+      "get": {
+        "tags": [
+          "playlists"
+        ],
+        "summary": "Analyze Duplicates",
+        "operationId": "analyze_duplicates_api_playlists__playlist_id__dedup_get",
+        "parameters": [
+          {
+            "name": "playlist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Playlist Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DedupAnalysisResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/playlists/cleanup": {
+      "post": {
+        "tags": [
+          "playlists"
+        ],
+        "summary": "Execute Cleanup",
+        "description": "Performs safe deduplication:\n1. Captures an immutable snapshot of current tracks in SQLite.\n2. Removes the selected set_video_ids from YouTube Music.\n3. Returns the snapshot ID for instant rollback.",
+        "operationId": "execute_cleanup_api_playlists_cleanup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CleanupExecutionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CleanupExecutionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/playlists/{playlist_id}/snapshots": {
+      "get": {
+        "tags": [
+          "playlists"
+        ],
+        "summary": "List Snapshots",
+        "operationId": "list_snapshots_api_playlists__playlist_id__snapshots_get",
+        "parameters": [
+          {
+            "name": "playlist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Playlist Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SnapshotItem"
+                  },
+                  "title": "Response List Snapshots Api Playlists  Playlist Id  Snapshots Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/playlists/snapshots/{snapshot_id}/restore": {
+      "post": {
+        "tags": [
+          "playlists"
+        ],
+        "summary": "Restore Snapshot",
+        "operationId": "restore_snapshot_api_playlists_snapshots__snapshot_id__restore_post",
+        "parameters": [
+          {
+            "name": "snapshot_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Snapshot Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/studio/generate": {
+      "post": {
+        "tags": [
+          "studio"
+        ],
+        "summary": "Generate Vibe Tracklist",
+        "operationId": "generate_vibe_tracklist_api_studio_generate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudioGenerateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioGenerateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/studio/create-playlist": {
+      "post": {
+        "tags": [
+          "studio"
+        ],
+        "summary": "Push Studio Playlist",
+        "operationId": "push_studio_playlist_api_studio_create_playlist_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePlaylistRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatePlaylistResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/transfer/spotify/playlists": {
+      "get": {
+        "tags": [
+          "transfer"
+        ],
+        "summary": "Get User Spotify Playlists",
+        "operationId": "get_user_spotify_playlists_api_transfer_spotify_playlists_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SpotifyPlaylistItem"
+                  },
+                  "type": "array",
+                  "title": "Response Get User Spotify Playlists Api Transfer Spotify Playlists Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/transfer/spotify/parse-url": {
+      "post": {
+        "tags": [
+          "transfer"
+        ],
+        "summary": "Parse Spotify Playlist Url",
+        "operationId": "parse_spotify_playlist_url_api_transfer_spotify_parse_url_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpotifyUrlRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/transfer/history/smart-presets": {
+      "get": {
+        "tags": [
+          "transfer"
+        ],
+        "summary": "Get Smart Presets",
+        "description": "Returns curated preset candidate lists from the 191k Spotify streams in SQLite.",
+        "operationId": "get_smart_presets_api_transfer_history_smart_presets_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/transfer/start": {
+      "post": {
+        "tags": [
+          "transfer"
+        ],
+        "summary": "Start Transfer Job",
+        "operationId": "start_transfer_job_api_transfer_start_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferJobResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/transfer/jobs": {
+      "get": {
+        "tags": [
+          "transfer"
+        ],
+        "summary": "List Transfer Jobs",
+        "operationId": "list_transfer_jobs_api_transfer_jobs_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TransferJobResponse"
+                  },
+                  "type": "array",
+                  "title": "Response List Transfer Jobs Api Transfer Jobs Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/transfer/jobs/{job_id}": {
+      "get": {
+        "tags": [
+          "transfer"
+        ],
+        "summary": "Get Transfer Job",
+        "operationId": "get_transfer_job_api_transfer_jobs__job_id__get",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferJobResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/": {
+      "get": {
+        "summary": "Root",
+        "operationId": "root__get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "BehaviorResponse": {
+        "properties": {
+          "hourly": {
+            "items": {
+              "$ref": "#/components/schemas/HourlyActivity"
+            },
+            "type": "array",
+            "title": "Hourly"
+          },
+          "day_of_week": {
+            "items": {
+              "$ref": "#/components/schemas/DayOfWeekActivity"
+            },
+            "type": "array",
+            "title": "Day Of Week"
+          },
+          "timezone": {
+            "type": "string",
+            "title": "Timezone"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hourly",
+          "day_of_week",
+          "timezone"
+        ],
+        "title": "BehaviorResponse"
+      },
+      "Body_upload_files_api_ingest_upload_post": {
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string",
+              "contentMediaType": "application/octet-stream"
+            },
+            "type": "array",
+            "title": "Files"
+          }
+        },
+        "type": "object",
+        "required": [
+          "files"
+        ],
+        "title": "Body_upload_files_api_ingest_upload_post"
+      },
+      "BrowserHeadersRequest": {
+        "properties": {
+          "headers_raw": {
+            "type": "string",
+            "title": "Headers Raw"
+          }
+        },
+        "type": "object",
+        "required": [
+          "headers_raw"
+        ],
+        "title": "BrowserHeadersRequest"
+      },
+      "CleanupExecutionRequest": {
+        "properties": {
+          "playlist_id": {
+            "type": "string",
+            "title": "Playlist Id"
+          },
+          "set_video_ids_to_remove": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Set Video Ids To Remove"
+          }
+        },
+        "type": "object",
+        "required": [
+          "playlist_id",
+          "set_video_ids_to_remove"
+        ],
+        "title": "CleanupExecutionRequest"
+      },
+      "CleanupExecutionResponse": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success"
+          },
+          "playlist_id": {
+            "type": "string",
+            "title": "Playlist Id"
+          },
+          "removed_count": {
+            "type": "integer",
+            "title": "Removed Count"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "title": "Snapshot Id"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "success",
+          "playlist_id",
+          "removed_count",
+          "snapshot_id",
+          "message"
+        ],
+        "title": "CleanupExecutionResponse"
+      },
+      "CreatePlaylistRequest": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "privacy_status": {
+            "type": "string",
+            "title": "Privacy Status",
+            "default": "PRIVATE"
+          },
+          "video_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Video Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "CreatePlaylistRequest"
+      },
+      "CreatePlaylistResponse": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success"
+          },
+          "playlist_id": {
+            "type": "string",
+            "title": "Playlist Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "track_count": {
+            "type": "integer",
+            "title": "Track Count"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "success",
+          "playlist_id",
+          "title",
+          "track_count",
+          "message"
+        ],
+        "title": "CreatePlaylistResponse"
+      },
+      "DayOfWeekActivity": {
+        "properties": {
+          "day_index": {
+            "type": "integer",
+            "title": "Day Index"
+          },
+          "day_name": {
+            "type": "string",
+            "title": "Day Name"
+          },
+          "plays": {
+            "type": "integer",
+            "title": "Plays"
+          },
+          "playtime_minutes": {
+            "type": "number",
+            "title": "Playtime Minutes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day_index",
+          "day_name",
+          "plays",
+          "playtime_minutes"
+        ],
+        "title": "DayOfWeekActivity"
+      },
+      "DedupAnalysisResponse": {
+        "properties": {
+          "playlist_id": {
+            "type": "string",
+            "title": "Playlist Id"
+          },
+          "playlist_title": {
+            "type": "string",
+            "title": "Playlist Title"
+          },
+          "total_tracks": {
+            "type": "integer",
+            "title": "Total Tracks"
+          },
+          "duplicate_groups_count": {
+            "type": "integer",
+            "title": "Duplicate Groups Count"
+          },
+          "removable_tracks_count": {
+            "type": "integer",
+            "title": "Removable Tracks Count"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/DedupGroup"
+            },
+            "type": "array",
+            "title": "Groups"
+          }
+        },
+        "type": "object",
+        "required": [
+          "playlist_id",
+          "playlist_title",
+          "total_tracks",
+          "duplicate_groups_count",
+          "removable_tracks_count",
+          "groups"
+        ],
+        "title": "DedupAnalysisResponse"
+      },
+      "DedupCandidate": {
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "title": "Video Id"
+          },
+          "set_video_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Video Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "artist": {
+            "type": "string",
+            "title": "Artist"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "is_official_audio": {
+            "type": "boolean",
+            "title": "Is Official Audio",
+            "default": true
+          },
+          "match_score": {
+            "type": "number",
+            "title": "Match Score",
+            "default": 100.0
+          },
+          "is_recommended_to_keep": {
+            "type": "boolean",
+            "title": "Is Recommended To Keep",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "video_id",
+          "title",
+          "artist"
+        ],
+        "title": "DedupCandidate"
+      },
+      "DedupGroup": {
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "title": "Group Id"
+          },
+          "canonical_title": {
+            "type": "string",
+            "title": "Canonical Title"
+          },
+          "canonical_artist": {
+            "type": "string",
+            "title": "Canonical Artist"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/DedupCandidate"
+            },
+            "type": "array",
+            "title": "Candidates"
+          }
+        },
+        "type": "object",
+        "required": [
+          "group_id",
+          "canonical_title",
+          "canonical_artist",
+          "candidates"
+        ],
+        "title": "DedupGroup"
+      },
+      "DeviceCodeRequest": {
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "client_secret": {
+            "type": "string",
+            "title": "Client Secret"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_id",
+          "client_secret"
+        ],
+        "title": "DeviceCodeRequest"
+      },
+      "DeviceTokenRequest": {
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "client_secret": {
+            "type": "string",
+            "title": "Client Secret"
+          },
+          "device_code": {
+            "type": "string",
+            "title": "Device Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_id",
+          "client_secret",
+          "device_code"
+        ],
+        "title": "DeviceTokenRequest"
+      },
+      "GenreSyncStatus": {
+        "properties": {
+          "total_artists": {
+            "type": "integer",
+            "title": "Total Artists"
+          },
+          "cached_artists": {
+            "type": "integer",
+            "title": "Cached Artists"
+          },
+          "pending_artists": {
+            "type": "integer",
+            "title": "Pending Artists"
+          },
+          "is_syncing": {
+            "type": "boolean",
+            "title": "Is Syncing"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total_artists",
+          "cached_artists",
+          "pending_artists",
+          "is_syncing"
+        ],
+        "title": "GenreSyncStatus"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HourlyActivity": {
+        "properties": {
+          "hour": {
+            "type": "integer",
+            "title": "Hour"
+          },
+          "plays": {
+            "type": "integer",
+            "title": "Plays"
+          },
+          "playtime_minutes": {
+            "type": "number",
+            "title": "Playtime Minutes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hour",
+          "plays",
+          "playtime_minutes"
+        ],
+        "title": "HourlyActivity"
+      },
+      "IngestResponse": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success"
+          },
+          "imported_streams": {
+            "type": "integer",
+            "title": "Imported Streams"
+          },
+          "skipped_duplicates": {
+            "type": "integer",
+            "title": "Skipped Duplicates"
+          },
+          "spotify_streams": {
+            "type": "integer",
+            "title": "Spotify Streams"
+          },
+          "youtube_streams": {
+            "type": "integer",
+            "title": "Youtube Streams"
+          },
+          "total_in_db": {
+            "type": "integer",
+            "title": "Total In Db"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "success",
+          "imported_streams",
+          "skipped_duplicates",
+          "spotify_streams",
+          "youtube_streams",
+          "total_in_db",
+          "message"
+        ],
+        "title": "IngestResponse"
+      },
+      "SettingItem": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "value"
+        ],
+        "title": "SettingItem"
+      },
+      "SettingsResponse": {
+        "properties": {
+          "settings": {
+            "items": {
+              "$ref": "#/components/schemas/SettingItem"
+            },
+            "type": "array",
+            "title": "Settings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "settings"
+        ],
+        "title": "SettingsResponse"
+      },
+      "SnapshotItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "playlist_id": {
+            "type": "string",
+            "title": "Playlist Id"
+          },
+          "playlist_title": {
+            "type": "string",
+            "title": "Playlist Title"
+          },
+          "action_type": {
+            "type": "string",
+            "title": "Action Type"
+          },
+          "track_count": {
+            "type": "integer",
+            "title": "Track Count"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "restored_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restored At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "playlist_id",
+          "playlist_title",
+          "action_type",
+          "track_count",
+          "created_at"
+        ],
+        "title": "SnapshotItem"
+      },
+      "SpotifyAuthStatus": {
+        "properties": {
+          "is_authenticated": {
+            "type": "boolean",
+            "title": "Is Authenticated"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "total_playlists": {
+            "type": "integer",
+            "title": "Total Playlists",
+            "default": 0
+          },
+          "total_liked_tracks": {
+            "type": "integer",
+            "title": "Total Liked Tracks",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "is_authenticated"
+        ],
+        "title": "SpotifyAuthStatus"
+      },
+      "SpotifyPlaylistItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "track_count": {
+            "type": "integer",
+            "title": "Track Count"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          },
+          "owner": {
+            "type": "string",
+            "title": "Owner"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "track_count",
+          "owner"
+        ],
+        "title": "SpotifyPlaylistItem"
+      },
+      "SpotifyUrlRequest": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "title": "SpotifyUrlRequest"
+      },
+      "StudioGenerateRequest": {
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "title": "Prompt"
+          },
+          "track_count": {
+            "type": "integer",
+            "title": "Track Count",
+            "default": 25
+          },
+          "seed_genres": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Seed Genres"
+          },
+          "include_ytm_search": {
+            "type": "boolean",
+            "title": "Include Ytm Search",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "prompt"
+        ],
+        "title": "StudioGenerateRequest"
+      },
+      "StudioGenerateResponse": {
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "title": "Prompt"
+          },
+          "generated_tracks_count": {
+            "type": "integer",
+            "title": "Generated Tracks Count"
+          },
+          "recommendations": {
+            "items": {
+              "$ref": "#/components/schemas/StudioTrackRecommendation"
+            },
+            "type": "array",
+            "title": "Recommendations"
+          }
+        },
+        "type": "object",
+        "required": [
+          "prompt",
+          "generated_tracks_count",
+          "recommendations"
+        ],
+        "title": "StudioGenerateResponse"
+      },
+      "StudioTrackRecommendation": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "artist": {
+            "type": "string",
+            "title": "Artist"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "matched_video_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Video Id"
+          },
+          "matched_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Title"
+          },
+          "matched_artist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Artist"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Url"
+          },
+          "confidence_score": {
+            "type": "number",
+            "title": "Confidence Score",
+            "default": 0.0
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "artist",
+          "reason"
+        ],
+        "title": "StudioTrackRecommendation"
+      },
+      "SummaryStats": {
+        "properties": {
+          "total_playtime_ms": {
+            "type": "integer",
+            "title": "Total Playtime Ms"
+          },
+          "total_playtime_minutes": {
+            "type": "number",
+            "title": "Total Playtime Minutes"
+          },
+          "total_playtime_hours": {
+            "type": "number",
+            "title": "Total Playtime Hours"
+          },
+          "total_plays": {
+            "type": "integer",
+            "title": "Total Plays"
+          },
+          "total_streams": {
+            "type": "integer",
+            "title": "Total Streams"
+          },
+          "unique_artists": {
+            "type": "integer",
+            "title": "Unique Artists"
+          },
+          "unique_tracks": {
+            "type": "integer",
+            "title": "Unique Tracks"
+          },
+          "spotify_plays": {
+            "type": "integer",
+            "title": "Spotify Plays"
+          },
+          "youtube_plays": {
+            "type": "integer",
+            "title": "Youtube Plays"
+          },
+          "spotify_hours": {
+            "type": "number",
+            "title": "Spotify Hours"
+          },
+          "youtube_hours": {
+            "type": "number",
+            "title": "Youtube Hours"
+          },
+          "spotify_percent": {
+            "type": "number",
+            "title": "Spotify Percent"
+          },
+          "youtube_percent": {
+            "type": "number",
+            "title": "Youtube Percent"
+          },
+          "earliest_stream": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earliest Stream"
+          },
+          "latest_stream": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Stream"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total_playtime_ms",
+          "total_playtime_minutes",
+          "total_playtime_hours",
+          "total_plays",
+          "total_streams",
+          "unique_artists",
+          "unique_tracks",
+          "spotify_plays",
+          "youtube_plays",
+          "spotify_hours",
+          "youtube_hours",
+          "spotify_percent",
+          "youtube_percent"
+        ],
+        "title": "SummaryStats"
+      },
+      "TopArtistItem": {
+        "properties": {
+          "artist": {
+            "type": "string",
+            "title": "Artist"
+          },
+          "play_count": {
+            "type": "integer",
+            "title": "Play Count"
+          },
+          "total_ms": {
+            "type": "integer",
+            "title": "Total Ms"
+          },
+          "total_minutes": {
+            "type": "number",
+            "title": "Total Minutes"
+          },
+          "total_hours": {
+            "type": "number",
+            "title": "Total Hours"
+          },
+          "spotify_plays": {
+            "type": "integer",
+            "title": "Spotify Plays"
+          },
+          "youtube_plays": {
+            "type": "integer",
+            "title": "Youtube Plays"
+          },
+          "genres": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Genres"
+          }
+        },
+        "type": "object",
+        "required": [
+          "artist",
+          "play_count",
+          "total_ms",
+          "total_minutes",
+          "total_hours",
+          "spotify_plays",
+          "youtube_plays"
+        ],
+        "title": "TopArtistItem"
+      },
+      "TopGenreItem": {
+        "properties": {
+          "genre": {
+            "type": "string",
+            "title": "Genre"
+          },
+          "artist_count": {
+            "type": "integer",
+            "title": "Artist Count"
+          },
+          "play_count": {
+            "type": "integer",
+            "title": "Play Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "genre",
+          "artist_count",
+          "play_count"
+        ],
+        "title": "TopGenreItem"
+      },
+      "TopTrackItem": {
+        "properties": {
+          "track": {
+            "type": "string",
+            "title": "Track"
+          },
+          "artist": {
+            "type": "string",
+            "title": "Artist"
+          },
+          "play_count": {
+            "type": "integer",
+            "title": "Play Count"
+          },
+          "total_ms": {
+            "type": "integer",
+            "title": "Total Ms"
+          },
+          "total_minutes": {
+            "type": "number",
+            "title": "Total Minutes"
+          },
+          "total_hours": {
+            "type": "number",
+            "title": "Total Hours"
+          },
+          "spotify_plays": {
+            "type": "integer",
+            "title": "Spotify Plays"
+          },
+          "youtube_plays": {
+            "type": "integer",
+            "title": "Youtube Plays"
+          }
+        },
+        "type": "object",
+        "required": [
+          "track",
+          "artist",
+          "play_count",
+          "total_ms",
+          "total_minutes",
+          "total_hours",
+          "spotify_plays",
+          "youtube_plays"
+        ],
+        "title": "TopTrackItem"
+      },
+      "TransferJobResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "source_name": {
+            "type": "string",
+            "title": "Source Name"
+          },
+          "target_playlist_title": {
+            "type": "string",
+            "title": "Target Playlist Title"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "total_tracks": {
+            "type": "integer",
+            "title": "Total Tracks"
+          },
+          "processed_tracks": {
+            "type": "integer",
+            "title": "Processed Tracks"
+          },
+          "matched_tracks": {
+            "type": "integer",
+            "title": "Matched Tracks"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "source",
+          "source_name",
+          "target_playlist_title",
+          "status",
+          "total_tracks",
+          "processed_tracks",
+          "matched_tracks",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "TransferJobResponse"
+      },
+      "TransferStartRequest": {
+        "properties": {
+          "source_type": {
+            "type": "string",
+            "title": "Source Type"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          },
+          "source_name": {
+            "type": "string",
+            "title": "Source Name"
+          },
+          "target_playlist_title": {
+            "type": "string",
+            "title": "Target Playlist Title"
+          },
+          "privacy_status": {
+            "type": "string",
+            "title": "Privacy Status",
+            "default": "PRIVATE"
+          },
+          "limit_tracks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Tracks"
+          },
+          "filter_min_plays": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Min Plays",
+            "default": 1
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_type",
+          "source_name",
+          "target_playlist_title"
+        ],
+        "title": "TransferStartRequest"
+      },
+      "TrendItem": {
+        "properties": {
+          "period": {
+            "type": "string",
+            "title": "Period"
+          },
+          "spotify_hours": {
+            "type": "number",
+            "title": "Spotify Hours"
+          },
+          "youtube_hours": {
+            "type": "number",
+            "title": "Youtube Hours"
+          },
+          "total_hours": {
+            "type": "number",
+            "title": "Total Hours"
+          },
+          "spotify_plays": {
+            "type": "integer",
+            "title": "Spotify Plays"
+          },
+          "youtube_plays": {
+            "type": "integer",
+            "title": "Youtube Plays"
+          }
+        },
+        "type": "object",
+        "required": [
+          "period",
+          "spotify_hours",
+          "youtube_hours",
+          "total_hours",
+          "spotify_plays",
+          "youtube_plays"
+        ],
+        "title": "TrendItem"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "YTMAuthStatus": {
+        "properties": {
+          "is_authenticated": {
+            "type": "boolean",
+            "title": "Is Authenticated"
+          },
+          "auth_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Type"
+          },
+          "account_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Name"
+          },
+          "channel_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Id"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "is_authenticated"
+        ],
+        "title": "YTMAuthStatus"
+      },
+      "YTMDeviceCodeResponse": {
+        "properties": {
+          "device_code": {
+            "type": "string",
+            "title": "Device Code"
+          },
+          "user_code": {
+            "type": "string",
+            "title": "User Code"
+          },
+          "verification_url": {
+            "type": "string",
+            "title": "Verification Url"
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In"
+          },
+          "interval": {
+            "type": "integer",
+            "title": "Interval"
+          }
+        },
+        "type": "object",
+        "required": [
+          "device_code",
+          "user_code",
+          "verification_url",
+          "expires_in",
+          "interval"
+        ],
+        "title": "YTMDeviceCodeResponse"
+      },
+      "YTMPlaylistDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "privacy": {
+            "type": "string",
+            "title": "Privacy"
+          },
+          "track_count": {
+            "type": "integer",
+            "title": "Track Count"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Url"
+          },
+          "tracks": {
+            "items": {
+              "$ref": "#/components/schemas/YTMTrackItem"
+            },
+            "type": "array",
+            "title": "Tracks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "privacy",
+          "track_count"
+        ],
+        "title": "YTMPlaylistDetail"
+      },
+      "YTMPlaylistSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "track_count": {
+            "type": "integer",
+            "title": "Track Count"
+          },
+          "privacy": {
+            "type": "string",
+            "title": "Privacy"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "track_count",
+          "privacy"
+        ],
+        "title": "YTMPlaylistSummary"
+      },
+      "YTMTrackItem": {
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "title": "Video Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "artist": {
+            "type": "string",
+            "title": "Artist"
+          },
+          "album": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Album"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "set_video_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Video Id"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Url"
+          },
+          "is_explicit": {
+            "type": "boolean",
+            "title": "Is Explicit",
+            "default": false
+          },
+          "is_available": {
+            "type": "boolean",
+            "title": "Is Available",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "video_id",
+          "title",
+          "artist"
+        ],
+        "title": "YTMTrackItem"
+      }
+    }
+  }
+}
