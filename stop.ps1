@@ -51,6 +51,15 @@ try {
     }
 } catch {}
 
+# Kill any background supervisor powershell running run.ps1
+try {
+    Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue | Where-Object {
+        $_.ProcessId -ne $currentPid -and $_.CommandLine -and $_.CommandLine -like "*run.ps1*"
+    } | ForEach-Object {
+        Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+} catch {}
+
 if (-not $Quiet) {
     Write-Host "moosik stopped cleanly." -ForegroundColor Green
 }
