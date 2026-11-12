@@ -75,7 +75,7 @@ function Open-MoosikBrowser {
 if ($Interactive) {
     Write-Host "[1/4] Checking ports 8000 & 3000..." -ForegroundColor Yellow
 }
-& "$PSScriptRoot\stop.ps1" -Quiet
+& "$PSScriptRoot\stop.ps1" -Quiet | Out-Null
 
 # 2. Launch FastAPI Backend (Port 8000)
 if ($Interactive) {
@@ -83,7 +83,7 @@ if ($Interactive) {
 }
 $pyExe = "$PSScriptRoot\backend\.venv\Scripts\python.exe"
 $backendProc = Start-Process $pyExe `
-    -ArgumentList "-m uvicorn --app-dir `"$PSScriptRoot\backend`" app.main:app --host 127.0.0.1 --port 8000" `
+    -ArgumentList "`"$PSScriptRoot\backend\serve.py`"" `
     -WorkingDirectory "$PSScriptRoot\backend" `
     -WindowStyle Hidden `
     -PassThru
@@ -180,7 +180,7 @@ if ($Interactive) {
         }
     } finally {
         Write-Host "`nShutting down moosik..." -ForegroundColor Cyan
-        & "$PSScriptRoot\stop.ps1" -Quiet
+        & "$PSScriptRoot\stop.ps1" -Quiet | Out-Null
         Write-Host "moosik stopped cleanly." -ForegroundColor Green
         Start-Sleep -Milliseconds 500
     }

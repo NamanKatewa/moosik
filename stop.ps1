@@ -1,4 +1,4 @@
-# Stop moosik Services
+﻿# Stop moosik Services
 param([switch]$Quiet)
 
 if (-not $Quiet) {
@@ -54,4 +54,3 @@ try {
 if (-not $Quiet) {
     Write-Host "moosik stopped cleanly." -ForegroundColor Green
 }
-exit 0
