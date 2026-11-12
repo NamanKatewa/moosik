@@ -62,7 +62,7 @@ function Open-MoosikBrowser {
         if ($Interactive) {
             Write-Host "  Opening in Zen Browser ($zenExe)..." -ForegroundColor Cyan
         }
-        Start-Process -FilePath $zenExe -ArgumentList @("-new-window", $Url)
+        Start-Process -FilePath $zenExe -ArgumentList @("-new-tab", $Url)
     } else {
         if ($Interactive) {
             Write-Host "  Opening in default browser..." -ForegroundColor Yellow
