@@ -92,8 +92,9 @@ $backendProc = Start-Process $pyExe `
 if ($Interactive) {
     Write-Host "[3/4] Starting Next.js frontend on port 3000..." -ForegroundColor Yellow
 }
-$frontendProc = Start-Process "cmd.exe" `
-    -ArgumentList "/c npm run start" `
+$nextBin = "$PSScriptRoot\frontend\node_modules\next\dist\bin\next"
+$frontendProc = Start-Process "node" `
+    -ArgumentList "`"$nextBin`" start -p 3000" `
     -WorkingDirectory "$PSScriptRoot\frontend" `
     -WindowStyle Hidden `
     -PassThru
@@ -183,15 +184,5 @@ if ($Interactive) {
         & "$PSScriptRoot\stop.ps1" -Quiet | Out-Null
         Write-Host "moosik stopped cleanly." -ForegroundColor Green
         Start-Sleep -Milliseconds 500
-    }
-}
-
-# Background supervisor loop when run non-interactively (e.g. Start Menu / Moosik.vbs)
-if (-not $Interactive) {
-    while ($true) {
-        if ($backendProc.HasExited -or $frontendProc.HasExited) {
-            break
-        }
-        Start-Sleep -Seconds 2
     }
 }
