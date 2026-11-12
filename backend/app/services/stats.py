@@ -1,6 +1,7 @@
 import datetime
 import json
-from typing import Dict, List, Optional, Tuple
+import logging
+from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import case, distinct, func, text
 from sqlalchemy.orm import Session
 from ..config import DEFAULT_TIMEZONE
@@ -17,12 +18,20 @@ from ..models import (
     TrendItem,
 )
 
+logger = logging.getLogger("moosik.stats")
 DAYS_OF_WEEK = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+
+# Fast in-memory query cache for instant dashboard loads
+_STATS_CACHE: Dict[str, Any] = {}
+
+def invalidate_stats_cache():
+    """Clear in-memory cache when new data is ingested."""
+    _STATS_CACHE.clear()
+    logger.info("Cleared moosik stats in-memory cache.")
 
 
 def get_timezone_modifier(tz_name: str) -> str:
     """Return SQLite datetime modifier string for timezone offset."""
-    # Default is Asia/Kolkata (+05:30)
     if "kolkata" in tz_name.lower() or "calcutta" in tz_name.lower() or "ist" in tz_name.lower():
         return "+5 hours', '+30 minutes"
     return "+0 hours"
@@ -52,6 +61,10 @@ def get_summary_stats(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
 ) -> SummaryStats:
+    cache_key = f"summary:{timeframe}:{start_date}:{end_date}"
+    if cache_key in _STATS_CACHE:
+        return _STATS_CACHE[cache_key]
+
     start_dt, end_dt = build_date_filter(timeframe, start_date, end_date)
     query = db.query(Stream)
     if start_dt:
@@ -59,9 +72,27 @@ def get_summary_stats(
     if end_dt:
         query = query.filter(Stream.played_at <= end_dt)
 
-    total_streams = query.count()
+    # Single-pass unified aggregation query (avoids redundant count query)
+    stats = (
+        query.with_entities(
+            func.count(Stream.id).label("total_streams"),
+            func.sum(Stream.duration_ms).label("total_ms"),
+            func.count(distinct(Stream.artist_clean)).label("unique_artists"),
+            func.count(distinct(Stream.track_clean)).label("unique_tracks"),
+            func.min(Stream.played_at).label("earliest"),
+            func.max(Stream.played_at).label("latest"),
+            func.sum(case((Stream.is_qualified_play == True, 1), else_=0)).label("qualified_plays"),
+            func.sum(case((Stream.platform == "spotify", 1), else_=0)).label("spotify_plays"),
+            func.sum(case((Stream.platform == "youtube_music", 1), else_=0)).label("yt_plays"),
+            func.sum(case((Stream.platform == "spotify", Stream.duration_ms), else_=0)).label("spotify_ms"),
+            func.sum(case((Stream.platform == "youtube_music", Stream.duration_ms), else_=0)).label("yt_ms"),
+        )
+        .first()
+    )
+
+    total_streams = stats.total_streams or 0
     if total_streams == 0:
-        return SummaryStats(
+        res = SummaryStats(
             total_playtime_ms=0,
             total_playtime_minutes=0.0,
             total_playtime_hours=0.0,
@@ -78,23 +109,8 @@ def get_summary_stats(
             earliest_stream=None,
             latest_stream=None,
         )
-
-    # Aggregations
-    stats = (
-        query.with_entities(
-            func.sum(Stream.duration_ms).label("total_ms"),
-            func.count(distinct(Stream.artist_clean)).label("unique_artists"),
-            func.count(distinct(Stream.track_clean)).label("unique_tracks"),
-            func.min(Stream.played_at).label("earliest"),
-            func.max(Stream.played_at).label("latest"),
-            func.sum(case((Stream.is_qualified_play == True, 1), else_=0)).label("qualified_plays"),
-            func.sum(case((Stream.platform == "spotify", 1), else_=0)).label("spotify_plays"),
-            func.sum(case((Stream.platform == "youtube_music", 1), else_=0)).label("yt_plays"),
-            func.sum(case((Stream.platform == "spotify", Stream.duration_ms), else_=0)).label("spotify_ms"),
-            func.sum(case((Stream.platform == "youtube_music", Stream.duration_ms), else_=0)).label("yt_ms"),
-        )
-        .first()
-    )
+        _STATS_CACHE[cache_key] = res
+        return res
 
     total_ms = stats.total_ms or 0
     total_minutes = round(total_ms / 60000.0, 1)
@@ -105,7 +121,7 @@ def get_summary_stats(
     spotify_pct = round((spotify_hours / total_hours * 100.0), 1) if total_hours > 0 else 0.0
     yt_pct = round((yt_hours / total_hours * 100.0), 1) if total_hours > 0 else 0.0
 
-    return SummaryStats(
+    res = SummaryStats(
         total_playtime_ms=total_ms,
         total_playtime_minutes=total_minutes,
         total_playtime_hours=total_hours,
@@ -122,6 +138,8 @@ def get_summary_stats(
         earliest_stream=stats.earliest,
         latest_stream=stats.latest,
     )
+    _STATS_CACHE[cache_key] = res
+    return res
 
 
 def get_top_artists(
@@ -131,6 +149,10 @@ def get_top_artists(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
 ) -> List[TopArtistItem]:
+    cache_key = f"artists:{timeframe}:{limit}:{start_date}:{end_date}"
+    if cache_key in _STATS_CACHE:
+        return _STATS_CACHE[cache_key]
+
     start_dt, end_dt = build_date_filter(timeframe, start_date, end_date)
     query = db.query(Stream)
     if start_dt:
@@ -178,6 +200,7 @@ def get_top_artists(
                 genres=genre_map.get(r[0], []),
             )
         )
+    _STATS_CACHE[cache_key] = items
     return items
 
 
@@ -188,6 +211,10 @@ def get_top_tracks(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
 ) -> List[TopTrackItem]:
+    cache_key = f"tracks:{timeframe}:{limit}:{start_date}:{end_date}"
+    if cache_key in _STATS_CACHE:
+        return _STATS_CACHE[cache_key]
+
     start_dt, end_dt = build_date_filter(timeframe, start_date, end_date)
     query = db.query(Stream)
     if start_dt:
@@ -225,6 +252,7 @@ def get_top_tracks(
                 youtube_plays=r.yt_plays or 0,
             )
         )
+    _STATS_CACHE[cache_key] = items
     return items
 
 
@@ -235,6 +263,10 @@ def get_top_genres(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
 ) -> List[TopGenreItem]:
+    cache_key = f"genres:{timeframe}:{limit}:{start_date}:{end_date}"
+    if cache_key in _STATS_CACHE:
+        return _STATS_CACHE[cache_key]
+
     start_dt, end_dt = build_date_filter(timeframe, start_date, end_date)
     query = db.query(Stream)
     if start_dt:
@@ -271,7 +303,7 @@ def get_top_genres(
                 pass
 
     sorted_genres = sorted(genre_plays.items(), key=lambda x: x[1], reverse=True)[:limit]
-    return [
+    res = [
         TopGenreItem(
             genre=g,
             play_count=count,
@@ -279,6 +311,8 @@ def get_top_genres(
         )
         for g, count in sorted_genres
     ]
+    _STATS_CACHE[cache_key] = res
+    return res
 
 
 def get_behavior_stats(
@@ -288,6 +322,10 @@ def get_behavior_stats(
     end_date: Optional[str] = None,
     tz_name: str = DEFAULT_TIMEZONE,
 ) -> Tuple[List[HourlyActivity], List[DayOfWeekActivity]]:
+    cache_key = f"behavior:{timeframe}:{tz_name}:{start_date}:{end_date}"
+    if cache_key in _STATS_CACHE:
+        return _STATS_CACHE[cache_key]
+
     start_dt, end_dt = build_date_filter(timeframe, start_date, end_date)
     mod = get_timezone_modifier(tz_name)
 
@@ -316,8 +354,7 @@ def get_behavior_stats(
         for h in range(24)
     ]
 
-    # Day of week: strftime('%w', datetime(played_at, '+5 hours', '+30 minutes'))
-    # 0 = Sunday, 1 = Monday, ..., 6 = Saturday
+    # Day of week
     day_sql = f"strftime('%w', datetime(played_at, '{mod}'))"
     day_query = db.query(
         text(f"{day_sql} as d"),
@@ -333,7 +370,6 @@ def get_behavior_stats(
     day_rows = day_query.group_by(text("d")).all()
     day_map = {int(r[0]): (r[1], round((r[2] or 0) / 60000.0, 1)) for r in day_rows if r[0] is not None}
 
-    # Map to Monday (index 0) to Sunday (index 6) for standard charts
     ordered_days = [
         (1, "Monday"),
         (2, "Tuesday"),
@@ -354,7 +390,9 @@ def get_behavior_stats(
         for idx, (sqlite_idx, name) in enumerate(ordered_days)
     ]
 
-    return hourly, day_of_week
+    res = (hourly, day_of_week)
+    _STATS_CACHE[cache_key] = res
+    return res
 
 
 def get_platform_trends(
@@ -363,6 +401,10 @@ def get_platform_trends(
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
 ) -> List[TrendItem]:
+    cache_key = f"trends:{timeframe}:{start_date}:{end_date}"
+    if cache_key in _STATS_CACHE:
+        return _STATS_CACHE[cache_key]
+
     start_dt, end_dt = build_date_filter(timeframe, start_date, end_date)
     period_sql = "strftime('%Y-%m', played_at)"
 
@@ -397,4 +439,5 @@ def get_platform_trends(
                 youtube_plays=r[4] or 0,
             )
         )
+    _STATS_CACHE[cache_key] = trends
     return trends
