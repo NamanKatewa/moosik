@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowLeftRight, Disc, ListMusic, Radio, Sliders, Sparkles, UploadCloud } from "lucide-react";
+import { ArrowLeftRight, Award, Disc, ListMusic, Radio, Sliders, Sparkles, UploadCloud } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export default function Navbar() {
@@ -10,6 +10,7 @@ export default function Navbar() {
 
   const navItems = [
     { label: "Dashboard", href: "/", icon: Disc },
+    { label: "Wrapped", href: "/wrapped", icon: Award },
     { label: "Playlists & Clean", href: "/playlists", icon: ListMusic },
     { label: "AI Studio", href: "/studio", icon: Sparkles },
     { label: "Spotify Sync", href: "/transfer", icon: ArrowLeftRight },

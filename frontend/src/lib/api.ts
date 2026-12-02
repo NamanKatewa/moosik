@@ -277,3 +277,284 @@ export async function getTransferJobs(): Promise<TransferJobResponse[]> {
 export async function getTransferJob(job_id: string): Promise<TransferJobResponse> {
   return fetchJson<TransferJobResponse>(`/api/transfer/jobs/${encodeURIComponent(job_id)}`);
 }
+
+export interface WrappedFreshness {
+  year: number;
+  total_streams: number;
+  qualified_plays: number;
+  total_minutes: number;
+  total_hours: number;
+  unique_tracks: number;
+  unique_artists: number;
+  spotify_plays: number;
+  youtube_plays: number;
+  spotify_hours: number;
+  youtube_hours: number;
+  earliest_play?: string;
+  latest_play?: string;
+  missing_days_to_reference: number;
+  missing_days_to_wrapped_cutoff: number;
+  reference_date_label: string;
+  is_partial_year: boolean;
+  gap_note?: string;
+  enriched_tracks_count: number;
+  total_top_tracks_considered: number;
+}
+
+export interface WrappedIntroTrack {
+  track: string;
+  artist: string;
+  album?: string;
+  platform: string;
+  played_at: string;
+  artwork_url?: string;
+  preview_url?: string;
+  release_year?: number;
+}
+
+export interface WrappedSongJourneyItem {
+  rank: number;
+  track: string;
+  artist: string;
+  album?: string;
+  play_count: number;
+  total_minutes: number;
+  spotify_plays: number;
+  youtube_plays: number;
+  first_discovered_at?: string;
+  peak_month?: string;
+  peak_month_plays: number;
+  release_year?: number;
+  artwork_url?: string;
+  preview_url?: string;
+}
+
+export interface WrappedQuizOption {
+  track: string;
+  artist: string;
+  artwork_url?: string;
+  preview_url?: string;
+  play_count: number;
+}
+
+export interface WrappedTopSongQuiz {
+  options: WrappedQuizOption[];
+  winner_track: string;
+  winner_artist: string;
+}
+
+export interface WrappedArtistCard {
+  rank: number;
+  artist: string;
+  play_count: number;
+  total_minutes: number;
+  total_hours: number;
+  spotify_plays: number;
+  youtube_plays: number;
+  active_days: number;
+  distinct_tracks: number;
+  first_streamed_at?: string;
+  signature_track?: string;
+  signature_track_plays: number;
+  listening_power: number;
+  genres: string[];
+  artwork_url?: string;
+}
+
+export interface WrappedSprintMonthPoint {
+  month: string;
+  month_num: number;
+  ranks: Record<string, number>;
+  cumulative_minutes: Record<string, number>;
+  monthly_plays: Record<string, number>;
+}
+
+export interface WrappedArtistSprint {
+  artists: string[];
+  timeline: WrappedSprintMonthPoint[];
+}
+
+export interface WrappedGenreCard {
+  rank: number;
+  genre: string;
+  play_count: number;
+  artist_count: number;
+  share_percent: number;
+  sample_artist?: string;
+  sample_track?: string;
+  sample_preview_url?: string;
+  sample_artwork_url?: string;
+}
+
+export interface WrappedAlbumItem {
+  rank: number;
+  album: string;
+  artist: string;
+  play_count: number;
+  total_minutes: number;
+  spotify_plays: number;
+  youtube_plays: number;
+  release_year?: number;
+  artwork_url?: string;
+}
+
+export interface WrappedEraBucket {
+  decade: string;
+  plays: number;
+  percent: number;
+}
+
+export interface WrappedListeningAge {
+  listening_age: number;
+  weighted_release_year: number;
+  previous_year?: number;
+  previous_year_age?: number;
+  age_delta?: number;
+  era_label: string;
+  sample_size_plays: number;
+  oldest_standout?: string;
+  newest_standout?: string;
+  decades: WrappedEraBucket[];
+}
+
+export interface WrappedAIPersona {
+  source: string;
+  sound_status_title: string;
+  sound_status_tagline: string;
+  sound_status_description: string;
+  sound_status_proofs: string[];
+  listening_place_title: string;
+  listening_place_scene: string;
+  listening_place_why: string;
+  club_name: string;
+  club_role: string;
+  club_description: string;
+  year_headline: string;
+  generated_at?: string;
+}
+
+export interface WrappedStandoutDay {
+  label: string;
+  date_str: string;
+  plays: number;
+  minutes: number;
+  unique_tracks: number;
+  top_track: string;
+  top_artist: string;
+  detail: string;
+}
+
+export interface WrappedReceiptTrack {
+  rank: number;
+  track: string;
+  artist: string;
+  play_count: number;
+  total_minutes: number;
+  platform_tag: string;
+}
+
+export interface WrappedReceiptArtist {
+  rank: number;
+  artist: string;
+  play_count: number;
+  total_minutes: number;
+}
+
+export interface WrappedReceiptMonth {
+  month: string;
+  plays: number;
+  total_minutes: number;
+  top_artist?: string;
+  top_track?: string;
+}
+
+export interface WrappedReceiptData {
+  top_tracks: WrappedReceiptTrack[];
+  top_artists: WrappedReceiptArtist[];
+  top_albums: WrappedAlbumItem[];
+  monthly: WrappedReceiptMonth[];
+}
+
+export interface WrappedTimeMachineYear {
+  year: number;
+  total_streams: number;
+  qualified_plays: number;
+  total_hours: number;
+  spotify_plays: number;
+  youtube_plays: number;
+  top_artist?: string;
+  top_track?: string;
+  top_genre?: string;
+  is_partial: boolean;
+  gap_note?: string;
+}
+
+export interface WrappedResponse {
+  year: number;
+  available_years: number[];
+  freshness: WrappedFreshness;
+  intro_track?: WrappedIntroTrack;
+  top_song_quiz: WrappedTopSongQuiz;
+  top_songs_journey: WrappedSongJourneyItem[];
+  top_artists: WrappedArtistCard[];
+  artist_sprint: WrappedArtistSprint;
+  top_genres: WrappedGenreCard[];
+  top_albums: WrappedAlbumItem[];
+  listening_age?: WrappedListeningAge;
+  ai_persona: WrappedAIPersona;
+  standout_days: WrappedStandoutDay[];
+  receipts: WrappedReceiptData;
+  time_machine: WrappedTimeMachineYear[];
+}
+
+export interface WrappedEnrichResponse {
+  year: number;
+  tracks_enriched: number;
+  genres_enriched: number;
+  ai_generated: boolean;
+  message: string;
+}
+
+export interface WrappedExportResponse {
+  success: boolean;
+  playlist_id: string;
+  title: string;
+  matched_count: number;
+  total_requested: number;
+  message: string;
+}
+
+// --- Wrapped Endpoints ---
+
+export async function getWrappedReport(year?: number, refresh: boolean = false): Promise<WrappedResponse> {
+  const params = new URLSearchParams();
+  if (year) params.set("year", String(year));
+  if (refresh) params.set("refresh", "true");
+  const qs = params.toString();
+  return fetchJson<WrappedResponse>(`/api/wrapped${qs ? `?${qs}` : ""}`);
+}
+
+export async function enrichWrappedYear(year: number, with_ai: boolean = true): Promise<WrappedEnrichResponse> {
+  return fetchJson<WrappedEnrichResponse>(`/api/wrapped/enrich?year=${year}&with_ai=${with_ai}`, {
+    method: "POST",
+  });
+}
+
+export async function generateWrappedAi(year: number): Promise<WrappedAIPersona> {
+  return fetchJson<WrappedAIPersona>(`/api/wrapped/ai?year=${year}`, {
+    method: "POST",
+  });
+}
+
+export async function exportWrappedPlaylist(
+  year: number,
+  title?: string,
+  limit: number = 25,
+  privacy_status: string = "PRIVATE"
+): Promise<WrappedExportResponse> {
+  return fetchJson<WrappedExportResponse>("/api/wrapped/export-playlist", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ year, title, limit, privacy_status }),
+  });
+}
