@@ -13,6 +13,7 @@ from ..parsers.youtube import parse_youtube_json
 from ..services.db_ops import bulk_insert_streams, get_existing_stream_ids
 from ..services.musicbrainz import sync_genres_worker
 from ..services.stats import invalidate_stats_cache
+from ..services.wrapped import invalidate_wrapped_cache
 
 router = APIRouter(prefix="/api/ingest", tags=["ingest"])
 
@@ -140,6 +141,7 @@ async def upload_files(
     if new_streams:
         bulk_insert_streams(db, new_streams, chunk_size=1000)
         invalidate_stats_cache()
+        invalidate_wrapped_cache()
 
         # Trigger background MusicBrainz genre sync for newly imported artists
         background_tasks.add_task(sync_genres_worker, 50)

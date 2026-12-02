@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from .database import init_db
-from .routers import auth, ingest, playlists, settings, stats, studio, transfer
+from .routers import auth, ingest, playlists, settings, stats, studio, transfer, wrapped
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -40,6 +40,7 @@ app.include_router(auth.router)
 app.include_router(playlists.router)
 app.include_router(studio.router)
 app.include_router(transfer.router)
+app.include_router(wrapped.router)
 
 @app.get("/")
 def root():

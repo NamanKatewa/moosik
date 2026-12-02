@@ -84,6 +84,23 @@ class TransferJob(Base):
     updated_at = Column(DateTime, default=datetime.datetime.utcnow)
 
 
+class TrackMetadata(Base):
+    __tablename__ = "track_metadata"
+
+    id = Column(String(512), primary_key=True)  # lower(artist)::lower(track)
+    track_clean = Column(String(512), nullable=False, index=True)
+    artist_clean = Column(String(512), nullable=False, index=True)
+    album_name = Column(String(512), nullable=True)
+    release_year = Column(Integer, nullable=True)
+    release_date = Column(String(32), nullable=True)
+    artwork_url = Column(Text, nullable=True)
+    preview_url = Column(Text, nullable=True)
+    ytm_video_id = Column(String(32), nullable=True)
+    genre = Column(String(128), nullable=True)
+    source = Column(String(32), nullable=False, default="itunes")
+    fetched_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
 # --- Pydantic DTOs for Existing Analytics ---
 
 class SummaryStats(BaseModel):
@@ -371,3 +388,258 @@ class TransferJobResponse(BaseModel):
     error_message: Optional[str] = None
     created_at: datetime.datetime
     updated_at: datetime.datetime
+
+
+# --- Pydantic DTOs for Wrapped Experience ---
+
+class WrappedFreshness(BaseModel):
+    year: int
+    total_streams: int
+    qualified_plays: int
+    total_minutes: float
+    total_hours: float
+    unique_tracks: int
+    unique_artists: int
+    spotify_plays: int
+    youtube_plays: int
+    spotify_hours: float
+    youtube_hours: float
+    earliest_play: Optional[datetime.datetime] = None
+    latest_play: Optional[datetime.datetime] = None
+    missing_days_to_reference: int = 0
+    missing_days_to_wrapped_cutoff: int = 0
+    reference_date_label: str = ""
+    is_partial_year: bool = False
+    gap_note: Optional[str] = None
+    enriched_tracks_count: int = 0
+    total_top_tracks_considered: int = 0
+
+
+class WrappedIntroTrack(BaseModel):
+    track: str
+    artist: str
+    album: Optional[str] = None
+    platform: str
+    played_at: datetime.datetime
+    artwork_url: Optional[str] = None
+    preview_url: Optional[str] = None
+    release_year: Optional[int] = None
+
+
+class WrappedSongJourneyItem(BaseModel):
+    rank: int
+    track: str
+    artist: str
+    album: Optional[str] = None
+    play_count: int
+    total_minutes: float
+    spotify_plays: int
+    youtube_plays: int
+    first_discovered_at: Optional[datetime.datetime] = None
+    peak_month: Optional[str] = None
+    peak_month_plays: int = 0
+    release_year: Optional[int] = None
+    artwork_url: Optional[str] = None
+    preview_url: Optional[str] = None
+
+
+class WrappedQuizOption(BaseModel):
+    track: str
+    artist: str
+    artwork_url: Optional[str] = None
+    preview_url: Optional[str] = None
+    play_count: int
+
+
+class WrappedTopSongQuiz(BaseModel):
+    options: List[WrappedQuizOption] = Field(default_factory=list)
+    winner_track: str = ""
+    winner_artist: str = ""
+
+
+class WrappedArtistCard(BaseModel):
+    rank: int
+    artist: str
+    play_count: int
+    total_minutes: float
+    total_hours: float
+    spotify_plays: int
+    youtube_plays: int
+    active_days: int
+    distinct_tracks: int
+    first_streamed_at: Optional[datetime.datetime] = None
+    signature_track: Optional[str] = None
+    signature_track_plays: int = 0
+    listening_power: int = 0  # 1 to 1000 personal affinity score
+    genres: List[str] = Field(default_factory=list)
+    artwork_url: Optional[str] = None
+
+
+class WrappedSprintMonthPoint(BaseModel):
+    month: str  # "Jan", "Feb", ...
+    month_num: int
+    ranks: Dict[str, int] = Field(default_factory=dict)  # artist -> rank 1..5
+    cumulative_minutes: Dict[str, float] = Field(default_factory=dict)
+    monthly_plays: Dict[str, int] = Field(default_factory=dict)
+
+
+class WrappedArtistSprint(BaseModel):
+    artists: List[str] = Field(default_factory=list)
+    timeline: List[WrappedSprintMonthPoint] = Field(default_factory=list)
+
+
+class WrappedGenreCard(BaseModel):
+    rank: int
+    genre: str
+    play_count: int
+    artist_count: int
+    share_percent: float
+    sample_artist: Optional[str] = None
+    sample_track: Optional[str] = None
+    sample_preview_url: Optional[str] = None
+    sample_artwork_url: Optional[str] = None
+
+
+class WrappedAlbumItem(BaseModel):
+    rank: int
+    album: str
+    artist: str
+    play_count: int
+    total_minutes: float
+    spotify_plays: int
+    youtube_plays: int
+    release_year: Optional[int] = None
+    artwork_url: Optional[str] = None
+
+
+class WrappedEraBucket(BaseModel):
+    decade: str
+    plays: int
+    percent: float
+
+
+class WrappedListeningAge(BaseModel):
+    listening_age: int
+    weighted_release_year: int
+    previous_year: Optional[int] = None
+    previous_year_age: Optional[int] = None
+    age_delta: Optional[int] = None
+    era_label: str
+    sample_size_plays: int
+    oldest_standout: Optional[str] = None
+    newest_standout: Optional[str] = None
+    decades: List[WrappedEraBucket] = Field(default_factory=list)
+
+
+class WrappedAIPersona(BaseModel):
+    source: str  # "agy" or "heuristic"
+    sound_status_title: str
+    sound_status_tagline: str
+    sound_status_description: str
+    sound_status_proofs: List[str] = Field(default_factory=list)
+    listening_place_title: str
+    listening_place_scene: str
+    listening_place_why: str
+    club_name: str
+    club_role: str
+    club_description: str
+    year_headline: str
+    generated_at: Optional[datetime.datetime] = None
+
+
+class WrappedStandoutDay(BaseModel):
+    label: str
+    date_str: str
+    plays: int
+    minutes: float
+    unique_tracks: int
+    top_track: str
+    top_artist: str
+    detail: str
+
+
+class WrappedReceiptTrack(BaseModel):
+    rank: int
+    track: str
+    artist: str
+    play_count: int
+    total_minutes: float
+    platform_tag: str
+
+
+class WrappedReceiptArtist(BaseModel):
+    rank: int
+    artist: str
+    play_count: int
+    total_minutes: float
+
+
+class WrappedReceiptMonth(BaseModel):
+    month: str
+    plays: int
+    total_minutes: float
+    top_artist: Optional[str] = None
+    top_track: Optional[str] = None
+
+
+class WrappedReceiptData(BaseModel):
+    top_tracks: List[WrappedReceiptTrack] = Field(default_factory=list)
+    top_artists: List[WrappedReceiptArtist] = Field(default_factory=list)
+    top_albums: List[WrappedAlbumItem] = Field(default_factory=list)
+    monthly: List[WrappedReceiptMonth] = Field(default_factory=list)
+
+
+class WrappedTimeMachineYear(BaseModel):
+    year: int
+    total_streams: int
+    qualified_plays: int
+    total_hours: float
+    spotify_plays: int
+    youtube_plays: int
+    top_artist: Optional[str] = None
+    top_track: Optional[str] = None
+    top_genre: Optional[str] = None
+    is_partial: bool = False
+    gap_note: Optional[str] = None
+
+
+class WrappedResponse(BaseModel):
+    year: int
+    available_years: List[int] = Field(default_factory=list)
+    freshness: WrappedFreshness
+    intro_track: Optional[WrappedIntroTrack] = None
+    top_song_quiz: WrappedTopSongQuiz
+    top_songs_journey: List[WrappedSongJourneyItem] = Field(default_factory=list)
+    top_artists: List[WrappedArtistCard] = Field(default_factory=list)
+    artist_sprint: WrappedArtistSprint
+    top_genres: List[WrappedGenreCard] = Field(default_factory=list)
+    top_albums: List[WrappedAlbumItem] = Field(default_factory=list)
+    listening_age: Optional[WrappedListeningAge] = None
+    ai_persona: WrappedAIPersona
+    standout_days: List[WrappedStandoutDay] = Field(default_factory=list)
+    receipts: WrappedReceiptData
+    time_machine: List[WrappedTimeMachineYear] = Field(default_factory=list)
+
+
+class WrappedEnrichResponse(BaseModel):
+    year: int
+    tracks_enriched: int
+    genres_enriched: int
+    ai_generated: bool
+    message: str
+
+
+class WrappedExportRequest(BaseModel):
+    year: int
+    title: Optional[str] = None
+    limit: int = 25
+    privacy_status: str = "PRIVATE"
+
+
+class WrappedExportResponse(BaseModel):
+    success: bool
+    playlist_id: str
+    title: str
+    matched_count: int
+    total_requested: int
+    message: str
