@@ -643,3 +643,137 @@ class WrappedExportResponse(BaseModel):
     matched_count: int
     total_requested: int
     message: str
+
+
+# --- Pydantic DTOs for YouTube Music Player & Browser ---
+
+class PlayerTrackItem(BaseModel):
+    video_id: str
+    title: str
+    artist: str
+    artist_id: Optional[str] = None
+    album: Optional[str] = None
+    album_id: Optional[str] = None
+    duration_seconds: Optional[int] = None
+    duration_text: Optional[str] = None
+    artwork_url: Optional[str] = None
+    is_explicit: bool = False
+    play_count: Optional[int] = None
+    source: str = "ytm"
+
+
+class PlayerShelfItem(BaseModel):
+    item_type: str  # "song", "video", "playlist", "album", "artist"
+    title: str
+    subtitle: str = ""
+    video_id: Optional[str] = None
+    playlist_id: Optional[str] = None
+    browse_id: Optional[str] = None
+    artist_id: Optional[str] = None
+    artwork_url: Optional[str] = None
+    duration_seconds: Optional[int] = None
+    duration_text: Optional[str] = None
+
+
+class PlayerShelf(BaseModel):
+    title: str
+    items: List[PlayerShelfItem] = Field(default_factory=list)
+
+
+class PlayerHomeResponse(BaseModel):
+    is_authenticated: bool = False
+    account_name: Optional[str] = None
+    quick_picks: List[PlayerTrackItem] = Field(default_factory=list)
+    library_playlists: List[YTMPlaylistSummary] = Field(default_factory=list)
+    shelves: List[PlayerShelf] = Field(default_factory=list)
+
+
+class PlayerMoodItem(BaseModel):
+    title: str
+    params: str
+
+
+class PlayerMoodCategory(BaseModel):
+    category: str
+    items: List[PlayerMoodItem] = Field(default_factory=list)
+
+
+class PlayerExploreResponse(BaseModel):
+    top_songs: List[PlayerTrackItem] = Field(default_factory=list)
+    top_videos: List[PlayerTrackItem] = Field(default_factory=list)
+    top_artists: List[PlayerShelfItem] = Field(default_factory=list)
+    moods: List[PlayerMoodCategory] = Field(default_factory=list)
+
+
+class PlayerSearchResponse(BaseModel):
+    query: str
+    filter: str
+    songs: List[PlayerTrackItem] = Field(default_factory=list)
+    videos: List[PlayerTrackItem] = Field(default_factory=list)
+    albums: List[PlayerShelfItem] = Field(default_factory=list)
+    playlists: List[PlayerShelfItem] = Field(default_factory=list)
+    artists: List[PlayerShelfItem] = Field(default_factory=list)
+
+
+class PlayerWatchResponse(BaseModel):
+    video_id: str
+    tracks: List[PlayerTrackItem] = Field(default_factory=list)
+    lyrics_browse_id: Optional[str] = None
+
+
+class PlayerLyricsResponse(BaseModel):
+    video_id: str
+    lyrics: Optional[str] = None
+    synced_lines: Optional[List[Dict[str, Any]]] = None
+    has_timestamps: bool = False
+    source: Optional[str] = None
+
+
+class PlayerAlbumDetail(BaseModel):
+    browse_id: str
+    title: str
+    artist: str
+    artist_id: Optional[str] = None
+    year: Optional[str] = None
+    duration: Optional[str] = None
+    artwork_url: Optional[str] = None
+    description: Optional[str] = None
+    tracks: List[PlayerTrackItem] = Field(default_factory=list)
+
+
+class PlayerArtistDetail(BaseModel):
+    channel_id: str
+    name: str
+    description: Optional[str] = None
+    subscribers: Optional[str] = None
+    monthly_listeners: Optional[str] = None
+    artwork_url: Optional[str] = None
+    radio_id: Optional[str] = None
+    shuffle_id: Optional[str] = None
+    top_songs: List[PlayerTrackItem] = Field(default_factory=list)
+    albums: List[PlayerShelfItem] = Field(default_factory=list)
+    singles: List[PlayerShelfItem] = Field(default_factory=list)
+    related: List[PlayerShelfItem] = Field(default_factory=list)
+
+
+class PlayerScrobbleRequest(BaseModel):
+    video_id: str
+    title: str
+    artist: str
+    album: Optional[str] = None
+    duration_ms: int = 210_000
+    played_ms: int = 30_000
+
+
+class PlayerScrobbleResponse(BaseModel):
+    logged: bool
+    reason: str
+
+
+class PlayerPrefetchRequest(BaseModel):
+    video_ids: List[str] = Field(default_factory=list)
+
+
+class PlayerLikeRequest(BaseModel):
+    video_id: str
+    rating: str = "LIKE"  # LIKE, DISLIKE, INDIFFERENT

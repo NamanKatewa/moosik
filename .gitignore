@@ -17,6 +17,7 @@ oauth.json
 browser.json
 headers_auth.json
 .spotify_cache
+.artwork_cache/
 .env
 .env.local
 

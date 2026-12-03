@@ -1,8 +1,11 @@
 import json
 import logging
 import os
+import re
+import threading
+import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import requests
 from ytmusicapi import YTMusic
 from ytmusicapi.auth.oauth import OAuthCredentials
@@ -12,9 +15,44 @@ from ..models import YTMAuthStatus, YTMPlaylistDetail, YTMPlaylistSummary, YTMTr
 
 logger = logging.getLogger("moosik.ytm")
 
+CACHE_TTL_SECONDS = 300  # 5 minutes
+
+
+def optimize_thumb_url(url: Optional[str], size: int = 240) -> Optional[str]:
+    """Rewrite artwork URLs to compact, cache-consistent sizes matching their UI slot."""
+    if not url or not isinstance(url, str):
+        return url
+
+    if (
+        "lh3.googleusercontent.com" in url
+        or "yt3.googleusercontent.com" in url
+        or "yt3.ggpht.com" in url
+    ):
+        updated = re.sub(
+            r"=(?:w\d+-h\d+|s\d+)[^&\s]*",
+            f"=w{size}-h{size}-l85-rj-rw",
+            url,
+        )
+        return updated
+
+    if "is1-ssl.mzstatic.com" in url:
+        return re.sub(r"\d+x\d+bb\.(jpg|png)", f"{size}x{size}bb.jpg", url)
+
+    if "i.ytimg.com" in url and "?" not in url and size <= 240:
+        for variant in ("/hqdefault.jpg", "/sddefault.jpg", "/maxresdefault.jpg"):
+            if variant in url:
+                return url.replace(variant, "/mqdefault.jpg")
+
+    return url
+
+
 class YTMService:
     _instance: Optional[YTMusic] = None
     _auth_type: Optional[str] = None
+    _generation: int = 0
+    _cache_lock = threading.RLock()
+    _auth_status_cache: Optional[Tuple[float, YTMAuthStatus]] = None
+    _library_playlists_cache: Dict[int, Tuple[float, List[YTMPlaylistSummary]]] = {}
 
     @classmethod
     def get_client(cls) -> Optional[YTMusic]:
@@ -42,19 +80,36 @@ class YTMService:
         return None
 
     @classmethod
+    def invalidate_caches(cls):
+        with cls._cache_lock:
+            cls._auth_status_cache = None
+            cls._library_playlists_cache.clear()
+            cls._generation += 1
+
+    @classmethod
     def reset(cls):
         cls._instance = None
         cls._auth_type = None
+        cls.invalidate_caches()
 
     @classmethod
-    def get_auth_status(cls) -> YTMAuthStatus:
+    def get_auth_status(cls, force_refresh: bool = False) -> YTMAuthStatus:
+        with cls._cache_lock:
+            if not force_refresh and cls._auth_status_cache:
+                ts, cached = cls._auth_status_cache
+                if (time.time() - ts) < CACHE_TTL_SECONDS:
+                    return cached
+
         client = cls.get_client()
         if not client:
-            return YTMAuthStatus(is_authenticated=False)
+            status = YTMAuthStatus(is_authenticated=False)
+            with cls._cache_lock:
+                cls._auth_status_cache = (time.time(), status)
+            return status
 
         try:
             # Check user library to verify token validity
-            library = client.get_library_playlists(limit=1)
+            client.get_library_playlists(limit=1)
             account_name = "Connected Account"
             channel_id = None
             try:
@@ -66,12 +121,15 @@ class YTMService:
             except Exception:
                 pass
 
-            return YTMAuthStatus(
+            status = YTMAuthStatus(
                 is_authenticated=True,
                 auth_type=cls._auth_type,
                 account_name=account_name,
                 channel_id=channel_id,
             )
+            with cls._cache_lock:
+                cls._auth_status_cache = (time.time(), status)
+            return status
         except Exception as e:
             logger.error(f"Error checking YTM auth validity: {e}")
             return YTMAuthStatus(
@@ -118,7 +176,13 @@ class YTMService:
         cls.reset()
 
     @classmethod
-    def get_library_playlists(cls, limit: int = 100) -> List[YTMPlaylistSummary]:
+    def get_library_playlists(cls, limit: int = 100, force_refresh: bool = False) -> List[YTMPlaylistSummary]:
+        with cls._cache_lock:
+            if not force_refresh and limit in cls._library_playlists_cache:
+                ts, cached = cls._library_playlists_cache[limit]
+                if (time.time() - ts) < CACHE_TTL_SECONDS:
+                    return cached
+
         client = cls.get_client()
         if not client:
             raise RuntimeError("YouTube Music is not authenticated.")
@@ -126,9 +190,10 @@ class YTMService:
         raw_playlists = client.get_library_playlists(limit=limit)
         results = []
         for p in raw_playlists:
-            # Normalize thumbnail
+            # Normalize thumbnail to compact card size
             thumbs = p.get("thumbnails", [])
-            thumb_url = thumbs[-1].get("url") if thumbs else None
+            raw_thumb = thumbs[-1].get("url") if thumbs else None
+            thumb_url = optimize_thumb_url(raw_thumb, size=240)
             
             # Count string to int
             count_str = str(p.get("count", 0))
@@ -148,6 +213,8 @@ class YTMService:
                     thumbnail_url=thumb_url,
                 )
             )
+        with cls._cache_lock:
+            cls._library_playlists_cache[limit] = (time.time(), results)
         return results
 
     @classmethod
@@ -158,7 +225,7 @@ class YTMService:
 
         raw = client.get_playlist(playlist_id, limit=limit)
         thumbs = raw.get("thumbnails", [])
-        thumb_url = thumbs[-1].get("url") if thumbs else None
+        thumb_url = optimize_thumb_url(thumbs[-1].get("url") if thumbs else None, size=544)
 
         tracks = []
         for t in raw.get("tracks", []):
@@ -171,7 +238,10 @@ class YTMService:
             album_name = t.get("album", {}).get("name") if isinstance(t.get("album"), dict) else None
             
             track_thumbs = t.get("thumbnails", [])
-            track_thumb = track_thumbs[-1].get("url") if track_thumbs else None
+            track_thumb = optimize_thumb_url(
+                track_thumbs[-1].get("url") if track_thumbs else None,
+                size=160,
+            )
 
             tracks.append(
                 YTMTrackItem(
@@ -215,6 +285,7 @@ class YTMService:
             privacy_status=privacy_status,
             video_ids=video_ids,
         )
+        cls.invalidate_caches()
         return str(playlist_id)
 
     @classmethod
@@ -226,6 +297,7 @@ class YTMService:
             return
 
         client.add_playlist_items(playlist_id, video_ids, duplicates=duplicates_ok)
+        cls.invalidate_caches()
 
     @classmethod
     def remove_tracks(cls, playlist_id: str, items: List[Dict[str, str]]):
@@ -239,6 +311,7 @@ class YTMService:
             return
 
         client.remove_playlist_items(playlist_id, items)
+        cls.invalidate_caches()
 
     @classmethod
     def search_track(cls, query: str) -> Optional[Dict[str, Any]]:
@@ -258,13 +331,17 @@ class YTMService:
             artists = best.get("artists", [])
             artist_name = ", ".join([a.get("name", "") for a in artists]) if artists else (best.get("artist") or "")
             thumbs = best.get("thumbnails", [])
+            thumb_url = optimize_thumb_url(
+                thumbs[-1].get("url") if thumbs else None,
+                size=160,
+            )
 
             return {
                 "video_id": best.get("videoId"),
                 "title": best.get("title"),
                 "artist": artist_name,
                 "duration_seconds": best.get("duration_seconds"),
-                "thumbnail_url": thumbs[-1].get("url") if thumbs else None,
+                "thumbnail_url": thumb_url,
                 "is_official_audio": best.get("resultType") == "song",
             }
         except Exception as e:
