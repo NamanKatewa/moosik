@@ -29,12 +29,19 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { exportWrappedPlaylist, WrappedResponse } from "@/lib/api";
+import { exportWrappedPlaylist, getArtworkSrc, WrappedResponse } from "@/lib/api";
 import { formatNumber } from "@/lib/utils";
-import { ActiveAudioSample } from "@/components/wrapped/WrappedAudioBar";
 import ArtistTradingCard from "@/components/wrapped/ArtistTradingCard";
 import ArtistSprintChart from "@/components/wrapped/ArtistSprintChart";
 import ListeningReceipt from "@/components/wrapped/ListeningReceipt";
+
+export interface ActiveAudioSample {
+  title: string;
+  subtitle: string;
+  previewUrl: string;
+  artworkUrl?: string;
+  badge?: string;
+}
 
 interface WrappedDossierProps {
   data: WrappedResponse;
@@ -173,8 +180,10 @@ export default function WrappedDossier({
                 <div className="h-24 w-24 shrink-0 overflow-hidden rounded-xl border border-chassis bg-surface-elevated">
                   {data.intro_track.artwork_url ? (
                     <img
-                      src={data.intro_track.artwork_url}
+                      src={getArtworkSrc(data.intro_track.artwork_url, { size: 240 })}
                       alt={data.intro_track.track}
+                      loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover"
                     />
                   ) : (
@@ -205,23 +214,21 @@ export default function WrappedDossier({
                 {data.intro_track.platform === "spotify" ? "Spotify" : "YouTube Music"}
               </span>
 
-              {data.intro_track.preview_url && (
-                <button
-                  onClick={() =>
-                    onPlaySample({
-                      title: data.intro_track!.track,
-                      subtitle: data.intro_track!.artist,
-                      previewUrl: data.intro_track!.preview_url!,
-                      artworkUrl: data.intro_track!.artwork_url,
-                      badge: "Opener",
-                    })
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-chassis bg-surface-elevated px-3 py-1.5 text-xs font-medium text-white hover:border-indigo-400 transition-colors"
-                >
-                  <Play className="h-3.5 w-3.5 text-indigo-400" />
-                  30s Sample
-                </button>
-              )}
+              <button
+                onClick={() =>
+                  onPlaySample({
+                    title: data.intro_track!.track,
+                    subtitle: data.intro_track!.artist,
+                    previewUrl: data.intro_track!.preview_url || "",
+                    artworkUrl: data.intro_track!.artwork_url,
+                    badge: "Opener",
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-surface-elevated px-3 py-1.5 text-xs font-medium text-white hover:border-white/30 transition-colors"
+              >
+                <Play className="h-3.5 w-3.5 fill-current" />
+                Play
+              </button>
             </div>
           </div>
         )}
@@ -320,8 +327,9 @@ export default function WrappedDossier({
               const totalP = song.spotify_plays + song.youtube_plays || 1;
               const spPct = (song.spotify_plays / totalP) * 100;
               const ytPct = (song.youtube_plays / totalP) * 100;
-              const isPlayingThis =
-                activeSample && song.preview_url && activeSample.previewUrl === song.preview_url;
+              const isPlayingThis = Boolean(
+                activeSample && activeSample.title === song.track && activeSample.subtitle === song.artist
+              );
 
               return (
                 <div
@@ -340,8 +348,10 @@ export default function WrappedDossier({
                     <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-chassis bg-surface-elevated">
                       {song.artwork_url ? (
                         <img
-                          src={song.artwork_url}
+                          src={getArtworkSrc(song.artwork_url, { size: 160 })}
                           alt={song.track}
+                          loading="lazy"
+                          decoding="async"
                           className="h-full w-full object-cover"
                         />
                       ) : (
@@ -399,27 +409,25 @@ export default function WrappedDossier({
                       </div>
                     </div>
 
-                    {song.preview_url && (
-                      <button
-                        onClick={() =>
-                          onPlaySample({
-                            title: song.track,
-                            subtitle: song.artist,
-                            previewUrl: song.preview_url!,
-                            artworkUrl: song.artwork_url,
-                            badge: `#${song.rank} Track`,
-                          })
-                        }
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-                          isPlayingThis
-                            ? "border-indigo-400 bg-indigo-500/20 text-white"
-                            : "border-chassis bg-surface-elevated text-slate-200 hover:border-slate-500"
-                        }`}
-                      >
-                        <Play className="h-3.5 w-3.5" />
-                        {isPlayingThis ? "Playing" : "Preview"}
-                      </button>
-                    )}
+                    <button
+                      onClick={() =>
+                        onPlaySample({
+                          title: song.track,
+                          subtitle: song.artist,
+                          previewUrl: song.preview_url || "",
+                          artworkUrl: song.artwork_url,
+                          badge: `#${song.rank} Track`,
+                        })
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                        isPlayingThis
+                          ? "border-white/30 bg-white/15 text-white"
+                          : "border-white/15 bg-surface-elevated text-slate-200 hover:border-white/30"
+                      }`}
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      {isPlayingThis ? "Playing" : "Play"}
+                    </button>
                   </div>
                 </div>
               );
@@ -581,23 +589,24 @@ export default function WrappedDossier({
           } rounded-2xl border border-chassis bg-surface p-6`}
         >
           <div className="pb-4 border-b border-chassis/60">
-            <h3 className="text-lg font-bold text-white tracking-tight">Top 5 Genres Soundboard</h3>
+            <h3 className="text-lg font-bold text-white tracking-tight">Top 5 Genres</h3>
             <p className="text-xs text-slate-400">
-              Audition 30-second sample cuts drawn from each genre&apos;s top contributors
+              Play a representative track from each genre&apos;s top contributors
             </p>
           </div>
 
           <div className="mt-5 space-y-3">
             {data.top_genres.map((g) => {
-              const isPlayingThis =
-                activeSample && g.sample_preview_url && activeSample.previewUrl === g.sample_preview_url;
+              const isPlayingThis = Boolean(
+                activeSample && g.sample_track && activeSample.title === g.sample_track
+              );
 
               return (
                 <div
                   key={g.genre}
                   className={`rounded-xl border p-3.5 transition-colors ${
                     isPlayingThis
-                      ? "border-indigo-400/60 bg-indigo-500/10"
+                      ? "border-white/30 bg-white/[0.06]"
                       : "border-chassis bg-surface-elevated"
                   }`}
                 >
@@ -620,21 +629,21 @@ export default function WrappedDossier({
                       </div>
                     </div>
 
-                    {g.sample_preview_url && g.sample_track && (
+                    {g.sample_track && (
                       <button
                         onClick={() =>
                           onPlaySample({
                             title: g.sample_track!,
                             subtitle: g.sample_artist || g.genre,
-                            previewUrl: g.sample_preview_url!,
+                            previewUrl: g.sample_preview_url || "",
                             artworkUrl: g.sample_artwork_url,
                             badge: g.genre,
                           })
                         }
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-chassis bg-canvas px-2.5 py-1.5 text-xs font-medium text-white hover:border-indigo-400 transition-colors shrink-0"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-canvas px-2.5 py-1.5 text-xs font-medium text-white hover:border-white/30 transition-colors shrink-0"
                       >
-                        <Volume2 className="h-3.5 w-3.5 text-indigo-400" />
-                        {isPlayingThis ? "Playing" : "Sample"}
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        {isPlayingThis ? "Playing" : "Play"}
                       </button>
                     )}
                   </div>
@@ -680,7 +689,13 @@ export default function WrappedDossier({
               >
                 <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-chassis bg-canvas">
                   {alb.artwork_url ? (
-                    <img src={alb.artwork_url} alt={alb.album} className="h-full w-full object-cover" />
+                    <img
+                      src={getArtworkSrc(alb.artwork_url, { size: 160 })}
+                      alt={alb.album}
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover"
+                    />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center text-slate-500">
                       <Disc3 className="h-6 w-6" />

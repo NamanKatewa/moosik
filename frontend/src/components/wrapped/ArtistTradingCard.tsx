@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Calendar, Disc3, Flame, Music2, Sparkles } from "lucide-react";
-import { WrappedArtistCard } from "@/lib/api";
+import { getArtworkSrc, WrappedArtistCard } from "@/lib/api";
 import { formatNumber } from "@/lib/utils";
 
 interface ArtistTradingCardProps {
@@ -101,8 +101,10 @@ export default function ArtistTradingCard({ artist }: ArtistTradingCardProps) {
         <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-chassis bg-surface-elevated">
           {artist.artwork_url ? (
             <img
-              src={artist.artwork_url}
+              src={getArtworkSrc(artist.artwork_url, { size: 160 })}
               alt={artist.artist}
+              loading="lazy"
+              decoding="async"
               className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
             />
           ) : (

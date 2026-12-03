@@ -7,32 +7,31 @@
 }
 
 body {
-  background-color: #08090C;
-  color: #f8fafc;
+  background-color: #030303;
+  color: #f1f1f1;
   min-height: 100vh;
 }
 
-/* Custom sound meter scrollbars */
+::selection {
+  background: rgba(255, 0, 0, 0.28);
+  color: #ffffff;
+}
+
+/* Subtle YTM-style scrollbars */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #08090C;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #1F2330;
-  border-radius: 3px;
+  background: #2f2f2f;
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #33384c;
-}
-
-/* Subtle audio rail textures */
-.rail-pattern {
-  background-image: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 0);
-  background-size: 24px 24px;
+  background: #474747;
 }

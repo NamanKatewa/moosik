@@ -29,10 +29,10 @@ export default function GenreFrequencies({ genres, loading }: GenreFrequenciesPr
   const maxPlays = genres[0]?.play_count || 1;
 
   return (
-    <div className="rounded-2xl border border-chassis bg-surface p-6 shadow-sm flex flex-col justify-between">
+    <div className="rounded-xl border border-white/10 bg-[#0F0F0F] p-5 flex flex-col justify-between">
       <div className="mb-4">
-        <h2 className="text-base font-semibold text-white tracking-tight">Genre Spectrum</h2>
-        <p className="text-xs text-slate-400">Enriched via MusicBrainz tags for your top artists</p>
+        <h2 className="text-base font-semibold text-white tracking-tight">Genre spectrum</h2>
+        <p className="text-xs text-[#AAAAAA]">Enriched via MusicBrainz tags for your top artists</p>
       </div>
 
       <div className="space-y-2.5 overflow-y-auto max-h-56 pr-1">
@@ -41,16 +41,16 @@ export default function GenreFrequencies({ genres, loading }: GenreFrequenciesPr
           return (
             <div key={g.genre} className="space-y-1">
               <div className="flex items-center justify-between text-xs font-mono">
-                <span className="font-semibold text-white">{g.genre}</span>
-                <span className="text-slate-400">
+                <span className="font-medium text-white">{g.genre}</span>
+                <span className="text-[#AAAAAA]">
                   {formatNumber(g.play_count)} streams{" "}
-                  <span className="text-slate-600">({g.artist_count} artists)</span>
+                  <span className="text-[#717171]">({g.artist_count} artists)</span>
                 </span>
               </div>
-              <div className="h-1.5 w-full rounded-full bg-canvas border border-chassis/60 overflow-hidden">
+              <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
                 <div
                   style={{ width: `${pct}%` }}
-                  className="h-full bg-gradient-to-r from-purple-500 to-indigo-500 rounded-full"
+                  className="h-full bg-white/75 rounded-full"
                 />
               </div>
             </div>

@@ -1,0 +1,171 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Flame, Smile, TrendingUp, X } from "lucide-react";
+import {
+  getMoodPlaylists,
+  getPlayerExplore,
+  PlayerExploreResponse,
+  PlayerShelfItem,
+} from "@/lib/api";
+import { usePlayer } from "@/components/player/PlayerContext";
+import { YTMShelfCard, YTMTrackRow } from "@/components/ytm/YTMItems";
+
+export default function ExplorePage() {
+  const { playList } = usePlayer();
+  const [data, setData] = useState<PlayerExploreResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [selectedMood, setSelectedMood] = useState<string | null>(null);
+  const [moodPlaylists, setMoodPlaylists] = useState<PlayerShelfItem[]>([]);
+  const [loadingMood, setLoadingMood] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    getPlayerExplore("IN")
+      .then((res) => {
+        if (!cancelled) setData(res);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleOpenMood = async (title: string, params: string) => {
+    setSelectedMood(title);
+    setLoadingMood(true);
+    try {
+      const items = await getMoodPlaylists(params);
+      setMoodPlaylists(items);
+    } catch {
+      setMoodPlaylists([]);
+    } finally {
+      setLoadingMood(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="space-y-8 pt-2">
+        <div className="h-9 w-44 rounded bg-[#1A1A1A] animate-pulse" />
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <div key={i} className="h-14 rounded-md bg-[#121212] animate-pulse" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-10">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-2xl font-bold tracking-tight text-white">Explore</h1>
+        <div className="flex items-center gap-2 text-xs text-[#AAAAAA]">
+          <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#1A1A1A] px-3 py-2 text-white">
+            <TrendingUp className="h-4 w-4" /> Charts
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#1A1A1A] px-3 py-2 text-white">
+            <Smile className="h-4 w-4" /> Moods & genres
+          </span>
+        </div>
+      </div>
+
+      {/* Selected Mood Playlists Drawer */}
+      {selectedMood && (
+        <section className="space-y-4 rounded-xl bg-[#0F0F0F] p-5 border border-white/10">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-bold text-white">{selectedMood}</h2>
+            <button
+              onClick={() => {
+                setSelectedMood(null);
+                setMoodPlaylists([]);
+              }}
+              className="p-1.5 rounded-full text-[#AAAAAA] hover:text-white hover:bg-white/10"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          {loadingMood ? (
+            <div className="h-40 rounded bg-[#181818] animate-pulse" />
+          ) : (
+            <div className="flex gap-5 overflow-x-auto pb-2">
+              {moodPlaylists.map((item, idx) => (
+                <YTMShelfCard key={`mood-pl-${idx}`} item={item} />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Top Songs */}
+      {data && data.top_songs.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xl font-bold tracking-tight text-white flex items-center gap-2">
+              <Flame className="h-5 w-5 text-[#FF0000]" />
+              Top songs
+            </h2>
+            <button
+              onClick={() => playList(data.top_songs, 0)}
+              className="rounded-full border border-white/20 hover:bg-white/10 px-4 py-1.5 text-xs font-medium text-white transition-colors"
+            >
+              Play all
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-6 gap-y-1">
+            {data.top_songs.slice(0, 16).map((t, idx) => (
+              <YTMTrackRow
+                key={`${t.video_id}-${idx}`}
+                track={t}
+                index={idx}
+                onPlay={() => playList(data.top_songs, idx)}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Top Artists */}
+      {data && data.top_artists.length > 0 && (
+        <section className="space-y-4">
+          <h2 className="text-xl font-bold tracking-tight text-white">Top artists</h2>
+          <div className="flex gap-5 overflow-x-auto pb-2">
+            {data.top_artists.map((artist, idx) => (
+              <YTMShelfCard key={`chart-artist-${idx}`} item={artist} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Moods & Genres */}
+      {data && data.moods.length > 0 && (
+        <section className="space-y-6">
+          <h2 className="text-xl font-bold tracking-tight text-white">Moods & genres</h2>
+          <div className="space-y-6">
+            {data.moods.map((cat) => (
+              <div key={cat.category} className="space-y-3">
+                <h3 className="text-sm font-semibold text-[#AAAAAA]">{cat.category}</h3>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5">
+                  {cat.items.map((m) => (
+                    <button
+                      key={m.params}
+                      onClick={() => handleOpenMood(m.title, m.params)}
+                      className="rounded-md bg-[#1A1A1A] hover:bg-[#242424] px-3.5 py-2.5 text-left text-sm font-medium text-white truncate transition-colors"
+                    >
+                      {m.title}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

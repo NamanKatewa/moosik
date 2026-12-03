@@ -558,3 +558,303 @@ export async function exportWrappedPlaylist(
     body: JSON.stringify({ year, title, limit, privacy_status }),
   });
 }
+
+// --- YouTube Music Player & Browser Endpoints ---
+
+export interface PlayerTrackItem {
+  video_id: string;
+  title: string;
+  artist: string;
+  artist_id?: string | null;
+  album?: string | null;
+  album_id?: string | null;
+  duration_seconds?: number | null;
+  duration_text?: string | null;
+  artwork_url?: string | null;
+  is_explicit?: boolean;
+  play_count?: number | null;
+  source?: string;
+}
+
+export interface PlayerShelfItem {
+  item_type: string;
+  title: string;
+  subtitle: string;
+  video_id?: string | null;
+  playlist_id?: string | null;
+  browse_id?: string | null;
+  artist_id?: string | null;
+  artwork_url?: string | null;
+  duration_seconds?: number | null;
+  duration_text?: string | null;
+}
+
+export interface PlayerShelf {
+  title: string;
+  items: PlayerShelfItem[];
+}
+
+export interface PlayerHomeResponse {
+  is_authenticated: boolean;
+  account_name?: string | null;
+  quick_picks: PlayerTrackItem[];
+  library_playlists: YTMPlaylistSummary[];
+  shelves: PlayerShelf[];
+}
+
+export interface PlayerMoodItem {
+  title: string;
+  params: string;
+}
+
+export interface PlayerMoodCategory {
+  category: string;
+  items: PlayerMoodItem[];
+}
+
+export interface PlayerExploreResponse {
+  top_songs: PlayerTrackItem[];
+  top_videos: PlayerTrackItem[];
+  top_artists: PlayerShelfItem[];
+  moods: PlayerMoodCategory[];
+}
+
+export interface PlayerSearchResponse {
+  query: string;
+  filter: string;
+  songs: PlayerTrackItem[];
+  videos: PlayerTrackItem[];
+  albums: PlayerShelfItem[];
+  playlists: PlayerShelfItem[];
+  artists: PlayerShelfItem[];
+}
+
+export interface PlayerWatchResponse {
+  video_id: string;
+  tracks: PlayerTrackItem[];
+  lyrics_browse_id?: string | null;
+}
+
+export interface PlayerLyricsResponse {
+  video_id: string;
+  lyrics?: string | null;
+  synced_lines?: Array<{ text: string; start_ms?: number; end_ms?: number }> | null;
+  has_timestamps: boolean;
+  source?: string | null;
+}
+
+export interface PlayerAlbumDetail {
+  browse_id: string;
+  title: string;
+  artist: string;
+  artist_id?: string | null;
+  year?: string | null;
+  duration?: string | null;
+  artwork_url?: string | null;
+  description?: string | null;
+  tracks: PlayerTrackItem[];
+}
+
+export interface PlayerArtistDetail {
+  channel_id: string;
+  name: string;
+  description?: string | null;
+  subscribers?: string | null;
+  monthly_listeners?: string | null;
+  artwork_url?: string | null;
+  radio_id?: string | null;
+  shuffle_id?: string | null;
+  top_songs: PlayerTrackItem[];
+  albums: PlayerShelfItem[];
+  singles: PlayerShelfItem[];
+  related: PlayerShelfItem[];
+}
+
+export function getPlayerStreamUrl(videoId: string): string {
+  return `${API_BASE}/api/player/stream/${encodeURIComponent(videoId)}`;
+}
+
+export function getHighResArtworkUrl(url?: string | null): string | undefined {
+  if (!url) return undefined;
+  if (
+    url.includes("googleusercontent.com") ||
+    url.includes("yt3.ggpht.com")
+  ) {
+    return url.replace(/=(?:w\d+-h\d+|s\d+)[^&\s]*/, "=w544-h544-l90-rj-rw");
+  }
+  if (url.includes("is1-ssl.mzstatic.com")) {
+    return url.replace(/\d+x\d+bb\.(jpg|png)/, "600x600bb.jpg");
+  }
+  return url;
+}
+
+export function getArtworkSrc(
+  url?: string | null,
+  opts?: { highRes?: boolean; size?: number }
+): string | undefined {
+  if (!url) return undefined;
+  let normalized = url;
+
+  if (opts?.highRes) {
+    normalized = getHighResArtworkUrl(url) || url;
+  } else if (opts?.size) {
+    const s = opts.size;
+    if (
+      normalized.includes("googleusercontent.com") ||
+      normalized.includes("yt3.ggpht.com")
+    ) {
+      normalized = normalized.replace(
+        /=(?:w\d+-h\d+|s\d+)[^&\s]*/,
+        `=w${s}-h${s}-l85-rj-rw`
+      );
+    } else if (normalized.includes("is1-ssl.mzstatic.com")) {
+      normalized = normalized.replace(/\d+x\d+bb\.(jpg|png)/, `${s}x${s}bb.jpg`);
+    }
+  } else {
+    // Shrink unoptimized big thumbnails from older caches/endpoints (e.g. Wrapped)
+    if (
+      normalized.includes("googleusercontent.com") ||
+      normalized.includes("yt3.ggpht.com")
+    ) {
+      normalized = normalized.replace(/=s576[^&\s]*/, "=w240-h240-l85-rj-rw");
+    } else if (normalized.includes("is1-ssl.mzstatic.com")) {
+      normalized = normalized.replace(/600x600bb\.(jpg|png)/, "240x240bb.jpg");
+    } else if (normalized.includes("i.ytimg.com") && !normalized.includes("?")) {
+      normalized = normalized.replace("/hqdefault.jpg", "/mqdefault.jpg");
+    }
+  }
+
+  try {
+    const u = new URL(normalized);
+    const host = u.hostname.toLowerCase();
+    const isCdn =
+      host === "yt3.ggpht.com" ||
+      host === "i.ytimg.com" ||
+      host === "i.scdn.co" ||
+      host === "mosaic.scdn.co" ||
+      host.endsWith(".googleusercontent.com") ||
+      host.endsWith(".mzstatic.com") ||
+      host.endsWith(".spotifycdn.com") ||
+      (host === "music.youtube.com" && u.pathname.startsWith("/image/")) ||
+      (host === "www.gstatic.com" &&
+        (u.pathname.startsWith("/youtube/") || u.pathname.startsWith("/music/")));
+
+    if (isCdn) {
+      return `${API_BASE}/api/player/artwork?url=${encodeURIComponent(normalized)}`;
+    }
+  } catch {
+    // Not an absolute URL; return as-is
+  }
+
+  return normalized;
+}
+
+let _homePromise: Promise<PlayerHomeResponse> | null = null;
+let _homeCache: { ts: number; data: PlayerHomeResponse } | null = null;
+const HOME_CLIENT_CACHE_MS = 60_000;
+
+export function invalidatePlayerHomeCache(): void {
+  _homeCache = null;
+  _homePromise = null;
+}
+
+export async function getPlayerHome(forceRefresh: boolean = false): Promise<PlayerHomeResponse> {
+  const now = Date.now();
+  if (!forceRefresh && _homeCache && now - _homeCache.ts < HOME_CLIENT_CACHE_MS) {
+    return _homeCache.data;
+  }
+  if (!forceRefresh && _homePromise) {
+    return _homePromise;
+  }
+  _homePromise = fetchJson<PlayerHomeResponse>("/api/player/home")
+    .then((data) => {
+      _homeCache = { ts: Date.now(), data };
+      return data;
+    })
+    .finally(() => {
+      _homePromise = null;
+    });
+  return _homePromise;
+}
+
+export async function getPlayerExplore(country: string = "IN"): Promise<PlayerExploreResponse> {
+  return fetchJson<PlayerExploreResponse>(`/api/player/explore?country=${encodeURIComponent(country)}`);
+}
+
+export async function getMoodPlaylists(params: string): Promise<PlayerShelfItem[]> {
+  return fetchJson<PlayerShelfItem[]>(`/api/player/mood/${encodeURIComponent(params)}`);
+}
+
+export async function searchPlayer(q: string, filter: string = "all", limit: number = 20): Promise<PlayerSearchResponse> {
+  return fetchJson<PlayerSearchResponse>(
+    `/api/player/search?q=${encodeURIComponent(q)}&filter=${encodeURIComponent(filter)}&limit=${limit}`
+  );
+}
+
+export async function resolvePlayerTrack(artist: string, track: string): Promise<PlayerTrackItem> {
+  return fetchJson<PlayerTrackItem>(
+    `/api/player/resolve?artist=${encodeURIComponent(artist)}&track=${encodeURIComponent(track)}`
+  );
+}
+
+export async function getWatchQueue(videoId: string, limit: number = 25): Promise<PlayerWatchResponse> {
+  return fetchJson<PlayerWatchResponse>(`/api/player/watch/${encodeURIComponent(videoId)}?limit=${limit}`);
+}
+
+export async function getPlayerLyrics(videoId: string, browseId?: string | null): Promise<PlayerLyricsResponse> {
+  const qs = browseId ? `?browse_id=${encodeURIComponent(browseId)}` : "";
+  return fetchJson<PlayerLyricsResponse>(`/api/player/lyrics/${encodeURIComponent(videoId)}${qs}`);
+}
+
+export async function getBrowsePlaylist(playlistId: string): Promise<YTMPlaylistDetail> {
+  return fetchJson<YTMPlaylistDetail>(`/api/player/playlist/${encodeURIComponent(playlistId)}`);
+}
+
+export async function getBrowseAlbum(browseId: string): Promise<PlayerAlbumDetail> {
+  return fetchJson<PlayerAlbumDetail>(`/api/player/album/${encodeURIComponent(browseId)}`);
+}
+
+export async function getBrowseArtist(channelId: string): Promise<PlayerArtistDetail> {
+  return fetchJson<PlayerArtistDetail>(`/api/player/artist/${encodeURIComponent(channelId)}`);
+}
+
+export async function getLikedSongs(limit: number = 100): Promise<PlayerTrackItem[]> {
+  return fetchJson<PlayerTrackItem[]>(`/api/player/liked?limit=${limit}`);
+}
+
+export async function prefetchPlayerStreams(videoIds: string[]): Promise<void> {
+  if (!videoIds.length) return;
+  try {
+    await fetchJson("/api/player/prefetch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ video_ids: videoIds }),
+    });
+  } catch {
+    // Non-critical prefetch
+  }
+}
+
+export async function scrobblePlayerTrack(payload: {
+  video_id: string;
+  title: string;
+  artist: string;
+  album?: string | null;
+  duration_ms: number;
+  played_ms: number;
+}): Promise<{ logged: boolean; reason: string }> {
+  return fetchJson("/api/player/scrobble", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function ratePlayerTrack(videoId: string, rating: "LIKE" | "DISLIKE" | "INDIFFERENT"): Promise<void> {
+  await fetchJson("/api/player/like", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ video_id: videoId, rating }),
+  });
+}
+

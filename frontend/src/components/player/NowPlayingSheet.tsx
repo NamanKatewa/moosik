@@ -1,0 +1,328 @@
+"use client";
+
+import Link from "next/link";
+import { Loader2, Music2, Play, Radio, Trash2, X } from "lucide-react";
+import { getArtworkSrc } from "@/lib/api";
+import { usePlayer } from "./PlayerContext";
+
+export default function NowPlayingSheet() {
+  const {
+    queue,
+    currentIndex,
+    currentTrack,
+    isPlaying,
+    playMode,
+    effectiveEngine,
+    autoRadio,
+    nowPlayingOpen,
+    nowPlayingTab,
+    lyrics,
+    loadingLyrics,
+    ytHostRef,
+    setPlayMode,
+    setAutoRadio,
+    setNowPlayingOpen,
+    setNowPlayingTab,
+    jumpToIndex,
+    removeFromQueue,
+    clearQueue,
+    startRadioForTrack,
+  } = usePlayer();
+
+  const showVideoStage = effectiveEngine === "embed";
+
+  return (
+    <div
+      aria-hidden={!nowPlayingOpen}
+      className={`fixed inset-x-0 top-16 bottom-[72px] z-40 bg-[#030303] transition-all duration-200 ease-out ${
+        nowPlayingOpen && currentTrack
+          ? "translate-y-0 opacity-100 pointer-events-auto"
+          : "translate-y-full opacity-0 pointer-events-none"
+      }`}
+    >
+      <div className="mx-auto h-full max-w-7xl px-4 py-6 sm:px-8 grid grid-cols-1 lg:grid-cols-12 gap-8 overflow-y-auto lg:overflow-hidden">
+        {/* Left Stage: Song Artwork or Video Embed */}
+        <div className="lg:col-span-7 flex flex-col items-center justify-center gap-5">
+          {/* Song / Video Segmented Toggle */}
+          <div className="inline-flex rounded-full bg-[#212121] p-1 text-xs font-medium">
+            <button
+              onClick={() => setPlayMode("song")}
+              className={`px-4 py-1.5 rounded-full transition-colors ${
+                playMode === "song" ? "bg-[#3A3A3A] text-white" : "text-[#AAAAAA] hover:text-white"
+              }`}
+            >
+              Song
+            </button>
+            <button
+              onClick={() => setPlayMode("video")}
+              className={`px-4 py-1.5 rounded-full transition-colors ${
+                playMode === "video" ? "bg-[#3A3A3A] text-white" : "text-[#AAAAAA] hover:text-white"
+              }`}
+            >
+              Video
+            </button>
+          </div>
+
+          {/* Media Frame (keeps ytHostRef mounted permanently so embed never reloads on close) */}
+          <div className="relative w-full flex items-center justify-center">
+            {!showVideoStage && currentTrack && (
+              <div className="w-full max-w-[380px] sm:max-w-[420px] aspect-square rounded-lg overflow-hidden bg-[#121212] shadow-2xl">
+                {currentTrack.artwork_url ? (
+                  <img
+                    src={getArtworkSrc(currentTrack.artwork_url, { highRes: true })}
+                    alt={currentTrack.title}
+                    decoding="async"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="h-full w-full flex items-center justify-center text-[#717171]">
+                    <Music2 className="h-16 w-16" />
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div
+              className={
+                showVideoStage
+                  ? "w-full max-w-[680px] aspect-video rounded-lg overflow-hidden bg-black shadow-2xl"
+                  : "fixed -left-[9999px] -top-[9999px] w-px h-px overflow-hidden pointer-events-none"
+              }
+            >
+              <div ref={ytHostRef} className="w-full h-full" />
+            </div>
+          </div>
+
+          {/* Track Meta + Radio shortcut */}
+          {currentTrack && (
+            <div className="text-center space-y-1.5 max-w-md">
+              <h2 className="text-xl font-semibold text-white truncate">{currentTrack.title}</h2>
+              <p className="text-sm text-[#AAAAAA] truncate">
+                {currentTrack.artist_id ? (
+                  <Link
+                    href={`/channel/${encodeURIComponent(currentTrack.artist_id)}`}
+                    onClick={() => setNowPlayingOpen(false)}
+                    className="hover:text-white hover:underline"
+                  >
+                    {currentTrack.artist}
+                  </Link>
+                ) : (
+                  currentTrack.artist
+                )}
+                {currentTrack.album ? ` · ${currentTrack.album}` : ""}
+              </p>
+              <div className="pt-1 flex items-center justify-center gap-2">
+                <button
+                  onClick={() => startRadioForTrack(currentTrack)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/15 px-3.5 py-1.5 text-xs font-medium text-white transition-colors"
+                >
+                  <Radio className="h-3.5 w-3.5" />
+                  Start radio
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Right Column: Up Next / Lyrics / Related */}
+        <div className="lg:col-span-5 flex flex-col min-h-[360px] lg:h-full overflow-hidden">
+          <div className="grid grid-cols-3 border-b border-white/10 text-xs font-medium tracking-wider">
+            {(
+              [
+                { id: "upnext", label: "UP NEXT" },
+                { id: "lyrics", label: "LYRICS" },
+                { id: "related", label: "RELATED" },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setNowPlayingTab(tab.id)}
+                className={`py-3 text-center transition-colors border-b-2 ${
+                  nowPlayingTab === tab.id
+                    ? "border-white text-white"
+                    : "border-transparent text-[#AAAAAA] hover:text-white"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex-1 overflow-y-auto pt-3 pr-1">
+            {nowPlayingTab === "upnext" && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between px-2 py-1 text-xs text-[#AAAAAA]">
+                  <div className="flex items-center gap-2">
+                    <span>Autoplay</span>
+                    <button
+                      onClick={() => setAutoRadio(!autoRadio)}
+                      aria-label="Toggle autoplay radio"
+                      className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                        autoRadio ? "bg-white" : "bg-[#3A3A3A]"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
+                          autoRadio ? "translate-x-4 bg-[#030303]" : "translate-x-1 bg-white"
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {queue.length > 1 && (
+                    <button
+                      onClick={clearQueue}
+                      className="inline-flex items-center gap-1 text-[#AAAAAA] hover:text-white transition-colors"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                <div className="divide-y divide-white/[0.06]">
+                  {queue.map((item, idx) => {
+                    const active = idx === currentIndex;
+                    return (
+                      <div
+                        key={`${item.video_id}-${idx}`}
+                        className={`group flex items-center justify-between gap-3 px-2 py-2.5 rounded-md transition-colors ${
+                          active ? "bg-[#212121]" : "hover:bg-white/[0.06]"
+                        }`}
+                      >
+                        <button
+                          onClick={() => jumpToIndex(idx)}
+                          className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                        >
+                          <div className="relative h-10 w-10 shrink-0 rounded overflow-hidden bg-[#121212]">
+                            {item.artwork_url && (
+                              <img
+                                src={getArtworkSrc(item.artwork_url, { size: 160 })}
+                                alt={item.title}
+                                loading="lazy"
+                                decoding="async"
+                                className="h-full w-full object-cover"
+                              />
+                            )}
+                            {active ? (
+                              <div className="absolute inset-0 bg-black/55 flex items-center justify-center">
+                                <span className="h-2.5 w-2.5 rounded-full bg-white animate-pulse" />
+                              </div>
+                            ) : (
+                              <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                                <Play className="h-4 w-4 text-white fill-current" />
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium text-white">
+                              {item.title}
+                            </p>
+                            <p className="truncate text-xs text-[#AAAAAA]">{item.artist}</p>
+                          </div>
+                        </button>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {item.duration_text && (
+                            <span className="text-xs text-[#AAAAAA] tabular-nums">
+                              {item.duration_text}
+                            </span>
+                          )}
+                          {!active && (
+                            <button
+                              onClick={() => removeFromQueue(idx)}
+                              aria-label="Remove from queue"
+                              className="opacity-0 group-hover:opacity-100 p-1 text-[#AAAAAA] hover:text-white transition-opacity"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {nowPlayingTab === "lyrics" && (
+              <div className="px-2 py-4">
+                {loadingLyrics ? (
+                  <div className="flex items-center gap-2 text-sm text-[#AAAAAA]">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Loading lyrics...</span>
+                  </div>
+                ) : lyrics?.lyrics ? (
+                  <div className="space-y-4">
+                    <div className="whitespace-pre-line text-base leading-relaxed text-white/90 font-normal">
+                      {lyrics.lyrics}
+                    </div>
+                    {lyrics.source && (
+                      <p className="text-xs text-[#717171] pt-4 border-t border-white/10">
+                        {lyrics.source}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-sm text-[#AAAAAA]">Lyrics unavailable for this track.</p>
+                )}
+              </div>
+            )}
+
+            {nowPlayingTab === "related" && (
+              <div className="space-y-2 px-1">
+                {queue.slice(currentIndex + 1, currentIndex + 15).length === 0 ? (
+                  <div className="py-6 text-sm text-[#AAAAAA] space-y-3">
+                    <p>No upcoming tracks queued yet.</p>
+                    {currentTrack && (
+                      <button
+                        onClick={() => startRadioForTrack(currentTrack)}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-white text-black px-4 py-1.5 text-xs font-semibold hover:bg-white/90 transition-colors"
+                      >
+                        <Radio className="h-3.5 w-3.5" />
+                        Load radio tracks
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  queue.slice(currentIndex + 1, currentIndex + 15).map((item, idx) => {
+                    const realIndex = currentIndex + 1 + idx;
+                    return (
+                      <button
+                        key={`rel-${item.video_id}-${idx}`}
+                        onClick={() => jumpToIndex(realIndex)}
+                        className="w-full flex items-center gap-3 px-2 py-2 rounded-md hover:bg-white/[0.06] text-left transition-colors"
+                      >
+                        <div className="h-10 w-10 shrink-0 rounded overflow-hidden bg-[#121212]">
+                          {item.artwork_url && (
+                            <img
+                              src={getArtworkSrc(item.artwork_url, { size: 160 })}
+                              alt={item.title}
+                              loading="lazy"
+                              decoding="async"
+                              className="h-full w-full object-cover"
+                            />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-white">{item.title}</p>
+                          <p className="truncate text-xs text-[#AAAAAA]">{item.artist}</p>
+                        </div>
+                        {item.duration_text && (
+                          <span className="text-xs text-[#AAAAAA] tabular-nums">
+                            {item.duration_text}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -19,8 +19,8 @@ import {
   Volume2,
   XCircle,
 } from "lucide-react";
-import { WrappedResponse } from "@/lib/api";
-import { ActiveAudioSample } from "@/components/wrapped/WrappedAudioBar";
+import { getArtworkSrc, WrappedResponse } from "@/lib/api";
+import { ActiveAudioSample } from "@/components/wrapped/WrappedDossier";
 import ArtistTradingCard from "@/components/wrapped/ArtistTradingCard";
 import ArtistSprintChart from "@/components/wrapped/ArtistSprintChart";
 
@@ -199,8 +199,9 @@ export default function WrappedStoryDeck({
               <div className="relative h-56 w-56 sm:h-64 sm:w-64 overflow-hidden rounded-2xl border border-chassis bg-surface-elevated shadow-2xl">
                 {data.intro_track.artwork_url ? (
                   <img
-                    src={data.intro_track.artwork_url}
+                    src={getArtworkSrc(data.intro_track.artwork_url, { highRes: true })}
                     alt={data.intro_track.track}
+                    decoding="async"
                     className="h-full w-full object-cover"
                   />
                 ) : (
@@ -246,23 +247,21 @@ export default function WrappedStoryDeck({
                   Opened on {data.intro_track.platform === "spotify" ? "Spotify" : "YouTube Music"}
                 </span>
 
-                {data.intro_track.preview_url && (
-                  <button
-                    onClick={() =>
-                      onPlaySample({
-                        title: data.intro_track!.track,
-                        subtitle: data.intro_track!.artist,
-                        previewUrl: data.intro_track!.preview_url!,
-                        artworkUrl: data.intro_track!.artwork_url,
-                        badge: `${data.year} Opener`,
-                      })
-                    }
-                    className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2 text-xs font-bold text-black hover:bg-slate-200 transition-colors"
-                  >
-                    <Play className="h-3.5 w-3.5 fill-current" />
-                    Play 30s Preview
-                  </button>
-                )}
+                <button
+                  onClick={() =>
+                    onPlaySample({
+                      title: data.intro_track!.track,
+                      subtitle: data.intro_track!.artist,
+                      previewUrl: data.intro_track!.preview_url || "",
+                      artworkUrl: data.intro_track!.artwork_url,
+                      badge: `${data.year} Opener`,
+                    })
+                  }
+                  className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#030303] hover:bg-white/90 transition-colors"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  Play
+                </button>
               </div>
             </div>
           </div>
@@ -318,7 +317,13 @@ export default function WrappedStoryDeck({
                   >
                     <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-chassis bg-surface-elevated">
                       {opt.artwork_url ? (
-                        <img src={opt.artwork_url} alt={opt.track} className="h-full w-full object-cover" />
+                        <img
+                          src={getArtworkSrc(opt.artwork_url, { size: 160 })}
+                          alt={opt.track}
+                          loading="lazy"
+                          decoding="async"
+                          className="h-full w-full object-cover"
+                        />
                       ) : (
                         <div className="flex h-full w-full items-center justify-center text-slate-500">
                           <Music2 className="h-5 w-5" />
@@ -350,23 +355,21 @@ export default function WrappedStoryDeck({
                   {Math.round(topTrack.total_minutes)} mins).
                   {topTrack.peak_month ? ` Peaked in ${topTrack.peak_month}.` : ""}
                 </div>
-                {topTrack.preview_url && (
-                  <button
-                    onClick={() =>
-                      onPlaySample({
-                        title: topTrack.track,
-                        subtitle: topTrack.artist,
-                        previewUrl: topTrack.preview_url!,
-                        artworkUrl: topTrack.artwork_url,
-                        badge: "#1 Track",
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-black hover:bg-amber-300 transition-colors"
-                  >
-                    <Play className="h-3.5 w-3.5 fill-current" />
-                    Spin #1 Track
-                  </button>
-                )}
+                <button
+                  onClick={() =>
+                    onPlaySample({
+                      title: topTrack.track,
+                      subtitle: topTrack.artist,
+                      previewUrl: topTrack.preview_url || "",
+                      artworkUrl: topTrack.artwork_url,
+                      badge: "#1 Track",
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 text-xs font-semibold text-[#030303] hover:bg-white/90 transition-colors"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  Play #1 track
+                </button>
               </div>
             )}
           </div>
@@ -509,23 +512,22 @@ export default function WrappedStoryDeck({
                 Your Top 5 Genres
               </h2>
               <p className="mt-1 text-sm text-slate-400">
-                Click any genre with a sample to audition a 30-second cut from that sound.
+                Click any genre to play a representative track from that sound.
               </p>
             </div>
 
             <div className="space-y-3">
               {data.top_genres.map((g) => {
-                const isPlayingThis =
-                  activeSample &&
-                  g.sample_preview_url &&
-                  activeSample.previewUrl === g.sample_preview_url;
+                const isPlayingThis = Boolean(
+                  activeSample && g.sample_track && activeSample.title === g.sample_track
+                );
 
                 return (
                   <div
                     key={g.genre}
                     className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-4 rounded-xl border p-4 transition-colors ${
                       isPlayingThis
-                        ? "border-indigo-400/60 bg-indigo-500/10"
+                        ? "border-white/30 bg-white/[0.06]"
                         : "border-chassis bg-surface"
                     }`}
                   >
@@ -542,26 +544,26 @@ export default function WrappedStoryDeck({
                         </div>
                         <p className="text-xs text-slate-400 font-mono">
                           {g.play_count.toLocaleString()} plays · {g.artist_count} artists
-                          {g.sample_track ? ` · Cut: ${g.sample_track}` : ""}
+                          {g.sample_track ? ` · ${g.sample_track}` : ""}
                         </p>
                       </div>
                     </div>
 
-                    {g.sample_preview_url && g.sample_track && (
+                    {g.sample_track && (
                       <button
                         onClick={() =>
                           onPlaySample({
                             title: g.sample_track!,
                             subtitle: g.sample_artist || g.genre,
-                            previewUrl: g.sample_preview_url!,
+                            previewUrl: g.sample_preview_url || "",
                             artworkUrl: g.sample_artwork_url,
                             badge: g.genre,
                           })
                         }
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-chassis bg-surface-elevated px-3 py-1.5 text-xs font-medium text-white hover:border-indigo-400 transition-colors shrink-0"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-surface-elevated px-3 py-1.5 text-xs font-medium text-white hover:border-white/30 transition-colors shrink-0"
                       >
-                        <Volume2 className="h-3.5 w-3.5 text-indigo-400" />
-                        <span>{isPlayingThis ? "Playing" : "Sample"}</span>
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        <span>{isPlayingThis ? "Playing" : "Play"}</span>
                       </button>
                     )}
                   </div>

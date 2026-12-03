@@ -2,146 +2,229 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { UploadCloud, RefreshCw, Radio } from "lucide-react";
-import SonicMasthead from "@/components/dashboard/SonicMasthead";
-import TimeframeSelector from "@/components/dashboard/TimeframeSelector";
-import TopArtistsCrate from "@/components/charts/TopArtistsCrate";
-import StudioTracklist from "@/components/charts/StudioTracklist";
-import SoundwaveActivity from "@/components/charts/SoundwaveActivity";
-import GenreFrequencies from "@/components/charts/GenreFrequencies";
-import PlatformTimeline from "@/components/charts/PlatformTimeline";
-import {
-  BehaviorResponse,
-  SummaryStats,
-  TopArtistItem,
-  TopGenreItem,
-  TopTrackItem,
-  TrendItem,
-  getBehaviorStats,
-  getSummaryStats,
-  getTopArtists,
-  getTopGenres,
-  getTopTracks,
-  getTrends,
-} from "@/lib/api";
+import { ChevronRight, Music2, Play } from "lucide-react";
+import { getArtworkSrc, getPlayerHome, PlayerHomeResponse } from "@/lib/api";
+import { usePlayer } from "@/components/player/PlayerContext";
+import { YTMShelfCard } from "@/components/ytm/YTMItems";
 
-export default function DashboardPage() {
-  const [timeframe, setTimeframe] = useState<string>("all");
-  const [loading, setLoading] = useState<boolean>(true);
-  const [stats, setStats] = useState<SummaryStats | null>(null);
-  const [topArtists, setTopArtists] = useState<TopArtistItem[]>([]);
-  const [topTracks, setTopTracks] = useState<TopTrackItem[]>([]);
-  const [topGenres, setTopGenres] = useState<TopGenreItem[]>([]);
-  const [behavior, setBehavior] = useState<BehaviorResponse>({
-    hourly: [],
-    day_of_week: [],
-    timezone: "Asia/Kolkata",
-  });
-  const [trends, setTrends] = useState<TrendItem[]>([]);
+const QUICK_MOODS = [
+  { label: "All", query: "" },
+  { label: "Focus", query: "focus instrumental study music" },
+  { label: "Energize", query: "workout hype music" },
+  { label: "Relax", query: "chill late night music" },
+  { label: "Commute", query: "feel good driving mix" },
+];
 
-  const loadData = async (tf: string) => {
-    setLoading(true);
-    try {
-      const [s, a, t, g, b, tr] = await Promise.all([
-        getSummaryStats(tf),
-        getTopArtists(tf, 50),
-        getTopTracks(tf, 50),
-        getTopGenres(tf, 20),
-        getBehaviorStats(tf, "Asia/Kolkata"),
-        getTrends(tf),
-      ]);
-      setStats(s);
-      setTopArtists(a);
-      setTopTracks(t);
-      setTopGenres(g);
-      setBehavior(b);
-      setTrends(tr);
-    } catch (err) {
-      console.error("Failed to load dashboard data:", err);
-    } finally {
-      setLoading(false);
-    }
-  };
+export default function HomePage() {
+  const { playTrack, playList, currentTrack, isPlaying } = usePlayer();
+  const [data, setData] = useState<PlayerHomeResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [activeMood, setActiveMood] = useState("All");
 
   useEffect(() => {
-    loadData(timeframe);
-  }, [timeframe]);
+    let cancelled = false;
+    getPlayerHome()
+      .then((res) => {
+        if (!cancelled) setData(res);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-  const isEmpty = stats && stats.total_streams === 0;
+  if (loading) {
+    return (
+      <div className="space-y-8 pt-2">
+        <div className="flex gap-2">
+          {[1, 2, 3, 4, 5].map((i) => (
+            <div key={i} className="h-8 w-20 rounded-lg bg-[#1A1A1A] animate-pulse" />
+          ))}
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+          {Array.from({ length: 9 }).map((_, idx) => (
+            <div key={idx} className="h-14 rounded-md bg-[#121212] animate-pulse" />
+          ))}
+        </div>
+        <div className="flex gap-4 overflow-hidden">
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <div key={idx} className="w-[180px] shrink-0 space-y-2">
+              <div className="aspect-square rounded-md bg-[#121212] animate-pulse" />
+              <div className="h-4 w-32 rounded bg-[#121212] animate-pulse" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-8">
-      {/* Studio Header & Console Controls */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="h-2 w-2 rounded-full bg-indigo-500 animate-pulse" />
-            <span className="font-mono text-xs uppercase tracking-wider text-slate-400">
-              Live Studio Session
-            </span>
-          </div>
-          <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-white">
-            Music Telemetry
-          </h1>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <TimeframeSelector current={timeframe} onChange={setTimeframe} />
-          <button
-            onClick={() => loadData(timeframe)}
-            title="Refresh analytics"
-            className="rounded-lg border border-chassis bg-surface p-2 text-slate-400 hover:text-white transition-colors"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-          </button>
-        </div>
+    <div className="space-y-10">
+      {/* YTM Mood Filter Chips */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        {QUICK_MOODS.map((m) =>
+          m.query ? (
+            <Link
+              key={m.label}
+              href={`/search?q=${encodeURIComponent(m.query)}`}
+              className="shrink-0 rounded-lg bg-white/10 hover:bg-white/20 px-3.5 py-1.5 text-sm font-medium text-white transition-colors"
+            >
+              {m.label}
+            </Link>
+          ) : (
+            <button
+              key={m.label}
+              onClick={() => setActiveMood(m.label)}
+              className={`shrink-0 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
+                activeMood === m.label
+                  ? "bg-white text-[#030303]"
+                  : "bg-white/10 text-white hover:bg-white/20"
+              }`}
+            >
+              {m.label}
+            </button>
+          )
+        )}
       </div>
 
-      {/* Hero: The Sonic Masthead */}
-      <SonicMasthead stats={stats} loading={loading} />
-
-      {/* Empty State Banner if no data ingested yet */}
-      {isEmpty && !loading && (
-        <div className="rounded-2xl border border-dashed border-chassis bg-surface/50 p-12 text-center">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-            <Radio className="h-7 w-7" />
-          </div>
-          <h2 className="mt-4 text-lg font-semibold text-white">No listening telemetry found</h2>
-          <p className="mt-2 max-w-md mx-auto text-xs text-slate-400 leading-relaxed font-mono">
-            Feed your Spotify export JSONs or Google Takeout watch-history to generate your unified cross-platform soundboard.
-          </p>
-          <div className="mt-6">
-            <Link
-              href="/upload"
-              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-md hover:bg-indigo-500 transition-colors font-mono"
+      {/* Quick Picks (from local moosik listening history) */}
+      {data && data.quick_picks.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between gap-4">
+            <h1 className="text-2xl font-bold tracking-tight text-white">
+              Quick picks
+            </h1>
+            <button
+              onClick={() => playList(data.quick_picks, 0)}
+              className="rounded-full border border-white/20 hover:bg-white/10 px-4 py-1.5 text-xs font-medium text-white transition-colors"
             >
-              <UploadCloud className="h-4 w-4" />
-              Open Import Bay
-            </Link>
+              Play all
+            </button>
           </div>
-        </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-6 gap-y-1">
+            {data.quick_picks.slice(0, 12).map((track, idx) => {
+              const active = currentTrack?.video_id === track.video_id;
+              return (
+                <button
+                  key={`${track.video_id}-${idx}`}
+                  onClick={() => playTrack(track)}
+                  className={`group flex items-center gap-3 px-2 py-2 rounded-md text-left transition-colors ${
+                    active ? "bg-[#212121]" : "hover:bg-white/[0.06]"
+                  }`}
+                >
+                  <div className="relative h-12 w-12 shrink-0 rounded overflow-hidden bg-[#121212]">
+                    {track.artwork_url ? (
+                      <img
+                        src={getArtworkSrc(track.artwork_url, { size: 160 })}
+                        alt={track.title}
+                        decoding="async"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="h-full w-full flex items-center justify-center text-[#717171]">
+                        <Music2 className="h-5 w-5" />
+                      </div>
+                    )}
+                    <div
+                      className={`absolute inset-0 bg-black/55 flex items-center justify-center transition-opacity ${
+                        active ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                      }`}
+                    >
+                      {active && isPlaying ? (
+                        <span className="h-2.5 w-2.5 rounded-full bg-white animate-pulse" />
+                      ) : (
+                        <Play className="h-4 w-4 text-white fill-current ml-0.5" />
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-white">
+                      {track.title}
+                    </p>
+                    <p className="truncate text-xs text-[#AAAAAA] mt-0.5">
+                      {track.artist}
+                      {track.play_count ? ` · ${track.play_count} plays` : ""}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
       )}
 
-      {/* Main Studio Two-Column Grid */}
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 items-start">
-        {/* Left Column: Artists & Tracks (7 of 12 cols) */}
-        <div className="lg:col-span-7 space-y-8">
-          <TopArtistsCrate artists={topArtists} loading={loading} />
-          <StudioTracklist tracks={topTracks} loading={loading} />
-        </div>
+      {/* Your Library Playlists Shelf (when connected) */}
+      {data && data.library_playlists.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xl font-bold tracking-tight text-white">
+              Your playlists
+            </h2>
+            <Link
+              href="/library"
+              className="inline-flex items-center gap-1 text-xs font-medium text-[#AAAAAA] hover:text-white transition-colors"
+            >
+              See all <ChevronRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
 
-        {/* Right Column: Telemetry Visualizers (5 of 12 cols) */}
-        <div className="lg:col-span-5 space-y-8">
-          <SoundwaveActivity
-            hourly={behavior.hourly}
-            dayOfWeek={behavior.day_of_week}
-            timezone={behavior.timezone}
-            loading={loading}
-          />
-          <GenreFrequencies genres={topGenres} loading={loading} />
-          <PlatformTimeline trends={trends} loading={loading} />
-        </div>
-      </div>
+          <div className="flex gap-5 overflow-x-auto pb-2">
+            {data.library_playlists.slice(0, 12).map((pl) => (
+              <Link
+                key={pl.id}
+                href={`/playlist/${encodeURIComponent(pl.id)}`}
+                className="group w-[164px] sm:w-[184px] shrink-0 space-y-2.5"
+              >
+                <div className="aspect-square w-full overflow-hidden rounded-md bg-[#181818]">
+                  {pl.thumbnail_url ? (
+                    <img
+                      src={getArtworkSrc(pl.thumbnail_url, { size: 240 })}
+                      alt={pl.title}
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover group-hover:brightness-75 transition-all"
+                    />
+                  ) : (
+                    <div className="h-full w-full flex items-center justify-center text-[#717171]">
+                      <Music2 className="h-10 w-10" />
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <p className="truncate text-sm font-medium text-white group-hover:underline">
+                    {pl.title}
+                  </p>
+                  <p className="truncate text-xs text-[#AAAAAA] mt-0.5">
+                    Playlist · {pl.track_count} songs
+                  </p>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* YouTube Music Home Shelves */}
+      {data?.shelves.map((shelf) => (
+        <section key={shelf.title} className="space-y-4">
+          <h2 className="text-xl font-bold tracking-tight text-white">
+            {shelf.title}
+          </h2>
+          <div className="flex gap-5 overflow-x-auto pb-2">
+            {shelf.items.map((item, idx) => (
+              <YTMShelfCard
+                key={`${shelf.title}-${item.browse_id || item.playlist_id || item.video_id || idx}`}
+                item={item}
+              />
+            ))}
+          </div>
+        </section>
+      ))}
     </div>
   );
 }
