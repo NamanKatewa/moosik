@@ -22,6 +22,7 @@ import {
   scrobblePlayerTrack,
   YTMPlaylistSummary,
 } from "@/lib/api";
+import { ensureAudioAnalyser } from "@/lib/audioAnalyser";
 
 declare global {
   interface Window {
@@ -71,11 +72,10 @@ interface PlayerContextValue {
   isYtmAuthed: boolean;
   accountName: string | null;
   ytHostRef: React.RefObject<HTMLDivElement>;
+  audioElement: HTMLAudioElement | null;
   videoRef: React.RefObject<HTMLVideoElement>;
   videoElement: HTMLVideoElement | null;
   bindVideoElement: (el: HTMLVideoElement | null) => void;
-  visualizerEnabled: boolean;
-  toggleVisualizer: () => void;
   newPlaylistModalOpen: boolean;
   editPlaylistTarget: PlaylistEditTarget | null;
   saveTrackTarget: PlayerTrackItem | null;
@@ -178,7 +178,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [autoRadio, setAutoRadio] = useState(true);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [nowPlayingTab, setNowPlayingTab] = useState<NowPlayingTab>("upnext");
-  const [visualizerEnabled, setVisualizerEnabled] = useState(true);
   const [lyrics, setLyrics] = useState<PlayerLyricsResponse | null>(null);
   const [loadingLyrics, setLoadingLyrics] = useState(false);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
@@ -244,6 +243,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [audioElement, setAudioElement] = useState<HTMLAudioElement | null>(null);
+  const bindAudioElement = useCallback((el: HTMLAudioElement | null) => {
+    audioRef.current = el;
+    setAudioElement(el);
+  }, []);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
   const bindVideoElement = useCallback((el: HTMLVideoElement | null) => {
@@ -310,10 +314,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (q === 360 || q === 480 || q === 720 || q === 1080) {
           setVideoQualityState(q);
         }
-      }
-      const savedVisualizer = localStorage.getItem("moosik_visualizer");
-      if (savedVisualizer === "0" || savedVisualizer === "false") {
-        setVisualizerEnabled(false);
       }
     } catch {
       // Ignore storage errors
@@ -798,6 +798,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         video?.pause();
         setIsPlaying(false);
       } else {
+        ensureAudioAnalyser(audio);
         audio
           .play()
           .then(() => {
@@ -877,16 +878,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     try {
       localStorage.setItem("moosik_video_quality", String(q));
     } catch {}
-  }, []);
-
-  const toggleVisualizer = useCallback(() => {
-    setVisualizerEnabled((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem("moosik_visualizer", next ? "1" : "0");
-      } catch {}
-      return next;
-    });
   }, []);
 
   const playTrack = useCallback(
@@ -1125,11 +1116,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         isYtmAuthed,
         accountName,
         ytHostRef,
+        audioElement,
         videoRef,
         videoElement,
         bindVideoElement,
-        visualizerEnabled,
-        toggleVisualizer,
         newPlaylistModalOpen,
         editPlaylistTarget,
         saveTrackTarget,
@@ -1180,7 +1170,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
       {/* Hidden HTML5 audio element for ad-free yt-dlp streaming */}
       <audio
-        ref={audioRef}
+        ref={bindAudioElement}
+        crossOrigin="anonymous"
         preload="auto"
         onTimeUpdate={(e) => {
           if (effectiveEngine === "stream") {
@@ -1200,6 +1191,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }}
         onPlaying={(e) => {
           if (effectiveEngine === "stream") {
+            ensureAudioAnalyser(e.currentTarget);
             setIsBuffering(false);
             setIsPlaying(true);
             if (playMode === "video" && videoRef.current && videoRef.current.readyState >= 1) {

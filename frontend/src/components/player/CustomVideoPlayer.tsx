@@ -243,15 +243,26 @@ export default function CustomVideoPlayer() {
                   {activeLyricLine.parts.map((part, idx) => {
                     const dur = Math.max(1, part.end_ms - part.start_ms);
                     const ratio = clamp((timeMs - part.start_ms) / dur, 0, 1);
-                    const partPct = Math.round(ratio * 1000) / 10;
+                    const head = Math.round(ratio * 124 * 10) / 10;
+                    const solid = Math.max(0, Math.round((head - 24) * 10) / 10);
+                    const lift = ratio > 0 && ratio < 1 ? Math.sin(ratio * Math.PI) * -1.5 : 0;
                     return (
                       <span
                         key={idx}
+                        className="inline-block whitespace-pre-wrap"
                         style={{
-                          backgroundImage: `linear-gradient(90deg, #FFFFFF ${partPct}%, rgba(255,255,255,0.45) ${partPct}%)`,
+                          backgroundImage:
+                            ratio >= 1
+                              ? "linear-gradient(90deg, #FFFFFF 0%, #FFFFFF 100%)"
+                              : ratio <= 0
+                                ? "linear-gradient(90deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.4) 100%)"
+                                : `linear-gradient(90deg, #FFFFFF ${solid}%, rgba(255,255,255,0.4) ${Math.min(100, head)}%)`,
                           WebkitBackgroundClip: "text",
                           backgroundClip: "text",
                           color: "transparent",
+                          transform: lift ? `translateY(${lift.toFixed(2)}px)` : undefined,
+                          textShadow:
+                            ratio > 0 && ratio < 1 ? "0 0 14px rgba(255,255,255,0.28)" : undefined,
                         }}
                       >
                         {part.text}
