@@ -15,6 +15,8 @@ from ..models import (
     PlayerHomeResponse,
     PlayerLikeRequest,
     PlayerLyricsResponse,
+    PlayerLyricsTranslateRequest,
+    PlayerLyricsTranslateResponse,
     PlayerPrefetchRequest,
     PlayerScrobbleRequest,
     PlayerScrobbleResponse,
@@ -25,6 +27,7 @@ from ..models import (
     YTMPlaylistDetail,
 )
 from ..services.artwork_cache import get_cached_artwork, prewarm_artwork_urls
+from ..services.lyrics_service import get_rich_lyrics_for_video, translate_lyrics_lines
 from ..services.ytm_client import YTMService
 from ..services.ytm_player import (
     get_browse_album,
@@ -33,13 +36,14 @@ from ..services.ytm_player import (
     get_explore_feed,
     get_home_feed,
     get_liked_tracks,
-    get_lyrics_for_video,
     get_mood_playlists,
     get_watch_queue,
     invalidate_stream_cache,
+    invalidate_video_cache,
     record_live_play,
     resolve_stream_info,
     resolve_track_for_playback,
+    resolve_video_info,
     search_music,
 )
 
@@ -137,12 +141,41 @@ def player_watch(video_id: str, limit: int = Query(25, ge=1, le=50)):
 
 
 @router.get("/lyrics/{video_id}", response_model=PlayerLyricsResponse)
-def player_lyrics(video_id: str, browse_id: Optional[str] = Query(None)):
+async def player_lyrics(
+    video_id: str,
+    browse_id: Optional[str] = Query(None),
+    title: Optional[str] = Query(None),
+    artist: Optional[str] = Query(None),
+    duration: Optional[int] = Query(None),
+    source: Optional[str] = Query(None),
+):
     try:
-        return get_lyrics_for_video(video_id, browse_id=browse_id)
+        return await get_rich_lyrics_for_video(
+            video_id=video_id,
+            browse_id=browse_id,
+            title=title,
+            artist=artist,
+            duration_seconds=duration,
+            preferred_source=source,
+        )
     except Exception as e:
         logger.error(f"Failed to fetch lyrics for {video_id}: {e}")
-        return PlayerLyricsResponse(video_id=video_id, lyrics=None, has_timestamps=False)
+        return PlayerLyricsResponse(video_id=video_id, lyrics=None, has_timestamps=False, sync_type="none")
+
+
+@router.post("/lyrics/translate", response_model=PlayerLyricsTranslateResponse)
+async def player_lyrics_translate(req: PlayerLyricsTranslateRequest):
+    try:
+        data = await translate_lyrics_lines(
+            lines=req.lines,
+            target_lang=req.target_lang,
+            romanize=req.romanize,
+            source_lang=req.source_lang,
+        )
+        return PlayerLyricsTranslateResponse(**data)
+    except Exception as e:
+        logger.error(f"Lyrics translation failed: {e}")
+        raise HTTPException(status_code=502, detail=f"Lyrics translation failed: {e}")
 
 
 @router.get("/playlist/{playlist_id}", response_model=YTMPlaylistDetail)
@@ -205,16 +238,21 @@ async def player_prefetch(req: PlayerPrefetchRequest, background_tasks: Backgrou
     return {"queued": len(clean_ids[:3])}
 
 
-@router.get("/stream/{video_id}")
-async def player_stream_audio(video_id: str, request: Request):
-    """Stream audio bytes with HTTP Range support for instant seeking."""
+async def _proxy_range_stream(
+    video_id: str,
+    request: Request,
+    resolver,
+    invalidator,
+    default_mime: str,
+    kind_label: str,
+):
     if not video_id or len(video_id) > 32:
         raise HTTPException(status_code=400, detail="Invalid video_id")
 
     range_header = request.headers.get("range")
 
     async def open_upstream(force_refresh: bool = False):
-        info = await resolve_stream_info(video_id, force_refresh=force_refresh)
+        info = await resolver(force_refresh=force_refresh)
         upstream_headers = dict(info.get("headers") or {})
         if range_header:
             upstream_headers["Range"] = range_header
@@ -229,17 +267,17 @@ async def player_stream_audio(video_id: str, request: Request):
         if upstream_resp.status_code in (403, 410):
             await upstream_resp.aclose()
             await client.aclose()
-            invalidate_stream_cache(video_id)
+            invalidator()
             client, upstream_resp, info = await open_upstream(force_refresh=True)
     except Exception as e:
-        logger.error(f"Stream resolution failed for {video_id}: {e}")
-        raise HTTPException(status_code=502, detail=f"Audio extraction failed: {e}")
+        logger.error(f"{kind_label} resolution failed for {video_id}: {e}")
+        raise HTTPException(status_code=502, detail=f"{kind_label} extraction failed: {e}")
 
     if upstream_resp.status_code >= 400:
         status = upstream_resp.status_code
         await upstream_resp.aclose()
         await client.aclose()
-        raise HTTPException(status_code=502, detail=f"Upstream audio error ({status})")
+        raise HTTPException(status_code=502, detail=f"Upstream {kind_label.lower()} error ({status})")
 
     response_headers = {
         "Accept-Ranges": "bytes",
@@ -249,8 +287,10 @@ async def player_stream_audio(video_id: str, request: Request):
         response_headers["Content-Range"] = upstream_resp.headers["content-range"]
     if upstream_resp.headers.get("content-length"):
         response_headers["Content-Length"] = upstream_resp.headers["content-length"]
+    if info.get("height"):
+        response_headers["X-Video-Quality"] = str(info["height"])
 
-    content_type = upstream_resp.headers.get("content-type") or info.get("content_type") or "audio/mp4"
+    content_type = upstream_resp.headers.get("content-type") or info.get("content_type") or default_mime
 
     async def stream_body():
         try:
@@ -265,6 +305,38 @@ async def player_stream_audio(video_id: str, request: Request):
         status_code=upstream_resp.status_code,
         media_type=content_type,
         headers=response_headers,
+    )
+
+
+@router.get("/stream/{video_id}")
+async def player_stream_audio(video_id: str, request: Request):
+    """Stream audio bytes with HTTP Range support for instant seeking."""
+    return await _proxy_range_stream(
+        video_id=video_id,
+        request=request,
+        resolver=lambda force_refresh=False: resolve_stream_info(video_id, force_refresh=force_refresh),
+        invalidator=lambda: invalidate_stream_cache(video_id),
+        default_mime="audio/mp4",
+        kind_label="Audio",
+    )
+
+
+@router.get("/video/{video_id}")
+async def player_stream_video(
+    video_id: str,
+    request: Request,
+    quality: int = Query(720, ge=144, le=2160),
+):
+    """Stream direct video bytes with HTTP Range support for custom <video> playback."""
+    return await _proxy_range_stream(
+        video_id=video_id,
+        request=request,
+        resolver=lambda force_refresh=False: resolve_video_info(
+            video_id, quality=quality, force_refresh=force_refresh
+        ),
+        invalidator=lambda: invalidate_video_cache(video_id, quality=quality),
+        default_mime="video/mp4",
+        kind_label="Video",
     )
 
 

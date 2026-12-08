@@ -1,8 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { BookmarkPlus, Loader2, Music2, Play, Radio, Trash2, X } from "lucide-react";
+import { BookmarkPlus, Music2, Play, Radio, Trash2, X } from "lucide-react";
 import { getArtworkSrc } from "@/lib/api";
+import BetterLyricsView from "./BetterLyricsView";
+import CustomVideoPlayer from "./CustomVideoPlayer";
 import { usePlayer } from "./PlayerContext";
 
 export default function NowPlayingSheet() {
@@ -11,6 +13,7 @@ export default function NowPlayingSheet() {
     currentIndex,
     currentTrack,
     isPlaying,
+    progress,
     playMode,
     effectiveEngine,
     autoRadio,
@@ -28,21 +31,43 @@ export default function NowPlayingSheet() {
     clearQueue,
     startRadioForTrack,
     openSaveToPlaylistModal,
+    seek,
+    getPlaybackTimeSec,
+    switchLyricsSource,
   } = usePlayer();
 
-  const showVideoStage = effectiveEngine === "embed";
+  const showEmbedFallback = effectiveEngine === "embed";
+  const showCustomVideo = !showEmbedFallback && playMode === "video";
+  const ambientArtwork = currentTrack?.artwork_url
+    ? getArtworkSrc(currentTrack.artwork_url, { size: 160 })
+    : undefined;
 
   return (
     <div
       aria-hidden={!nowPlayingOpen}
-      className={`fixed inset-x-0 top-16 bottom-[72px] z-40 bg-[#030303] transition-all duration-200 ease-out ${
+      className={`fixed inset-x-0 top-16 bottom-[72px] z-40 bg-[#030303] transition-all duration-200 ease-out overflow-hidden ${
         nowPlayingOpen && currentTrack
           ? "translate-y-0 opacity-100 pointer-events-auto"
           : "translate-y-full opacity-0 pointer-events-none"
       }`}
     >
-      <div className="mx-auto h-full max-w-7xl px-4 py-6 sm:px-8 grid grid-cols-1 lg:grid-cols-12 gap-8 overflow-y-auto lg:overflow-hidden">
-        {/* Left Stage: Song Artwork or Video Embed */}
+      {/* Subtle low-contrast ambient glow behind Now Playing */}
+      {ambientArtwork && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 overflow-hidden opacity-[0.14]"
+        >
+          <img
+            src={ambientArtwork}
+            alt=""
+            className="h-full w-full scale-125 object-cover blur-3xl saturate-150"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-[#030303]/60 via-[#030303]/70 to-[#030303]" />
+        </div>
+      )}
+
+      <div className="relative mx-auto h-full max-w-7xl px-4 py-6 sm:px-8 grid grid-cols-1 lg:grid-cols-12 gap-8 overflow-y-auto lg:overflow-hidden">
+        {/* Left Stage: Song Artwork or Direct Custom Video */}
         <div className="lg:col-span-7 flex flex-col items-center justify-center gap-5">
           {/* Song / Video Segmented Toggle */}
           <div className="inline-flex rounded-full bg-[#212121] p-1 text-xs font-medium">
@@ -64,9 +89,9 @@ export default function NowPlayingSheet() {
             </button>
           </div>
 
-          {/* Media Frame (keeps ytHostRef mounted permanently so embed never reloads on close) */}
+          {/* Media Frame */}
           <div className="relative w-full flex items-center justify-center">
-            {!showVideoStage && currentTrack && (
+            {!showCustomVideo && !showEmbedFallback && currentTrack && (
               <div className="w-full max-w-[380px] sm:max-w-[420px] aspect-square rounded-lg overflow-hidden bg-[#121212] shadow-2xl">
                 {currentTrack.artwork_url ? (
                   <img
@@ -83,9 +108,12 @@ export default function NowPlayingSheet() {
               </div>
             )}
 
+            {showCustomVideo && currentTrack && <CustomVideoPlayer />}
+
+            {/* Kept mounted offscreen only for rare audio-stream failure IFrame fallback */}
             <div
               className={
-                showVideoStage
+                showEmbedFallback
                   ? "w-full max-w-[680px] aspect-video rounded-lg overflow-hidden bg-black shadow-2xl"
                   : "fixed -left-[9999px] -top-[9999px] w-px h-px overflow-hidden pointer-events-none"
               }
@@ -133,8 +161,8 @@ export default function NowPlayingSheet() {
         </div>
 
         {/* Right Column: Up Next / Lyrics / Related */}
-        <div className="lg:col-span-5 flex flex-col min-h-[360px] lg:h-full overflow-hidden">
-          <div className="grid grid-cols-3 border-b border-white/10 text-xs font-medium tracking-wider">
+        <div className="lg:col-span-5 flex flex-col min-h-[420px] lg:h-full overflow-hidden">
+          <div className="grid grid-cols-3 border-b border-white/10 text-xs font-medium tracking-wider shrink-0">
             {(
               [
                 { id: "upnext", label: "UP NEXT" },
@@ -156,7 +184,11 @@ export default function NowPlayingSheet() {
             ))}
           </div>
 
-          <div className="flex-1 overflow-y-auto pt-3 pr-1">
+          <div
+            className={`flex-1 pt-3 ${
+              nowPlayingTab === "lyrics" ? "overflow-hidden" : "overflow-y-auto pr-1"
+            }`}
+          >
             {nowPlayingTab === "upnext" && (
               <div className="space-y-3">
                 <div className="flex items-center justify-between px-2 py-1 text-xs text-[#AAAAAA]">
@@ -254,28 +286,17 @@ export default function NowPlayingSheet() {
               </div>
             )}
 
-            {nowPlayingTab === "lyrics" && (
-              <div className="px-2 py-4">
-                {loadingLyrics ? (
-                  <div className="flex items-center gap-2 text-sm text-[#AAAAAA]">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Loading lyrics...</span>
-                  </div>
-                ) : lyrics?.lyrics ? (
-                  <div className="space-y-4">
-                    <div className="whitespace-pre-line text-base leading-relaxed text-white/90 font-normal">
-                      {lyrics.lyrics}
-                    </div>
-                    {lyrics.source && (
-                      <p className="text-xs text-[#717171] pt-4 border-t border-white/10">
-                        {lyrics.source}
-                      </p>
-                    )}
-                  </div>
-                ) : (
-                  <p className="text-sm text-[#AAAAAA]">Lyrics unavailable for this track.</p>
-                )}
-              </div>
+            {nowPlayingTab === "lyrics" && currentTrack && (
+              <BetterLyricsView
+                videoId={currentTrack.video_id}
+                lyrics={lyrics}
+                loading={loadingLyrics}
+                isPlaying={isPlaying}
+                progressSec={progress}
+                getPlaybackTimeSec={getPlaybackTimeSec}
+                onSeek={seek}
+                onSwitchSource={switchLyricsSource}
+              />
             )}
 
             {nowPlayingTab === "related" && (

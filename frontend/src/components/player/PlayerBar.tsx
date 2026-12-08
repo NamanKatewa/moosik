@@ -33,6 +33,7 @@ export default function PlayerBar() {
     currentTrack,
     isPlaying,
     isBuffering,
+    videoBuffering,
     resolvingQuery,
     progress,
     duration,
@@ -112,7 +113,7 @@ export default function PlayerBar() {
             aria-label={isPlaying ? "Pause" : "Play"}
             className="flex h-10 w-10 items-center justify-center rounded-full text-white hover:bg-white/10 transition-colors"
           >
-            {isBuffering ? (
+            {isBuffering || videoBuffering ? (
               <Loader2 className="h-6 w-6 animate-spin text-white" />
             ) : isPlaying ? (
               <Pause className="h-6 w-6 fill-current" />

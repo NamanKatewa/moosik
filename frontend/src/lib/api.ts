@@ -746,12 +746,48 @@ export interface PlayerWatchResponse {
   lyrics_browse_id?: string | null;
 }
 
+export interface LyricWordPart {
+  text: string;
+  start_ms: number;
+  end_ms: number;
+  is_background?: boolean;
+}
+
+export interface SyncedLyricLine {
+  text: string;
+  start_ms?: number | null;
+  end_ms?: number | null;
+  parts?: LyricWordPart[] | null;
+  agent?: string | null;
+  is_instrumental?: boolean;
+}
+
+export interface PlayerLyricsSourceOption {
+  key: string;
+  label: string;
+  sync_type: "richsync" | "linesync" | "plain" | string;
+}
+
 export interface PlayerLyricsResponse {
   video_id: string;
   lyrics?: string | null;
-  synced_lines?: Array<{ text: string; start_ms?: number; end_ms?: number }> | null;
+  synced_lines?: SyncedLyricLine[] | null;
   has_timestamps: boolean;
+  has_word_sync?: boolean;
+  sync_type?: "richsync" | "linesync" | "plain" | "none" | string;
   source?: string | null;
+  source_key?: string | null;
+  source_url?: string | null;
+  language?: string | null;
+  songwriters?: string[];
+  available_sources?: PlayerLyricsSourceOption[];
+}
+
+export interface PlayerLyricsTranslateResponse {
+  target_lang: string;
+  detected_source_lang?: string | null;
+  translations: string[];
+  romanizations: string[];
 }
 
 export interface PlayerAlbumDetail {
@@ -783,6 +819,10 @@ export interface PlayerArtistDetail {
 
 export function getPlayerStreamUrl(videoId: string): string {
   return `${API_BASE}/api/player/stream/${encodeURIComponent(videoId)}`;
+}
+
+export function getPlayerVideoUrl(videoId: string, quality: number = 720): string {
+  return `${API_BASE}/api/player/video/${encodeURIComponent(videoId)}?quality=${quality}`;
 }
 
 export function getHighResArtworkUrl(url?: string | null): string | undefined {
@@ -912,9 +952,51 @@ export async function getWatchQueue(videoId: string, limit: number = 25): Promis
   return fetchJson<PlayerWatchResponse>(`/api/player/watch/${encodeURIComponent(videoId)}?limit=${limit}`);
 }
 
-export async function getPlayerLyrics(videoId: string, browseId?: string | null): Promise<PlayerLyricsResponse> {
-  const qs = browseId ? `?browse_id=${encodeURIComponent(browseId)}` : "";
+export async function getPlayerLyrics(
+  videoId: string,
+  opts?:
+    | string
+    | null
+    | {
+        browseId?: string | null;
+        title?: string | null;
+        artist?: string | null;
+        durationSeconds?: number | null;
+        source?: string | null;
+      }
+): Promise<PlayerLyricsResponse> {
+  const params = new URLSearchParams();
+  if (typeof opts === "string") {
+    if (opts) params.set("browse_id", opts);
+  } else if (opts) {
+    if (opts.browseId) params.set("browse_id", opts.browseId);
+    if (opts.title) params.set("title", opts.title);
+    if (opts.artist) params.set("artist", opts.artist);
+    if (opts.durationSeconds && opts.durationSeconds > 0) {
+      params.set("duration", String(Math.round(opts.durationSeconds)));
+    }
+    if (opts.source) params.set("source", opts.source);
+  }
+  const qs = params.toString() ? `?${params.toString()}` : "";
   return fetchJson<PlayerLyricsResponse>(`/api/player/lyrics/${encodeURIComponent(videoId)}${qs}`);
+}
+
+export async function translatePlayerLyrics(payload: {
+  lines: string[];
+  target_lang?: string;
+  romanize?: boolean;
+  source_lang?: string | null;
+}): Promise<PlayerLyricsTranslateResponse> {
+  return fetchJson<PlayerLyricsTranslateResponse>("/api/player/lyrics/translate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      lines: payload.lines,
+      target_lang: payload.target_lang || "en",
+      romanize: Boolean(payload.romanize),
+      source_lang: payload.source_lang || null,
+    }),
+  });
 }
 
 export async function getBrowsePlaylist(playlistId: string): Promise<YTMPlaylistDetail> {

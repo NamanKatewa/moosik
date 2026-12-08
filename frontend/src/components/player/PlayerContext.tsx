@@ -33,6 +33,7 @@ declare global {
 export type RepeatMode = "off" | "all" | "one";
 export type PlayEngineMode = "song" | "video";
 export type NowPlayingTab = "upnext" | "lyrics" | "related";
+export type VideoQuality = 360 | 480 | 720 | 1080;
 
 export interface PlaylistEditTarget {
   id: string;
@@ -47,6 +48,9 @@ interface PlayerContextValue {
   currentTrack: PlayerTrackItem | null;
   isPlaying: boolean;
   isBuffering: boolean;
+  videoBuffering: boolean;
+  videoError: string | null;
+  videoQuality: VideoQuality;
   resolvingQuery: string | null;
   progress: number;
   duration: number;
@@ -67,6 +71,7 @@ interface PlayerContextValue {
   isYtmAuthed: boolean;
   accountName: string | null;
   ytHostRef: React.RefObject<HTMLDivElement>;
+  videoRef: React.RefObject<HTMLVideoElement>;
   newPlaylistModalOpen: boolean;
   editPlaylistTarget: PlaylistEditTarget | null;
   saveTrackTarget: PlayerTrackItem | null;
@@ -99,6 +104,13 @@ interface PlayerContextValue {
   toggleShuffle: () => void;
   cycleRepeat: () => void;
   setPlayMode: (mode: PlayEngineMode) => void;
+  setVideoQuality: (q: VideoQuality) => void;
+  setVideoBuffering: (val: boolean) => void;
+  setVideoError: (err: string | null) => void;
+  syncAudioWithVideoReady: () => void;
+  pauseAudioForVideoBuffer: () => void;
+  getPlaybackTimeSec: () => number;
+  switchLyricsSource: (sourceKey: string) => Promise<void>;
   setAutoRadio: (val: boolean) => void;
   setNowPlayingOpen: (open: boolean) => void;
   setNowPlayingTab: (tab: NowPlayingTab) => void;
@@ -155,6 +167,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>("off");
   const [playMode, setPlayModeState] = useState<PlayEngineMode>("song");
+  const [videoQuality, setVideoQualityState] = useState<VideoQuality>(720);
+  const [videoBuffering, setVideoBuffering] = useState(false);
+  const [videoError, setVideoError] = useState<string | null>(null);
   const [embedFallbackForVideo, setEmbedFallbackForVideo] = useState<string | null>(null);
   const [autoRadio, setAutoRadio] = useState(true);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
@@ -224,6 +239,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const pausedForVideoRef = useRef(false);
   const ytHostRef = useRef<HTMLDivElement>(null);
   const ytPlayerRef = useRef<any>(null);
   const ytReadyRef = useRef(false);
@@ -240,11 +257,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const effectiveEngine: "stream" | "embed" = useMemo(() => {
     if (!currentTrack) return "stream";
-    if (playMode === "video" || embedFallbackForVideo === currentTrack.video_id) {
+    if (embedFallbackForVideo === currentTrack.video_id) {
       return "embed";
     }
     return "stream";
-  }, [currentTrack, playMode, embedFallbackForVideo]);
+  }, [currentTrack, embedFallbackForVideo]);
 
   const refreshSidebarLibrary = useCallback(async () => {
     try {
@@ -275,6 +292,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         const parsed = Number(savedVol);
         if (!Number.isNaN(parsed) && parsed >= 0 && parsed <= 1) {
           setVolumeState(parsed);
+        }
+      }
+      const savedQuality = localStorage.getItem("moosik_video_quality");
+      if (savedQuality) {
+        const q = Number(savedQuality);
+        if (q === 360 || q === 480 || q === 720 || q === 1080) {
+          setVideoQualityState(q);
         }
       }
     } catch {
@@ -313,6 +337,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (effectiveEngine === "stream" && audioRef.current) {
         audioRef.current.currentTime = 0;
         audioRef.current.play().catch(() => {});
+        if (videoRef.current && videoRef.current.readyState >= 1) {
+          videoRef.current.currentTime = 0;
+          if (playMode === "video") videoRef.current.play().catch(() => {});
+        }
       } else if (ytPlayerRef.current && ytReadyRef.current) {
         ytPlayerRef.current.seekTo(0, true);
         ytPlayerRef.current.playVideo();
@@ -354,7 +382,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     } else {
       setIsPlaying(false);
     }
-  }, [queue, currentIndex, repeatMode, shuffle, autoRadio, currentTrack, effectiveEngine]);
+  }, [queue, currentIndex, repeatMode, shuffle, autoRadio, currentTrack, effectiveEngine, playMode]);
 
   useEffect(() => {
     nextTrackRef.current = nextTrack;
@@ -364,6 +392,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (progress > 4) {
       if (effectiveEngine === "stream" && audioRef.current) {
         audioRef.current.currentTime = 0;
+        if (videoRef.current && videoRef.current.readyState >= 1) {
+          videoRef.current.currentTime = 0;
+        }
       } else if (ytPlayerRef.current && ytReadyRef.current) {
         ytPlayerRef.current.seekTo(0, true);
       }
@@ -388,12 +419,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
   }, [currentIndex, queue]);
 
-  // Reset scrobble counter and fetch lyrics when currentTrack changes
+  // Reset scrobble counter and fetch rich lyrics when currentTrack changes
   useEffect(() => {
     if (!currentTrack) {
       setLyrics(null);
       setProgress(0);
       setDuration(0);
+      setVideoError(null);
+      setVideoBuffering(false);
+      pausedForVideoRef.current = false;
       return;
     }
 
@@ -401,12 +435,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     activeSecondsRef.current = 0;
     scrobbledKeyRef.current = null;
     setPlaybackError(null);
+    setVideoError(null);
+    setVideoBuffering(false);
+    pausedForVideoRef.current = false;
     setProgress(0);
     setDuration(currentTrack.duration_seconds || 0);
 
     let cancelled = false;
     setLoadingLyrics(true);
-    getPlayerLyrics(currentTrack.video_id)
+    getPlayerLyrics(currentTrack.video_id, {
+      title: currentTrack.title,
+      artist: currentTrack.artist,
+      durationSeconds: currentTrack.duration_seconds,
+    })
       .then((res) => {
         if (!cancelled) setLyrics(res);
       })
@@ -601,13 +642,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           : [],
       });
       navigator.mediaSession.setActionHandler("play", () => {
-        if (effectiveEngine === "stream") audioRef.current?.play().catch(() => {});
-        else ytPlayerRef.current?.playVideo();
+        if (effectiveEngine === "stream") {
+          audioRef.current?.play().catch(() => {});
+          if (playMode === "video" && videoRef.current && videoRef.current.readyState >= 1) {
+            videoRef.current.play().catch(() => {});
+          }
+        } else {
+          ytPlayerRef.current?.playVideo();
+        }
         setIsPlaying(true);
       });
       navigator.mediaSession.setActionHandler("pause", () => {
-        if (effectiveEngine === "stream") audioRef.current?.pause();
-        else ytPlayerRef.current?.pauseVideo();
+        if (effectiveEngine === "stream") {
+          audioRef.current?.pause();
+          videoRef.current?.pause();
+        } else {
+          ytPlayerRef.current?.pauseVideo();
+        }
         setIsPlaying(false);
       });
       navigator.mediaSession.setActionHandler("nexttrack", () => nextTrackRef.current());
@@ -615,18 +666,136 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Ignore MediaSession errors in unsupported contexts
     }
-  }, [currentTrack, effectiveEngine, prevTrack]);
+  }, [currentTrack, effectiveEngine, playMode, prevTrack]);
+
+  // Keep muted <video> element aligned with master <audio> element during Video mode
+  useEffect(() => {
+    if (effectiveEngine !== "stream" || playMode !== "video") {
+      if (pausedForVideoRef.current) {
+        pausedForVideoRef.current = false;
+        setVideoBuffering(false);
+        audioRef.current?.play().catch(() => {});
+      }
+      if (videoRef.current && !videoRef.current.paused) {
+        videoRef.current.pause();
+      }
+      return;
+    }
+
+    const syncInterval = setInterval(() => {
+      const audio = audioRef.current;
+      const video = videoRef.current;
+      if (!audio || !video || videoError || video.readyState < 2 || video.seeking) return;
+
+      if (!audio.paused && !pausedForVideoRef.current) {
+        const drift = Math.abs(video.currentTime - audio.currentTime);
+        if (drift > 0.35) {
+          video.currentTime = audio.currentTime;
+        }
+        if (video.paused && !videoBuffering) {
+          video.play().catch(() => {});
+        }
+      } else if (audio.paused && !video.paused) {
+        video.pause();
+      }
+    }, 350);
+
+    return () => clearInterval(syncInterval);
+  }, [effectiveEngine, playMode, videoError, videoBuffering]);
+
+  const pauseAudioForVideoBuffer = useCallback(() => {
+    if (effectiveEngine !== "stream" || playMode !== "video") return;
+    setVideoBuffering(true);
+    const audio = audioRef.current;
+    if (audio && !audio.paused) {
+      pausedForVideoRef.current = true;
+      audio.pause();
+    }
+  }, [effectiveEngine, playMode]);
+
+  const syncAudioWithVideoReady = useCallback(() => {
+    setVideoBuffering(false);
+    setVideoError(null);
+    const audio = audioRef.current;
+    const video = videoRef.current;
+    if (!audio || !video) return;
+
+    if (Math.abs(video.currentTime - audio.currentTime) > 0.25) {
+      video.currentTime = audio.currentTime;
+    }
+
+    if (pausedForVideoRef.current) {
+      pausedForVideoRef.current = false;
+      audio
+        .play()
+        .then(() => {
+          setIsPlaying(true);
+          video.play().catch(() => {});
+        })
+        .catch(() => {});
+    } else if (isPlaying && !audio.paused) {
+      video.play().catch(() => {});
+    }
+  }, [isPlaying]);
+
+  const getPlaybackTimeSec = useCallback(() => {
+    if (effectiveEngine === "stream" && audioRef.current) {
+      return audioRef.current.currentTime || 0;
+    }
+    if (ytPlayerRef.current && ytReadyRef.current) {
+      try {
+        const t = ytPlayerRef.current.getCurrentTime();
+        if (typeof t === "number") return t;
+      } catch {}
+    }
+    return progress;
+  }, [effectiveEngine, progress]);
+
+  const switchLyricsSource = useCallback(
+    async (sourceKey: string) => {
+      if (!currentTrack) return;
+      setLoadingLyrics(true);
+      try {
+        const res = await getPlayerLyrics(currentTrack.video_id, {
+          title: currentTrack.title,
+          artist: currentTrack.artist,
+          durationSeconds: currentTrack.duration_seconds,
+          source: sourceKey,
+        });
+        setLyrics(res);
+      } catch {
+        // Keep existing lyrics if source switch fails
+      } finally {
+        setLoadingLyrics(false);
+      }
+    },
+    [currentTrack]
+  );
 
   const togglePlay = useCallback(() => {
     if (!currentTrack) return;
     if (effectiveEngine === "stream") {
       const audio = audioRef.current;
+      const video = videoRef.current;
       if (!audio) return;
       if (isPlaying) {
+        pausedForVideoRef.current = false;
         audio.pause();
+        video?.pause();
         setIsPlaying(false);
       } else {
-        audio.play().then(() => setIsPlaying(true)).catch(() => {});
+        audio
+          .play()
+          .then(() => {
+            setIsPlaying(true);
+            if (playMode === "video" && video && video.readyState >= 1) {
+              if (Math.abs(video.currentTime - audio.currentTime) > 0.3) {
+                video.currentTime = audio.currentTime;
+              }
+              video.play().catch(() => {});
+            }
+          })
+          .catch(() => {});
       }
     } else if (ytPlayerRef.current && ytReadyRef.current) {
       if (isPlaying) {
@@ -637,7 +806,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setIsPlaying(true);
       }
     }
-  }, [currentTrack, effectiveEngine, isPlaying]);
+  }, [currentTrack, effectiveEngine, isPlaying, playMode]);
 
   const seek = useCallback(
     (seconds: number) => {
@@ -645,6 +814,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setProgress(clamped);
       if (effectiveEngine === "stream" && audioRef.current) {
         audioRef.current.currentTime = clamped;
+        if (videoRef.current && videoRef.current.readyState >= 1) {
+          videoRef.current.currentTime = clamped;
+        }
       } else if (ytPlayerRef.current && ytReadyRef.current) {
         ytPlayerRef.current.seekTo(clamped, true);
       }
@@ -676,14 +848,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const setPlayMode = useCallback(
     (mode: PlayEngineMode) => {
       if (mode === playMode) return;
-      pendingSeekRef.current = progress;
+      setVideoError(null);
       setPlayModeState(mode);
       if (mode === "video") {
         setNowPlayingOpen(true);
       }
     },
-    [playMode, progress]
+    [playMode]
   );
+
+  const setVideoQuality = useCallback((q: VideoQuality) => {
+    setVideoQualityState(q);
+    setVideoError(null);
+    try {
+      localStorage.setItem("moosik_video_quality", String(q));
+    } catch {}
+  }, []);
 
   const playTrack = useCallback(
     async (track: PlayerTrackItem, opts?: { startRadio?: boolean }) => {
@@ -830,9 +1010,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   );
 
   const closePlayer = useCallback(() => {
+    pausedForVideoRef.current = false;
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.removeAttribute("src");
+    }
+    if (videoRef.current) {
+      videoRef.current.pause();
+      videoRef.current.removeAttribute("src");
     }
     if (ytPlayerRef.current && ytReadyRef.current) {
       try {
@@ -893,6 +1078,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         currentTrack,
         isPlaying,
         isBuffering,
+        videoBuffering,
+        videoError,
+        videoQuality,
         resolvingQuery,
         progress,
         duration,
@@ -913,6 +1101,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         isYtmAuthed,
         accountName,
         ytHostRef,
+        videoRef,
         newPlaylistModalOpen,
         editPlaylistTarget,
         saveTrackTarget,
@@ -945,6 +1134,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         toggleShuffle,
         cycleRepeat,
         setPlayMode,
+        setVideoQuality,
+        setVideoBuffering,
+        setVideoError,
+        syncAudioWithVideoReady,
+        pauseAudioForVideoBuffer,
+        getPlaybackTimeSec,
+        switchLyricsSource,
         setAutoRadio,
         setNowPlayingOpen,
         setNowPlayingTab,
@@ -969,12 +1165,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           }
         }}
         onWaiting={() => {
-          if (effectiveEngine === "stream") setIsBuffering(true);
+          if (effectiveEngine === "stream") {
+            setIsBuffering(true);
+            videoRef.current?.pause();
+          }
         }}
-        onPlaying={() => {
+        onPlaying={(e) => {
           if (effectiveEngine === "stream") {
             setIsBuffering(false);
             setIsPlaying(true);
+            if (playMode === "video" && videoRef.current && videoRef.current.readyState >= 1) {
+              if (Math.abs(videoRef.current.currentTime - e.currentTarget.currentTime) > 0.3) {
+                videoRef.current.currentTime = e.currentTarget.currentTime;
+              }
+              videoRef.current.play().catch(() => {});
+            }
           }
         }}
         onEnded={() => {

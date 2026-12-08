@@ -747,12 +747,39 @@ class PlayerWatchResponse(BaseModel):
     lyrics_browse_id: Optional[str] = None
 
 
+class PlayerLyricsSourceOption(BaseModel):
+    key: str
+    label: str
+    sync_type: str = "plain"
+
+
 class PlayerLyricsResponse(BaseModel):
     video_id: str
     lyrics: Optional[str] = None
     synced_lines: Optional[List[Dict[str, Any]]] = None
     has_timestamps: bool = False
+    has_word_sync: bool = False
+    sync_type: str = "none"  # "richsync" | "linesync" | "plain" | "none"
     source: Optional[str] = None
+    source_key: Optional[str] = None
+    source_url: Optional[str] = None
+    language: Optional[str] = None
+    songwriters: List[str] = Field(default_factory=list)
+    available_sources: List[PlayerLyricsSourceOption] = Field(default_factory=list)
+
+
+class PlayerLyricsTranslateRequest(BaseModel):
+    lines: List[str] = Field(default_factory=list)
+    target_lang: str = "en"
+    romanize: bool = False
+    source_lang: Optional[str] = None
+
+
+class PlayerLyricsTranslateResponse(BaseModel):
+    target_lang: str
+    detected_source_lang: Optional[str] = None
+    translations: List[str] = Field(default_factory=list)
+    romanizations: List[str] = Field(default_factory=list)
 
 
 class PlayerAlbumDetail(BaseModel):

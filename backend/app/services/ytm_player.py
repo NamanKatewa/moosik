@@ -45,6 +45,8 @@ _PUBLIC_YTM_CLIENT: Optional[YTMusic] = None
 # Stream cache: video_id -> dict(url, headers, content_type, content_length, ext, expires_at)
 _STREAM_CACHE: Dict[str, Dict[str, Any]] = {}
 _STREAM_LOCKS: Dict[str, asyncio.Lock] = {}
+_VIDEO_CACHE: Dict[Tuple[str, int], Dict[str, Any]] = {}
+_VIDEO_LOCKS: Dict[Tuple[str, int], asyncio.Lock] = {}
 STREAM_CACHE_TTL_SECONDS = 5400  # 90 minutes
 
 # Short-lived feed and browse caches to keep navigation snappy
@@ -829,6 +831,123 @@ async def resolve_stream_info(video_id: str, force_refresh: bool = False) -> Dic
 
 def invalidate_stream_cache(video_id: str):
     _STREAM_CACHE.pop(video_id, None)
+
+
+def _normalize_video_quality(quality: int) -> int:
+    for q in (360, 480, 720, 1080):
+        if quality <= q:
+            return q
+    return 1080
+
+
+def _extract_ytdlp_video_sync(video_id: str, quality: int = 720) -> Dict[str, Any]:
+    q = _normalize_video_quality(quality)
+    fmt = (
+        f"bestvideo[ext=mp4][vcodec^=avc1][height<={q}][protocol^=http]/"
+        f"bestvideo[ext=mp4][height<={q}][protocol^=http]/"
+        f"bestvideo[height<={q}][protocol^=http]/"
+        f"best[ext=mp4][height<={q}][protocol^=http]/"
+        f"best[height<={q}]/best"
+    )
+    ydl_opts = {
+        "format": fmt,
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "extract_flat": False,
+    }
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+        stream_url = info.get("url")
+        if not stream_url:
+            raise RuntimeError("No video stream URL extracted.")
+        ext = info.get("ext") or "mp4"
+        content_type = "video/mp4" if ext == "mp4" else ("video/webm" if ext == "webm" else "video/mp4")
+        content_length = info.get("filesize") or info.get("filesize_approx")
+        height = info.get("height") or q
+
+        avail_heights = sorted(
+            {
+                int(f["height"])
+                for f in (info.get("formats") or [])
+                if isinstance(f, dict)
+                and f.get("vcodec") not in (None, "none")
+                and str(f.get("protocol", "")).startswith("http")
+                and isinstance(f.get("height"), (int, float))
+                and int(f["height"]) in (360, 480, 720, 1080)
+            }
+        )
+
+        # Opportunistically cache direct HTTP H.264 MP4 variants for instant quality switching
+        base_headers = info.get("http_headers") or {}
+        expires_at = time.time() + STREAM_CACHE_TTL_SECONDS
+        for f in info.get("formats") or []:
+            if not isinstance(f, dict):
+                continue
+            fh = f.get("height")
+            furl = f.get("url")
+            if (
+                fh in (360, 480, 720, 1080)
+                and furl
+                and f.get("ext") == "mp4"
+                and str(f.get("vcodec") or "").startswith("avc1")
+                and str(f.get("protocol") or "").startswith("http")
+            ):
+                key = (video_id, int(fh))
+                if key not in _VIDEO_CACHE:
+                    flen = f.get("filesize") or f.get("filesize_approx")
+                    _VIDEO_CACHE[key] = {
+                        "url": furl,
+                        "headers": f.get("http_headers") or base_headers,
+                        "content_type": "video/mp4",
+                        "content_length": int(flen) if flen else None,
+                        "ext": "mp4",
+                        "height": int(fh),
+                        "available_qualities": avail_heights,
+                        "expires_at": expires_at,
+                    }
+
+        return {
+            "url": stream_url,
+            "headers": base_headers,
+            "content_type": content_type,
+            "content_length": int(content_length) if content_length else None,
+            "ext": ext,
+            "height": int(height) if height else q,
+            "available_qualities": avail_heights,
+            "expires_at": expires_at,
+        }
+
+
+async def resolve_video_info(
+    video_id: str, quality: int = 720, force_refresh: bool = False
+) -> Dict[str, Any]:
+    q = _normalize_video_quality(quality)
+    key = (video_id, q)
+    now = time.time()
+    if not force_refresh:
+        cached = _VIDEO_CACHE.get(key)
+        if cached and cached["expires_at"] > now:
+            return cached
+
+    lock = _VIDEO_LOCKS.setdefault(key, asyncio.Lock())
+    async with lock:
+        if not force_refresh:
+            cached = _VIDEO_CACHE.get(key)
+            if cached and cached["expires_at"] > time.time():
+                return cached
+        info = await asyncio.to_thread(_extract_ytdlp_video_sync, video_id, q)
+        _VIDEO_CACHE[key] = info
+        return info
+
+
+def invalidate_video_cache(video_id: str, quality: Optional[int] = None):
+    if quality is not None:
+        _VIDEO_CACHE.pop((video_id, _normalize_video_quality(quality)), None)
+    else:
+        for k in [k for k in _VIDEO_CACHE if k[0] == video_id]:
+            _VIDEO_CACHE.pop(k, None)
 
 
 def record_live_play(
