@@ -72,6 +72,10 @@ interface PlayerContextValue {
   accountName: string | null;
   ytHostRef: React.RefObject<HTMLDivElement>;
   videoRef: React.RefObject<HTMLVideoElement>;
+  videoElement: HTMLVideoElement | null;
+  bindVideoElement: (el: HTMLVideoElement | null) => void;
+  visualizerEnabled: boolean;
+  toggleVisualizer: () => void;
   newPlaylistModalOpen: boolean;
   editPlaylistTarget: PlaylistEditTarget | null;
   saveTrackTarget: PlayerTrackItem | null;
@@ -174,6 +178,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [autoRadio, setAutoRadio] = useState(true);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [nowPlayingTab, setNowPlayingTab] = useState<NowPlayingTab>("upnext");
+  const [visualizerEnabled, setVisualizerEnabled] = useState(true);
   const [lyrics, setLyrics] = useState<PlayerLyricsResponse | null>(null);
   const [loadingLyrics, setLoadingLyrics] = useState(false);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
@@ -240,6 +245,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
+  const bindVideoElement = useCallback((el: HTMLVideoElement | null) => {
+    videoRef.current = el;
+    setVideoElement(el);
+  }, []);
   const pausedForVideoRef = useRef(false);
   const ytHostRef = useRef<HTMLDivElement>(null);
   const ytPlayerRef = useRef<any>(null);
@@ -300,6 +310,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (q === 360 || q === 480 || q === 720 || q === 1080) {
           setVideoQualityState(q);
         }
+      }
+      const savedVisualizer = localStorage.getItem("moosik_visualizer");
+      if (savedVisualizer === "0" || savedVisualizer === "false") {
+        setVisualizerEnabled(false);
       }
     } catch {
       // Ignore storage errors
@@ -865,6 +879,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     } catch {}
   }, []);
 
+  const toggleVisualizer = useCallback(() => {
+    setVisualizerEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("moosik_visualizer", next ? "1" : "0");
+      } catch {}
+      return next;
+    });
+  }, []);
+
   const playTrack = useCallback(
     async (track: PlayerTrackItem, opts?: { startRadio?: boolean }) => {
       setEmbedFallbackForVideo(null);
@@ -1102,6 +1126,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         accountName,
         ytHostRef,
         videoRef,
+        videoElement,
+        bindVideoElement,
+        visualizerEnabled,
+        toggleVisualizer,
         newPlaylistModalOpen,
         editPlaylistTarget,
         saveTrackTarget,

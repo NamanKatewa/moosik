@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { BookmarkPlus, Music2, Play, Radio, Trash2, X } from "lucide-react";
+import { BookmarkPlus, Music2, Play, Radio, Trash2, Waves, X } from "lucide-react";
 import { getArtworkSrc } from "@/lib/api";
 import BetterLyricsView from "./BetterLyricsView";
 import CustomVideoPlayer from "./CustomVideoPlayer";
+import KawarpBackdrop from "./KawarpBackdrop";
 import { usePlayer } from "./PlayerContext";
 
 export default function NowPlayingSheet() {
@@ -22,6 +23,9 @@ export default function NowPlayingSheet() {
     lyrics,
     loadingLyrics,
     ytHostRef,
+    videoElement,
+    visualizerEnabled,
+    toggleVisualizer,
     setPlayMode,
     setAutoRadio,
     setNowPlayingOpen,
@@ -39,7 +43,7 @@ export default function NowPlayingSheet() {
   const showEmbedFallback = effectiveEngine === "embed";
   const showCustomVideo = !showEmbedFallback && playMode === "video";
   const ambientArtwork = currentTrack?.artwork_url
-    ? getArtworkSrc(currentTrack.artwork_url, { size: 160 })
+    ? getArtworkSrc(currentTrack.artwork_url, { size: 320 })
     : undefined;
 
   return (
@@ -51,41 +55,52 @@ export default function NowPlayingSheet() {
           : "translate-y-full opacity-0 pointer-events-none"
       }`}
     >
-      {/* Subtle low-contrast ambient glow behind Now Playing */}
-      {ambientArtwork && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 overflow-hidden opacity-[0.14]"
-        >
-          <img
-            src={ambientArtwork}
-            alt=""
-            className="h-full w-full scale-125 object-cover blur-3xl saturate-150"
-          />
-          <div className="absolute inset-0 bg-gradient-to-b from-[#030303]/60 via-[#030303]/70 to-[#030303]" />
-        </div>
-      )}
+      {/* Better Lyrics Kawarp WebGL fluid background */}
+      <KawarpBackdrop
+        artworkUrl={ambientArtwork}
+        videoElement={showCustomVideo ? videoElement : null}
+        active={nowPlayingOpen && Boolean(currentTrack)}
+        enabled={visualizerEnabled}
+        isPlaying={isPlaying}
+      />
 
       <div className="relative mx-auto h-full max-w-7xl px-4 py-6 sm:px-8 grid grid-cols-1 lg:grid-cols-12 gap-8 overflow-y-auto lg:overflow-hidden">
         {/* Left Stage: Song Artwork or Direct Custom Video */}
         <div className="lg:col-span-7 flex flex-col items-center justify-center gap-5">
-          {/* Song / Video Segmented Toggle */}
-          <div className="inline-flex rounded-full bg-[#212121] p-1 text-xs font-medium">
+          {/* Song / Video Segmented Toggle + Ambient Visualizer Toggle */}
+          <div className="flex items-center gap-2">
+            <div className="inline-flex rounded-full bg-[#212121] p-1 text-xs font-medium">
+              <button
+                onClick={() => setPlayMode("song")}
+                className={`px-4 py-1.5 rounded-full transition-colors ${
+                  playMode === "song" ? "bg-[#3A3A3A] text-white" : "text-[#AAAAAA] hover:text-white"
+                }`}
+              >
+                Song
+              </button>
+              <button
+                onClick={() => setPlayMode("video")}
+                className={`px-4 py-1.5 rounded-full transition-colors ${
+                  playMode === "video" ? "bg-[#3A3A3A] text-white" : "text-[#AAAAAA] hover:text-white"
+                }`}
+              >
+                Video
+              </button>
+            </div>
+
             <button
-              onClick={() => setPlayMode("song")}
-              className={`px-4 py-1.5 rounded-full transition-colors ${
-                playMode === "song" ? "bg-[#3A3A3A] text-white" : "text-[#AAAAAA] hover:text-white"
+              type="button"
+              onClick={toggleVisualizer}
+              aria-label="Toggle ambient visualizer"
+              aria-pressed={visualizerEnabled}
+              title={visualizerEnabled ? "Ambient visualizer on" : "Ambient visualizer off"}
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#212121] transition-colors ${
+                visualizerEnabled
+                  ? "text-white hover:bg-[#3A3A3A]"
+                  : "text-[#717171] hover:text-white hover:bg-[#2A2A2A]"
               }`}
             >
-              Song
-            </button>
-            <button
-              onClick={() => setPlayMode("video")}
-              className={`px-4 py-1.5 rounded-full transition-colors ${
-                playMode === "video" ? "bg-[#3A3A3A] text-white" : "text-[#AAAAAA] hover:text-white"
-              }`}
-            >
-              Video
+              <Waves className="h-3.5 w-3.5" />
             </button>
           </div>
 

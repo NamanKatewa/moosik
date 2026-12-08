@@ -17,6 +17,10 @@ LYRICS_CACHE_TTL_SECONDS = 900  # 15 minutes
 _LYRICS_CACHE: Dict[str, Tuple[float, Dict[str, PlayerLyricsResponse]]] = {}
 _TRANSLATE_CACHE: Dict[Tuple[str, ...], Tuple[float, Dict[str, Any]]] = {}
 
+# Synced against upstream github.com/better-lyrics/better-lyrics
+# (src/core/constants.ts & src/modules/lyrics/providers/*.ts)
+BLYRICS_UPSTREAM_TAG = "v3.1.0.1"
+
 UNISON_ENDPOINT = "https://unison.betterlyrics.org/lyrics"
 BLYRICS_ENDPOINT = "https://lyrics-api.boidu.dev/getLyrics"
 LRCLIB_GET_ENDPOINT = "https://lrclib.net/api/get"

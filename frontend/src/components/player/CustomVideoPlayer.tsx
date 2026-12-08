@@ -43,6 +43,7 @@ export default function CustomVideoPlayer() {
     isMuted,
     lyrics,
     videoRef,
+    bindVideoElement,
     togglePlay,
     seek,
     setVolume,
@@ -173,9 +174,10 @@ export default function CustomVideoPlayer() {
       {/* Direct HTML5 Video Stream (muted; audio plays seamlessly from master <audio>) */}
       <video
         key={`${currentTrack.video_id}-${videoQuality}-${reloadNonce}`}
-        ref={videoRef}
+        ref={bindVideoElement}
         src={videoSrc}
         poster={posterUrl}
+        crossOrigin="anonymous"
         muted
         playsInline
         preload="auto"
