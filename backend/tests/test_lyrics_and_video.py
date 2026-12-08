@@ -216,7 +216,7 @@ class TestLyricsAndVideo(unittest.TestCase):
             }
         )
         self.assertIsNotNone(track)
-        self.assertIn("=w544-h544-l95-rj", track.artwork_url)
+        self.assertIn("=w160-h160-l85-rj-rw", track.artwork_url)
 
         fake_ytm = unittest.mock.MagicMock()
         fake_ytm.get_watch_playlist.return_value = {"related": "MPTRt_TEST"}

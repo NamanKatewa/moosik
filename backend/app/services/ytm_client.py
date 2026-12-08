@@ -41,8 +41,8 @@ def _atomic_write_json(path: Path, data: Any) -> None:
     os.replace(tmp_path, path)
 
 
-def optimize_thumb_url(url: Optional[str], size: int = 544) -> Optional[str]:
-    """Rewrite artwork URLs to crisp, cache-consistent sizes matching their UI slot."""
+def optimize_thumb_url(url: Optional[str], size: int = 240) -> Optional[str]:
+    """Rewrite artwork URLs to compact, cache-consistent sizes matching their UI slot."""
     if not url or not isinstance(url, str):
         return url
 
@@ -53,7 +53,7 @@ def optimize_thumb_url(url: Optional[str], size: int = 544) -> Optional[str]:
     ):
         updated = re.sub(
             r"=(?:w\d+-h\d+|s\d+)[^&\s]*",
-            f"=w{size}-h{size}-l95-rj",
+            f"=w{size}-h{size}-l85-rj-rw",
             url,
         )
         return updated
@@ -61,8 +61,10 @@ def optimize_thumb_url(url: Optional[str], size: int = 544) -> Optional[str]:
     if "is1-ssl.mzstatic.com" in url:
         return re.sub(r"\d+x\d+bb\.(jpg|png)", f"{size}x{size}bb.jpg", url)
 
-    if "i.ytimg.com" in url and "?" not in url and "/mqdefault.jpg" in url:
-        return url.replace("/mqdefault.jpg", "/hqdefault.jpg")
+    if "i.ytimg.com" in url and "?" not in url and size <= 240:
+        for variant in ("/hqdefault.jpg", "/sddefault.jpg", "/maxresdefault.jpg"):
+            if variant in url:
+                return url.replace(variant, "/mqdefault.jpg")
 
     return url
 
@@ -534,10 +536,10 @@ class YTMService:
 
         results = []
         for p in raw_playlists:
-            # Normalize thumbnail to crisp card size
+            # Normalize thumbnail to compact card size
             thumbs = p.get("thumbnails", [])
             raw_thumb = thumbs[-1].get("url") if thumbs else None
-            thumb_url = optimize_thumb_url(raw_thumb, size=544)
+            thumb_url = optimize_thumb_url(raw_thumb, size=240)
             
             # Count string to int
             count_str = str(p.get("count", 0))
@@ -580,7 +582,7 @@ class YTMService:
             track_thumbs = t.get("thumbnails", [])
             track_thumb = optimize_thumb_url(
                 track_thumbs[-1].get("url") if track_thumbs else None,
-                size=544,
+                size=160,
             )
 
             tracks.append(
@@ -694,7 +696,7 @@ class YTMService:
             thumbs = best.get("thumbnails", [])
             thumb_url = optimize_thumb_url(
                 thumbs[-1].get("url") if thumbs else None,
-                size=544,
+                size=160,
             )
 
             return {

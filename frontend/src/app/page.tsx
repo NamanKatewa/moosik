@@ -119,7 +119,7 @@ export default function HomePage() {
                   <div className="relative h-12 w-12 shrink-0 rounded overflow-hidden bg-[#121212]">
                     {track.artwork_url ? (
                       <img
-                        src={getArtworkSrc(track.artwork_url, { size: 226 })}
+                        src={getArtworkSrc(track.artwork_url, { size: 160 })}
                         alt={track.title}
                         decoding="async"
                         className="h-full w-full object-cover"
@@ -183,7 +183,7 @@ export default function HomePage() {
                 <div className="aspect-square w-full overflow-hidden rounded-md bg-[#181818]">
                   {pl.thumbnail_url ? (
                     <img
-                      src={getArtworkSrc(pl.thumbnail_url, { size: 480 })}
+                      src={getArtworkSrc(pl.thumbnail_url, { size: 240 })}
                       alt={pl.title}
                       loading="lazy"
                       decoding="async"

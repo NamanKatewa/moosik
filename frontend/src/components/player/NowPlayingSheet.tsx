@@ -70,7 +70,7 @@ export default function NowPlayingSheet() {
   const showEmbedFallback = effectiveEngine === "embed";
   const showCustomVideo = !showEmbedFallback && playMode === "video";
   const ambientArtwork = currentTrack?.artwork_url
-    ? getArtworkSrc(currentTrack.artwork_url, { size: 480 })
+    ? getArtworkSrc(currentTrack.artwork_url, { size: 240 })
     : undefined;
 
   return (
@@ -125,7 +125,7 @@ export default function NowPlayingSheet() {
               >
                 {currentTrack.artwork_url ? (
                   <img
-                    src={getArtworkSrc(currentTrack.artwork_url, { highRes: true })}
+                    src={getArtworkSrc(currentTrack.artwork_url, { maxRes: true })}
                     alt={currentTrack.title}
                     decoding="async"
                     className="h-full w-full object-cover"
@@ -267,7 +267,7 @@ export default function NowPlayingSheet() {
                           <div className="relative h-10 w-10 shrink-0 rounded overflow-hidden bg-[#121212]">
                             {item.artwork_url && (
                               <img
-                                src={getArtworkSrc(item.artwork_url, { size: 226 })}
+                                src={getArtworkSrc(item.artwork_url, { size: 160 })}
                                 alt={item.title}
                                 loading="lazy"
                                 decoding="async"
@@ -374,7 +374,7 @@ export default function NowPlayingSheet() {
                                   <div className="relative h-11 w-11 shrink-0 rounded overflow-hidden bg-[#121212]">
                                     {item.artwork_url ? (
                                       <img
-                                        src={getArtworkSrc(item.artwork_url, { size: 226 })}
+                                        src={getArtworkSrc(item.artwork_url, { size: 160 })}
                                         alt={item.title}
                                         loading="lazy"
                                         decoding="async"
@@ -460,7 +460,7 @@ export default function NowPlayingSheet() {
                                   >
                                     {item.artwork_url ? (
                                       <img
-                                        src={getArtworkSrc(item.artwork_url, { size: 360 })}
+                                        src={getArtworkSrc(item.artwork_url, { size: 240 })}
                                         alt={item.title}
                                         loading="lazy"
                                         decoding="async"

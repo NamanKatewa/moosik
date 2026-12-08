@@ -156,7 +156,7 @@ export default function CustomVideoPlayer() {
   const videoSrc = `${getPlayerVideoUrl(currentTrack.video_id, videoQuality)}&r=${reloadNonce}`;
   const pct = duration > 0 ? Math.min(100, (progress / duration) * 100) : 0;
   const posterUrl = currentTrack.artwork_url
-    ? getArtworkSrc(currentTrack.artwork_url, { highRes: true })
+    ? getArtworkSrc(currentTrack.artwork_url, { maxRes: true })
     : undefined;
   const showSpinner = (videoBuffering || isBuffering) && !videoError;
   const hudVisible = controlsVisible || !isPlaying || qualityMenuOpen;

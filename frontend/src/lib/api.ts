@@ -838,19 +838,24 @@ export function getPlayerVideoUrl(videoId: string, quality: number = 720): strin
   return `${API_BASE}/api/player/video/${encodeURIComponent(videoId)}?quality=${quality}`;
 }
 
-export function getHighResArtworkUrl(url?: string | null): string | undefined {
+export function getHighResArtworkUrl(
+  url?: string | null,
+  maxRes: boolean = false
+): string | undefined {
   if (!url) return undefined;
+  const targetSize = maxRes ? "w1200-h1200-l95-rj" : "w544-h544-l90-rj-rw";
   if (
     url.includes("googleusercontent.com") ||
     url.includes("yt3.ggpht.com")
   ) {
     if (/=(?:w\d+-h\d+|s\d+)/.test(url)) {
-      return url.replace(/=(?:w\d+-h\d+|s\d+)[^&\s]*/, "=w1200-h1200-l95-rj");
+      return url.replace(/=(?:w\d+-h\d+|s\d+)[^&\s]*/, `=${targetSize}`);
     }
-    return `${url}=w1200-h1200-l95-rj`;
+    return `${url}=${targetSize}`;
   }
   if (url.includes("is1-ssl.mzstatic.com")) {
-    return url.replace(/\d+x\d+bb\.(jpg|png)/, "1200x1200bb.jpg");
+    const mzSize = maxRes ? "1200x1200bb.jpg" : "600x600bb.jpg";
+    return url.replace(/\d+x\d+bb\.(jpg|png)/, mzSize);
   }
   if (url.includes("i.ytimg.com") && !url.includes("?")) {
     return url
@@ -862,13 +867,15 @@ export function getHighResArtworkUrl(url?: string | null): string | undefined {
 
 export function getArtworkSrc(
   url?: string | null,
-  opts?: { highRes?: boolean; size?: number }
+  opts?: { highRes?: boolean; maxRes?: boolean; size?: number }
 ): string | undefined {
   if (!url) return undefined;
   let normalized = url;
 
-  if (opts?.highRes) {
-    normalized = getHighResArtworkUrl(url) || url;
+  if (opts?.maxRes) {
+    normalized = getHighResArtworkUrl(url, true) || url;
+  } else if (opts?.highRes) {
+    normalized = getHighResArtworkUrl(url, false) || url;
   } else if (opts?.size) {
     const s = opts.size;
     if (
@@ -877,24 +884,22 @@ export function getArtworkSrc(
     ) {
       normalized = normalized.replace(
         /=(?:w\d+-h\d+|s\d+)[^&\s]*/,
-        `=w${s}-h${s}-l92-rj`
+        `=w${s}-h${s}-l85-rj-rw`
       );
     } else if (normalized.includes("is1-ssl.mzstatic.com")) {
       normalized = normalized.replace(/\d+x\d+bb\.(jpg|png)/, `${s}x${s}bb.jpg`);
-    } else if (normalized.includes("i.ytimg.com") && !normalized.includes("?")) {
-      normalized = normalized.replace("/mqdefault.jpg", "/hqdefault.jpg");
     }
   } else {
-    // Keep non-hero thumbnails sharp at 360px instead of upscaling 160px stamps
+    // Shrink unoptimized big thumbnails from older caches/endpoints (e.g. Wrapped)
     if (
       normalized.includes("googleusercontent.com") ||
       normalized.includes("yt3.ggpht.com")
     ) {
-      normalized = normalized.replace(/=s576[^&\s]*/, "=w360-h360-l92-rj");
+      normalized = normalized.replace(/=s576[^&\s]*/, "=w240-h240-l85-rj-rw");
     } else if (normalized.includes("is1-ssl.mzstatic.com")) {
-      normalized = normalized.replace(/600x600bb\.(jpg|png)/, "360x360bb.jpg");
+      normalized = normalized.replace(/600x600bb\.(jpg|png)/, "240x240bb.jpg");
     } else if (normalized.includes("i.ytimg.com") && !normalized.includes("?")) {
-      normalized = normalized.replace("/mqdefault.jpg", "/hqdefault.jpg");
+      normalized = normalized.replace("/hqdefault.jpg", "/mqdefault.jpg");
     }
   }
 
