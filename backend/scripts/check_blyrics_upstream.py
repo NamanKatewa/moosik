@@ -40,14 +40,22 @@ def main() -> int:
     latest_blyrics = str(blyrics_pkg.get("version", "unknown"))
     latest_kawarp = str(kawarp_pkg.get("version", "unknown"))
 
-    print(f"better-lyrics: local={pinned_blyrics}  upstream-master={latest_blyrics}")
+    print(f"better-lyrics (lyrics/parser): local={pinned_blyrics}  upstream-master={latest_blyrics}")
     if pinned_blyrics.lstrip("v") != latest_blyrics.lstrip("v"):
-        print("  -> Upstream moved ahead: https://github.com/better-lyrics/better-lyrics/commits/master")
-        print("  -> Check src/core/constants.ts and src/modules/lyrics/providers/ before bumping BLYRICS_UPSTREAM_TAG.")
+        print("  Action needed for Python backend:")
+        print("  1. Inspect upstream https://github.com/better-lyrics/better-lyrics/commits/master")
+        print("  2. Check src/core/constants.ts, src/modules/lyrics/providers/, and src/modules/lyrics/translation.ts")
+        print("  3. Port endpoint/parser updates to backend/app/services/lyrics_service.py")
+        print(f"  4. Bump BLYRICS_UPSTREAM_TAG to \"v{latest_blyrics}\" and run backend tests")
+    else:
+        print("  Up to date.")
 
-    print(f"@kawarp/react: local={pinned_kawarp}  npm-latest={latest_kawarp}")
+    print(f"@kawarp/react (WebGL backdrop): local={pinned_kawarp}  npm-latest={latest_kawarp}")
     if latest_kawarp not in pinned_kawarp:
-        print("  -> Run `cd frontend && npm update @kawarp/react` to pull the latest WebGL shader release.")
+        print("  Action needed for frontend:")
+        print("  -> Run `npm run blyrics:update` inside frontend/ to pull the latest WebGL shader.")
+    else:
+        print("  Up to date.")
 
     return 0
 
