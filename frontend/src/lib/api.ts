@@ -132,8 +132,19 @@ export async function triggerGenreSync(): Promise<{ message: string }> {
 
 // --- YouTube Music Auth & Management ---
 
-export async function getYtmStatus(): Promise<YTMAuthStatus> {
-  return fetchJson<YTMAuthStatus>("/api/auth/ytm/status");
+export interface YTMBrowserSyncResponse {
+  success: boolean;
+  browser: string;
+  label: string;
+  account_name: string;
+  channel_id?: string | null;
+  message: string;
+}
+
+export async function getYtmStatus(refresh: boolean = false): Promise<YTMAuthStatus> {
+  return fetchJson<YTMAuthStatus>(
+    `/api/auth/ytm/status${refresh ? "?refresh=true" : ""}`
+  );
 }
 
 export async function startYtmDeviceCode(client_id: string, client_secret: string): Promise<YTMDeviceCodeResponse> {
@@ -145,25 +156,41 @@ export async function startYtmDeviceCode(client_id: string, client_secret: strin
 }
 
 export async function finishYtmDeviceToken(client_id: string, client_secret: string, device_code: string): Promise<{ success: boolean; message: string }> {
-  return fetchJson<{ success: boolean; message: string }>("/api/auth/ytm/device-token", {
+  const res = await fetchJson<{ success: boolean; message: string }>("/api/auth/ytm/device-token", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ client_id, client_secret, device_code }),
   });
+  invalidatePlayerHomeCache();
+  return res;
 }
 
 export async function setupYtmBrowserHeaders(headers_raw: string): Promise<{ success: boolean; message: string }> {
-  return fetchJson<{ success: boolean; message: string }>("/api/auth/ytm/browser-headers", {
+  const res = await fetchJson<{ success: boolean; message: string }>("/api/auth/ytm/browser-headers", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ headers_raw }),
   });
+  invalidatePlayerHomeCache();
+  return res;
+}
+
+export async function syncYtmFromBrowser(browser: string = "auto"): Promise<YTMBrowserSyncResponse> {
+  const res = await fetchJson<YTMBrowserSyncResponse>("/api/auth/ytm/sync-browser", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ browser }),
+  });
+  invalidatePlayerHomeCache();
+  return res;
 }
 
 export async function logoutYtm(): Promise<{ success: boolean; message: string }> {
-  return fetchJson<{ success: boolean; message: string }>("/api/auth/ytm/logout", {
+  const res = await fetchJson<{ success: boolean; message: string }>("/api/auth/ytm/logout", {
     method: "POST",
   });
+  invalidatePlayerHomeCache();
+  return res;
 }
 
 export async function listYtmPlaylists(limit: number = 100): Promise<YTMPlaylistSummary[]> {
@@ -179,11 +206,13 @@ export async function analyzeDuplicates(playlist_id: string): Promise<DedupAnaly
 }
 
 export async function executeCleanup(playlist_id: string, set_video_ids_to_remove: string[]): Promise<CleanupExecutionResponse> {
-  return fetchJson<CleanupExecutionResponse>("/api/playlists/cleanup", {
+  const res = await fetchJson<CleanupExecutionResponse>("/api/playlists/cleanup", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ playlist_id, set_video_ids_to_remove }),
   });
+  invalidatePlayerHomeCache();
+  return res;
 }
 
 export async function listSnapshots(playlist_id: string): Promise<SnapshotItem[]> {
@@ -191,10 +220,90 @@ export async function listSnapshots(playlist_id: string): Promise<SnapshotItem[]
 }
 
 export async function restoreSnapshot(snapshot_id: string): Promise<{ success: boolean; restored_title: string; tracks_restored: number; message: string }> {
-  return fetchJson<{ success: boolean; restored_title: string; tracks_restored: number; message: string }>(
+  const res = await fetchJson<{ success: boolean; restored_title: string; tracks_restored: number; message: string }>(
     `/api/playlists/snapshots/${encodeURIComponent(snapshot_id)}/restore`,
     { method: "POST" }
   );
+  invalidatePlayerHomeCache();
+  return res;
+}
+
+export interface PlaylistActionResponse {
+  success: boolean;
+  playlist_id: string;
+  message: string;
+}
+
+export async function createLibraryPlaylist(payload: {
+  title: string;
+  description?: string;
+  privacy_status?: "PRIVATE" | "UNLISTED" | "PUBLIC";
+  video_ids?: string[];
+}): Promise<CreatePlaylistResponse> {
+  const res = await fetchJson<CreatePlaylistResponse>("/api/playlists", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: payload.title,
+      description: payload.description || "",
+      privacy_status: payload.privacy_status || "PRIVATE",
+      video_ids: payload.video_ids || [],
+    }),
+  });
+  invalidatePlayerHomeCache();
+  return res;
+}
+
+export async function editLibraryPlaylist(
+  playlist_id: string,
+  payload: {
+    title?: string;
+    description?: string;
+    privacy_status?: "PRIVATE" | "UNLISTED" | "PUBLIC";
+  }
+): Promise<PlaylistActionResponse> {
+  const res = await fetchJson<PlaylistActionResponse>(`/api/playlists/${encodeURIComponent(playlist_id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  invalidatePlayerHomeCache();
+  return res;
+}
+
+export async function deleteLibraryPlaylist(playlist_id: string): Promise<PlaylistActionResponse> {
+  const res = await fetchJson<PlaylistActionResponse>(`/api/playlists/${encodeURIComponent(playlist_id)}`, {
+    method: "DELETE",
+  });
+  invalidatePlayerHomeCache();
+  return res;
+}
+
+export async function addTracksToPlaylist(
+  playlist_id: string,
+  video_ids: string[],
+  duplicates_ok: boolean = false
+): Promise<PlaylistActionResponse> {
+  const res = await fetchJson<PlaylistActionResponse>(`/api/playlists/${encodeURIComponent(playlist_id)}/tracks`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ video_ids, duplicates_ok }),
+  });
+  invalidatePlayerHomeCache();
+  return res;
+}
+
+export async function removeTracksFromPlaylist(
+  playlist_id: string,
+  items: Array<{ video_id: string; set_video_id: string }>
+): Promise<PlaylistActionResponse> {
+  const res = await fetchJson<PlaylistActionResponse>(`/api/playlists/${encodeURIComponent(playlist_id)}/tracks`, {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ items }),
+  });
+  invalidatePlayerHomeCache();
+  return res;
 }
 
 // --- AI Studio Endpoints ---
@@ -213,11 +322,13 @@ export async function createYtmPlaylist(
   video_ids: string[],
   privacy_status: string = "PRIVATE"
 ): Promise<CreatePlaylistResponse> {
-  return fetchJson<CreatePlaylistResponse>("/api/studio/create-playlist", {
+  const res = await fetchJson<CreatePlaylistResponse>("/api/studio/create-playlist", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ title, description, video_ids, privacy_status }),
   });
+  invalidatePlayerHomeCache();
+  return res;
 }
 
 // --- Spotify Auth & Cross-Platform Transfer ---

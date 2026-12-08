@@ -643,7 +643,7 @@ def get_browse_playlist(playlist_id: str, limit: int = 200) -> YTMPlaylistDetail
     thumb_url = _pick_thumb(raw.get("thumbnails"), size=544)
 
     tracks: List[YTMTrackItem] = []
-    for t in raw.get("tracks", []):
+    for t in raw.get("tracks") or []:
         vid = t.get("videoId")
         if not vid:
             continue
@@ -773,8 +773,7 @@ def get_browse_artist(channel_id: str) -> PlayerArtistDetail:
 
 
 def get_liked_tracks(limit: int = 100) -> List[PlayerTrackItem]:
-    ytm = _get_ytm(require_auth=True)
-    raw = ytm.get_liked_songs(limit=limit)
+    raw = YTMService.call_authed(lambda ytm: ytm.get_liked_songs(limit=limit))
     tracks: List[PlayerTrackItem] = []
     for t in raw.get("tracks", []):
         norm = _normalize_track(t)

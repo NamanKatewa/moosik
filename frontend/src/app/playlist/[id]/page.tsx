@@ -2,26 +2,65 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { ListPlus, MoreVertical, Music2, Play, Shuffle, Sparkles } from "lucide-react";
-import { getArtworkSrc, getBrowsePlaylist, PlayerTrackItem, YTMPlaylistDetail } from "@/lib/api";
+import { useParams, useRouter } from "next/navigation";
+import {
+  ListPlus,
+  Loader2,
+  MoreVertical,
+  Music2,
+  Pencil,
+  Play,
+  Search,
+  Shuffle,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
+import {
+  deleteLibraryPlaylist,
+  getArtworkSrc,
+  getBrowsePlaylist,
+  PlayerTrackItem,
+  removeTracksFromPlaylist,
+  YTMPlaylistDetail,
+} from "@/lib/api";
 import { usePlayer } from "@/components/player/PlayerContext";
 import { YTMTrackRow } from "@/components/ytm/YTMItems";
 
 export default function PlaylistDetailPage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const playlistId = decodeURIComponent(params?.id || "");
-  const { playList, addToQueue } = usePlayer();
+  const {
+    playList,
+    addToQueue,
+    isYtmAuthed,
+    libraryPlaylists,
+    playlistMutationVersion,
+    openEditPlaylistModal,
+    optimisticUpdateLibraryPlaylist,
+    optimisticRemoveLibraryPlaylist,
+    refreshSidebarLibrary,
+  } = usePlayer();
 
   const [detail, setDetail] = useState<YTMPlaylistDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const isOwnedPlaylist = Boolean(
+    isYtmAuthed &&
+      playlistId &&
+      playlistId !== "LM" &&
+      libraryPlaylists.some((p) => p.id === playlistId)
+  );
 
   useEffect(() => {
     if (!playlistId) return;
     let cancelled = false;
-    setLoading(true);
+    if (!detail) setLoading(true);
     setError(null);
     getBrowsePlaylist(playlistId)
       .then((res) => {
@@ -36,7 +75,45 @@ export default function PlaylistDetailPage() {
     return () => {
       cancelled = true;
     };
-  }, [playlistId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playlistId, playlistMutationVersion]);
+
+  const handleRemoveTrack = async (videoId: string, setVideoId: string) => {
+    if (!detail) return;
+    setActionError(null);
+    const prevDetail = detail;
+    const nextTracks = (detail.tracks || []).filter((t) => t.set_video_id !== setVideoId);
+    setDetail({
+      ...detail,
+      tracks: nextTracks,
+      track_count: nextTracks.length,
+    });
+    optimisticUpdateLibraryPlaylist(playlistId, { track_count: nextTracks.length });
+
+    try {
+      await removeTracksFromPlaylist(playlistId, [{ video_id: videoId, set_video_id: setVideoId }]);
+      void refreshSidebarLibrary();
+    } catch (err) {
+      setDetail(prevDetail);
+      optimisticUpdateLibraryPlaylist(playlistId, { track_count: prevDetail.track_count });
+      setActionError(err instanceof Error ? err.message : "Failed to remove track.");
+    }
+  };
+
+  const handleDeletePlaylist = async () => {
+    if (!detail || deleting) return;
+    setDeleting(true);
+    setActionError(null);
+    try {
+      await deleteLibraryPlaylist(detail.id);
+      optimisticRemoveLibraryPlaylist(detail.id);
+      void refreshSidebarLibrary();
+      router.push("/library");
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to delete playlist.");
+      setDeleting(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -60,7 +137,8 @@ export default function PlaylistDetailPage() {
     );
   }
 
-  const playableTracks: PlayerTrackItem[] = (detail.tracks || []).map((t) => ({
+  const rawTracks = detail.tracks || [];
+  const playableTracks: PlayerTrackItem[] = rawTracks.map((t) => ({
     video_id: t.video_id,
     title: t.title,
     artist: t.artist,
@@ -103,6 +181,7 @@ export default function PlaylistDetailPage() {
           )}
           <p className="text-xs text-[#AAAAAA] tabular-nums">
             Playlist · {detail.track_count} songs
+            {detail.privacy ? ` · ${detail.privacy.toLowerCase()}` : ""}
           </p>
 
           <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -124,6 +203,24 @@ export default function PlaylistDetailPage() {
               Shuffle
             </button>
 
+            {isOwnedPlaylist && (
+              <button
+                type="button"
+                onClick={() =>
+                  openEditPlaylistModal({
+                    id: detail.id,
+                    title: detail.title,
+                    description: detail.description,
+                    privacy: detail.privacy,
+                  })
+                }
+                className="inline-flex items-center gap-2 rounded-full border border-white/25 hover:bg-white/10 px-4 py-2 text-sm font-medium text-white transition-colors"
+              >
+                <Pencil className="h-4 w-4" />
+                Edit
+              </button>
+            )}
+
             <div className="relative">
               <button
                 onClick={() => setMenuOpen((o) => !o)}
@@ -134,13 +231,14 @@ export default function PlaylistDetailPage() {
               </button>
 
               {menuOpen && (
-                <div className="absolute left-0 mt-1 w-48 rounded-lg bg-[#212121] border border-white/10 shadow-xl py-1 z-20 text-sm">
+                <div className="absolute left-0 mt-1 w-52 rounded-lg bg-[#212121] border border-white/10 shadow-xl py-1 z-20 text-sm">
                   <button
                     onClick={() => {
                       playableTracks.forEach((t) => addToQueue(t));
                       setMenuOpen(false);
                     }}
-                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-white hover:bg-white/10"
+                    disabled={playableTracks.length === 0}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-white hover:bg-white/10 disabled:opacity-40"
                   >
                     <ListPlus className="h-4 w-4 text-[#AAAAAA]" />
                     Add all to queue
@@ -153,6 +251,37 @@ export default function PlaylistDetailPage() {
                     <Sparkles className="h-4 w-4 text-[#AAAAAA]" />
                     Clean duplicates
                   </Link>
+                  {isOwnedPlaylist && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          openEditPlaylistModal({
+                            id: detail.id,
+                            title: detail.title,
+                            description: detail.description,
+                            privacy: detail.privacy,
+                          });
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-white hover:bg-white/10"
+                      >
+                        <Pencil className="h-4 w-4 text-[#AAAAAA]" />
+                        Edit playlist
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setConfirmDeleteOpen(true);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-rose-400 hover:bg-white/10"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                        Delete playlist
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
             </div>
@@ -160,17 +289,82 @@ export default function PlaylistDetailPage() {
         </div>
       </div>
 
-      {/* Track List */}
-      <div className="divide-y divide-white/[0.06]">
-        {playableTracks.map((track, idx) => (
-          <YTMTrackRow
-            key={`${track.video_id}-${idx}`}
-            track={track}
-            index={idx}
-            onPlay={() => playList(playableTracks, idx)}
-          />
-        ))}
-      </div>
+      {actionError && <p className="text-xs text-rose-400">{actionError}</p>}
+
+      {confirmDeleteOpen && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs">
+          <span className="text-rose-100">
+            Delete <span className="font-semibold text-white">{detail.title}</span> permanently from YouTube Music?
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteOpen(false)}
+              disabled={deleting}
+              className="rounded-full px-3.5 py-1.5 text-[#CCCCCC] hover:text-white transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleDeletePlaylist}
+              disabled={deleting}
+              className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-4 py-1.5 font-semibold text-white hover:bg-rose-500 disabled:opacity-50 transition-colors"
+            >
+              {deleting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              Delete
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Track List or Empty State */}
+      {playableTracks.length === 0 ? (
+        <div className="rounded-xl border border-white/10 bg-[#0F0F0F] p-8 text-center space-y-4">
+          <Music2 className="h-8 w-8 text-[#717171] mx-auto" />
+          <div className="space-y-1">
+            <p className="text-sm font-medium text-white">This playlist has no songs yet</p>
+            <p className="text-xs text-[#AAAAAA]">
+              Use the Save to playlist icon on any track row or Now Playing sheet to add songs here.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <Link
+              href="/search"
+              className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#030303] hover:bg-white/90 transition-colors"
+            >
+              <Search className="h-3.5 w-3.5" />
+              Search songs
+            </Link>
+            <Link
+              href="/settings?tab=studio"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 px-4 py-2 text-xs font-medium text-white hover:bg-white/10 transition-colors"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              AI Studio
+            </Link>
+          </div>
+        </div>
+      ) : (
+        <div className="divide-y divide-white/[0.06]">
+          {playableTracks.map((track, idx) => {
+            const setVid = rawTracks[idx]?.set_video_id;
+            return (
+              <YTMTrackRow
+                key={`${track.video_id}-${setVid || idx}`}
+                track={track}
+                index={idx}
+                onPlay={() => playList(playableTracks, idx)}
+                onRemoveFromPlaylist={
+                  isOwnedPlaylist && setVid
+                    ? () => handleRemoveTrack(track.video_id, setVid)
+                    : undefined
+                }
+              />
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

@@ -34,6 +34,13 @@ export type RepeatMode = "off" | "all" | "one";
 export type PlayEngineMode = "song" | "video";
 export type NowPlayingTab = "upnext" | "lyrics" | "related";
 
+export interface PlaylistEditTarget {
+  id: string;
+  title: string;
+  description?: string | null;
+  privacy: string;
+}
+
 interface PlayerContextValue {
   queue: PlayerTrackItem[];
   currentIndex: number;
@@ -60,6 +67,19 @@ interface PlayerContextValue {
   isYtmAuthed: boolean;
   accountName: string | null;
   ytHostRef: React.RefObject<HTMLDivElement>;
+  newPlaylistModalOpen: boolean;
+  editPlaylistTarget: PlaylistEditTarget | null;
+  saveTrackTarget: PlayerTrackItem | null;
+  seedTrackForNewPlaylist: PlayerTrackItem | null;
+  playlistMutationVersion: number;
+  openNewPlaylistModal: (seedTrack?: PlayerTrackItem | null) => void;
+  openEditPlaylistModal: (playlist: PlaylistEditTarget) => void;
+  openSaveToPlaylistModal: (track: PlayerTrackItem) => void;
+  closePlaylistModals: () => void;
+  optimisticAddLibraryPlaylist: (playlist: YTMPlaylistSummary) => void;
+  optimisticUpdateLibraryPlaylist: (playlistId: string, patch: Partial<YTMPlaylistSummary>) => void;
+  optimisticRemoveLibraryPlaylist: (playlistId: string) => void;
+  bumpPlaylistMutationVersion: () => void;
   refreshSidebarLibrary: () => Promise<void>;
   playTrack: (track: PlayerTrackItem, opts?: { startRadio?: boolean }) => Promise<void>;
   playTrackByQuery: (artist: string, track: string, artworkUrl?: string | null) => Promise<void>;
@@ -147,6 +167,61 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [libraryPlaylists, setLibraryPlaylists] = useState<YTMPlaylistSummary[]>([]);
   const [isYtmAuthed, setIsYtmAuthed] = useState(false);
   const [accountName, setAccountName] = useState<string | null>(null);
+
+  const [newPlaylistModalOpen, setNewPlaylistModalOpen] = useState(false);
+  const [editPlaylistTarget, setEditPlaylistTarget] = useState<PlaylistEditTarget | null>(null);
+  const [saveTrackTarget, setSaveTrackTarget] = useState<PlayerTrackItem | null>(null);
+  const [seedTrackForNewPlaylist, setSeedTrackForNewPlaylist] = useState<PlayerTrackItem | null>(null);
+  const [playlistMutationVersion, setPlaylistMutationVersion] = useState(0);
+
+  const openNewPlaylistModal = useCallback((seedTrack?: PlayerTrackItem | null) => {
+    setSaveTrackTarget(null);
+    setEditPlaylistTarget(null);
+    setSeedTrackForNewPlaylist(seedTrack || null);
+    setNewPlaylistModalOpen(true);
+  }, []);
+
+  const openEditPlaylistModal = useCallback((playlist: PlaylistEditTarget) => {
+    setSaveTrackTarget(null);
+    setNewPlaylistModalOpen(false);
+    setSeedTrackForNewPlaylist(null);
+    setEditPlaylistTarget(playlist);
+  }, []);
+
+  const openSaveToPlaylistModal = useCallback((track: PlayerTrackItem) => {
+    setNewPlaylistModalOpen(false);
+    setEditPlaylistTarget(null);
+    setSeedTrackForNewPlaylist(null);
+    setSaveTrackTarget(track);
+  }, []);
+
+  const closePlaylistModals = useCallback(() => {
+    setNewPlaylistModalOpen(false);
+    setEditPlaylistTarget(null);
+    setSaveTrackTarget(null);
+    setSeedTrackForNewPlaylist(null);
+  }, []);
+
+  const optimisticAddLibraryPlaylist = useCallback((playlist: YTMPlaylistSummary) => {
+    setLibraryPlaylists((prev) => [playlist, ...prev.filter((p) => p.id !== playlist.id)]);
+  }, []);
+
+  const optimisticUpdateLibraryPlaylist = useCallback(
+    (playlistId: string, patch: Partial<YTMPlaylistSummary>) => {
+      setLibraryPlaylists((prev) =>
+        prev.map((p) => (p.id === playlistId ? { ...p, ...patch } : p))
+      );
+    },
+    []
+  );
+
+  const optimisticRemoveLibraryPlaylist = useCallback((playlistId: string) => {
+    setLibraryPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
+  }, []);
+
+  const bumpPlaylistMutationVersion = useCallback(() => {
+    setPlaylistMutationVersion((v) => v + 1);
+  }, []);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const ytHostRef = useRef<HTMLDivElement>(null);
@@ -788,13 +863,27 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         togglePlay();
       } else if (e.key === "m" || e.key === "M") {
         toggleMute();
-      } else if (e.key === "Escape" && nowPlayingOpen) {
+      } else if (
+        e.key === "Escape" &&
+        nowPlayingOpen &&
+        !newPlaylistModalOpen &&
+        !editPlaylistTarget &&
+        !saveTrackTarget
+      ) {
         setNowPlayingOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [currentTrack, togglePlay, toggleMute, nowPlayingOpen]);
+  }, [
+    currentTrack,
+    togglePlay,
+    toggleMute,
+    nowPlayingOpen,
+    newPlaylistModalOpen,
+    editPlaylistTarget,
+    saveTrackTarget,
+  ]);
 
   return (
     <PlayerContext.Provider
@@ -824,6 +913,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         isYtmAuthed,
         accountName,
         ytHostRef,
+        newPlaylistModalOpen,
+        editPlaylistTarget,
+        saveTrackTarget,
+        seedTrackForNewPlaylist,
+        playlistMutationVersion,
+        openNewPlaylistModal,
+        openEditPlaylistModal,
+        openSaveToPlaylistModal,
+        closePlaylistModals,
+        optimisticAddLibraryPlaylist,
+        optimisticUpdateLibraryPlaylist,
+        optimisticRemoveLibraryPlaylist,
+        bumpPlaylistMutationVersion,
         refreshSidebarLibrary,
         playTrack,
         playTrackByQuery,

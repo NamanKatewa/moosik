@@ -19,6 +19,7 @@ import {
 import { usePlayer } from "@/components/player/PlayerContext";
 import PlayerBar from "@/components/player/PlayerBar";
 import NowPlayingSheet from "@/components/player/NowPlayingSheet";
+import PlaylistModals from "@/components/ytm/PlaylistModals";
 
 export default function YTMShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -32,6 +33,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
     libraryPlaylists,
     isYtmAuthed,
     accountName,
+    openNewPlaylistModal,
   } = usePlayer();
 
   const [railExpanded, setRailExpanded] = useState(true);
@@ -249,17 +251,17 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
               <div className="my-3 border-t border-white/10" />
 
               <div className="px-1 space-y-1">
-                <Link
-                  href="/settings?tab=studio"
+                <button
+                  type="button"
                   onClick={() => {
-                    setNowPlayingOpen(false);
                     setMobileMenuOpen(false);
+                    openNewPlaylistModal();
                   }}
                   className="flex items-center justify-center gap-2 w-full rounded-full bg-[#212121] hover:bg-[#303030] px-3 py-2 text-xs font-medium text-white transition-colors mb-2"
                 >
                   <Plus className="h-4 w-4" />
                   <span>New playlist</span>
-                </Link>
+                </button>
 
                 {isYtmAuthed && (
                   <Link
@@ -348,6 +350,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
       </main>
 
       <NowPlayingSheet />
+      <PlaylistModals />
       <PlayerBar />
     </div>
   );

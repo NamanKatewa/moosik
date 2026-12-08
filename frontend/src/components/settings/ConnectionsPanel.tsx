@@ -18,6 +18,7 @@ import {
   logoutYtm,
   setupYtmBrowserHeaders,
   startYtmDeviceCode,
+  syncYtmFromBrowser,
   triggerGenreSync,
   updateSetting,
   type YTMAuthStatus,
@@ -35,7 +36,9 @@ export default function ConnectionsPanel() {
 
   // YTM Auth
   const [ytmStatus, setYtmStatus] = useState<YTMAuthStatus | null>(null);
-  const [ytmAuthMode, setYtmAuthMode] = useState<"headers" | "oauth">("headers");
+  const [ytmAuthMode, setYtmAuthMode] = useState<"sync" | "headers" | "oauth">("sync");
+  const [syncBrowserChoice, setSyncBrowserChoice] = useState("auto");
+  const [configuredSyncBrowser, setConfiguredSyncBrowser] = useState<string | null>(null);
   const [rawHeaders, setRawHeaders] = useState("");
   const [showHeaderHelp, setShowHeaderHelp] = useState(false);
   const [googleClientId, setGoogleClientId] = useState("");
@@ -61,12 +64,12 @@ export default function ConnectionsPanel() {
   const [syncingGenres, setSyncingGenres] = useState(false);
   const [genreMsg, setGenreMsg] = useState<string | null>(null);
 
-  const loadAll = async () => {
+  const loadAll = async (forceAuthRefresh: boolean = false) => {
     try {
       const [settings, genre, ytm] = await Promise.all([
         getSettings(),
         getGenreStatus(),
-        getYtmStatus(),
+        getYtmStatus(forceAuthRefresh),
       ]);
 
       const map = new Map(settings.map((s) => [s.key, s.value]));
@@ -76,6 +79,14 @@ export default function ConnectionsPanel() {
       setSpotifyClientSecret(map.get("spotify_client_secret") || "");
       setGoogleClientId(map.get("google_client_id") || "");
       setGoogleClientSecret(map.get("google_client_secret") || "");
+      const savedSync = map.get("ytm_sync_browser") || null;
+      setConfiguredSyncBrowser(savedSync);
+      if (savedSync) {
+        const base = savedSync.split(":")[0].toLowerCase();
+        if (["zen", "firefox", "edge", "chrome", "brave"].includes(base)) {
+          setSyncBrowserChoice(base);
+        }
+      }
       setGenreStatus(genre);
       setYtmStatus(ytm);
     } catch (err) {
@@ -86,7 +97,7 @@ export default function ConnectionsPanel() {
   };
 
   useEffect(() => {
-    loadAll();
+    loadAll(true);
   }, []);
 
   const handleToggleScrobble = async () => {
@@ -103,6 +114,22 @@ export default function ConnectionsPanel() {
     }
   };
 
+  const handleSyncBrowser = async (overrideBrowser?: string) => {
+    setSubmittingYtm(true);
+    setYtmErr(null);
+    setYtmMsg(null);
+    try {
+      const res = await syncYtmFromBrowser(overrideBrowser || syncBrowserChoice);
+      setYtmMsg(res.message);
+      await loadAll(true);
+      await refreshSidebarLibrary();
+    } catch (err: any) {
+      setYtmErr(err.message || "Could not sync YouTube Music cookies from browser.");
+    } finally {
+      setSubmittingYtm(false);
+    }
+  };
+
   const handleSaveHeaders = async () => {
     if (!rawHeaders.trim()) return;
     setSubmittingYtm(true);
@@ -112,7 +139,7 @@ export default function ConnectionsPanel() {
       const res = await setupYtmBrowserHeaders(rawHeaders.trim());
       setRawHeaders("");
       setYtmMsg(res.message);
-      await loadAll();
+      await loadAll(true);
       await refreshSidebarLibrary();
     } catch (err: any) {
       setYtmErr(err.message || "Could not validate browser headers.");
@@ -155,7 +182,7 @@ export default function ConnectionsPanel() {
       );
       setDeviceCode(null);
       setYtmMsg(res.message);
-      await loadAll();
+      await loadAll(true);
       await refreshSidebarLibrary();
     } catch (err: any) {
       setYtmErr(err.message || "Authorization is not finished yet.");
@@ -171,7 +198,7 @@ export default function ConnectionsPanel() {
       await logoutYtm();
       setYtmStatus(null);
       setYtmMsg("Disconnected YouTube Music.");
-      await loadAll();
+      await loadAll(true);
       await refreshSidebarLibrary();
     } catch (err: any) {
       setYtmErr(err.message || "Failed to disconnect.");
@@ -269,10 +296,24 @@ export default function ConnectionsPanel() {
           </div>
 
           {ytmStatus?.is_authenticated && (
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
               <span className="text-xs text-[#F1F1F1]">
-                Connected as {ytmStatus.account_name} ({ytmStatus.auth_type})
+                Connected as {ytmStatus.account_name} ({ytmStatus.auth_type}
+                {ytmStatus.auth_type === "browser" && configuredSyncBrowser
+                  ? `, auto-sync: ${configuredSyncBrowser.split(":")[0]}`
+                  : ""}
+                )
               </span>
+              {ytmStatus.auth_type === "browser" && (
+                <button
+                  onClick={() => handleSyncBrowser(configuredSyncBrowser || syncBrowserChoice)}
+                  disabled={submittingYtm}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-1.5 text-xs text-[#AAAAAA] hover:text-white hover:border-white/30 disabled:opacity-40 transition-colors"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${submittingYtm ? "animate-spin" : ""}`} />
+                  Sync now
+                </button>
+              )}
               <button
                 onClick={handleLogoutYtm}
                 disabled={submittingYtm}
@@ -286,11 +327,25 @@ export default function ConnectionsPanel() {
         </div>
 
         {ytmMsg && <p className="text-xs text-emerald-400">{ytmMsg}</p>}
-        {ytmErr && <p className="text-xs text-rose-400">{ytmErr}</p>}
+        {(ytmErr || (!ytmStatus?.is_authenticated && ytmStatus?.error)) && (
+          <p className="text-xs text-rose-400">
+            {ytmErr || ytmStatus?.error}
+          </p>
+        )}
 
         {!ytmStatus?.is_authenticated && (
           <div className="space-y-4 pt-1">
             <div className="inline-flex rounded-lg bg-[#0F0F0F] border border-white/10 p-1">
+              <button
+                onClick={() => setYtmAuthMode("sync")}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  ytmAuthMode === "sync"
+                    ? "bg-[#212121] text-white"
+                    : "text-[#AAAAAA] hover:text-white"
+                }`}
+              >
+                Sync from browser
+              </button>
               <button
                 onClick={() => setYtmAuthMode("headers")}
                 className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
@@ -313,7 +368,38 @@ export default function ConnectionsPanel() {
               </button>
             </div>
 
-            {ytmAuthMode === "headers" ? (
+            {ytmAuthMode === "sync" ? (
+              <div className="space-y-3">
+                <p className="text-xs text-[#AAAAAA]">
+                  Reads signed-in music.youtube.com cookies from your local browser and refreshes automatically whenever they rotate. Zen and Firefox work while open; Chrome and Edge may lock cookie decryption on Windows.
+                </p>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <select
+                    aria-label="Browser to sync cookies from"
+                    value={syncBrowserChoice}
+                    onChange={(e) => setSyncBrowserChoice(e.target.value)}
+                    className="rounded-lg border border-white/10 bg-[#0F0F0F] px-3 py-2 text-xs text-white focus:border-white/30 focus:outline-none"
+                  >
+                    <option value="auto">Auto-detect (Zen / Firefox / Chromium)</option>
+                    <option value="zen">Zen Browser</option>
+                    <option value="firefox">Firefox</option>
+                    <option value="edge">Microsoft Edge</option>
+                    <option value="chrome">Google Chrome</option>
+                    <option value="brave">Brave</option>
+                  </select>
+
+                  <button
+                    onClick={() => handleSyncBrowser()}
+                    disabled={submittingYtm}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#030303] hover:bg-white/90 disabled:opacity-40 transition-colors"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${submittingYtm ? "animate-spin" : ""}`} />
+                    {submittingYtm ? "Syncing..." : "Sync from browser"}
+                  </button>
+                </div>
+              </div>
+            ) : ytmAuthMode === "headers" ? (
               <div className="space-y-3">
                 <button
                   type="button"

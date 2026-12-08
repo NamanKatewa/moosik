@@ -1,3 +1,4 @@
+import configparser
 import json
 import logging
 import os
@@ -5,17 +6,39 @@ import re
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
-import requests
+from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar
+from yt_dlp.cookies import extract_cookies_from_browser
 from ytmusicapi import YTMusic
 from ytmusicapi.auth.oauth import OAuthCredentials
+from ytmusicapi.helpers import get_authorization, initialize_headers, sapisid_from_cookie
 from ytmusicapi.setup import setup_browser
 from ..config import YTM_AUTH_FILE, YTM_HEADERS_FILE
-from ..models import YTMAuthStatus, YTMPlaylistDetail, YTMPlaylistSummary, YTMTrackItem
+from ..database import SessionLocal
+from ..models import Setting, YTMAuthStatus, YTMPlaylistDetail, YTMPlaylistSummary, YTMTrackItem
 
 logger = logging.getLogger("moosik.ytm")
 
 CACHE_TTL_SECONDS = 300  # 5 minutes
+T = TypeVar("T")
+
+_SETTING_GOOGLE_CLIENT_ID = "google_client_id"
+_SETTING_GOOGLE_CLIENT_SECRET = "google_client_secret"
+_SETTING_SYNC_BROWSER = "ytm_sync_browser"
+_YTM_ORIGIN = "https://music.youtube.com"
+_YTM_COOKIE_DOMAINS = (
+    ".youtube.com",
+    "youtube.com",
+    "www.youtube.com",
+    ".music.youtube.com",
+    "music.youtube.com",
+)
+
+
+def _atomic_write_json(path: Path, data: Any) -> None:
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=True, indent=2, sort_keys=True)
+    os.replace(tmp_path, path)
 
 
 def optimize_thumb_url(url: Optional[str], size: int = 240) -> Optional[str]:
@@ -55,29 +78,91 @@ class YTMService:
     _library_playlists_cache: Dict[int, Tuple[float, List[YTMPlaylistSummary]]] = {}
 
     @classmethod
-    def get_client(cls) -> Optional[YTMusic]:
-        if cls._instance is not None:
-            return cls._instance
+    def _get_setting(cls, key: str) -> Optional[str]:
+        db = SessionLocal()
+        try:
+            row = db.query(Setting).filter(Setting.key == key).first()
+            return row.value.strip() if row and row.value else None
+        except Exception as e:
+            logger.debug(f"Could not read setting '{key}': {e}")
+            return None
+        finally:
+            db.close()
 
-        # Try OAuth first
-        if YTM_AUTH_FILE.exists():
-            try:
-                cls._instance = YTMusic(str(YTM_AUTH_FILE))
-                cls._auth_type = "oauth"
-                return cls._instance
-            except Exception as e:
-                logger.warning(f"Failed to load YTM OAuth token: {e}")
+    @classmethod
+    def _set_setting(cls, key: str, value: Optional[str]) -> None:
+        db = SessionLocal()
+        try:
+            row = db.query(Setting).filter(Setting.key == key).first()
+            if value is None or value == "":
+                if row:
+                    db.delete(row)
+            elif row:
+                row.value = value
+            else:
+                db.add(Setting(key=key, value=value))
+            db.commit()
+        except Exception as e:
+            db.rollback()
+            logger.warning(f"Could not persist setting '{key}': {e}")
+        finally:
+            db.close()
 
-        # Try Browser headers fallback
-        if YTM_HEADERS_FILE.exists():
-            try:
-                cls._instance = YTMusic(str(YTM_HEADERS_FILE))
-                cls._auth_type = "browser"
-                return cls._instance
-            except Exception as e:
-                logger.warning(f"Failed to load YTM Browser headers: {e}")
-
+    @classmethod
+    def _load_oauth_credentials(cls, raw_token: Dict[str, Any]) -> Optional[OAuthCredentials]:
+        json_cid = (raw_token.get("client_id") or "").strip()
+        json_csec = (raw_token.get("client_secret") or "").strip()
+        db_cid = cls._get_setting(_SETTING_GOOGLE_CLIENT_ID) or ""
+        db_csec = cls._get_setting(_SETTING_GOOGLE_CLIENT_SECRET) or ""
+        client_id = json_cid or db_cid
+        client_secret = json_csec or db_csec
+        if client_id and client_secret:
+            if not db_cid and json_cid:
+                cls._set_setting(_SETTING_GOOGLE_CLIENT_ID, client_id)
+            if not db_csec and json_csec:
+                cls._set_setting(_SETTING_GOOGLE_CLIENT_SECRET, client_secret)
+            return OAuthCredentials(client_id, client_secret)
         return None
+
+    @classmethod
+    def get_client(cls) -> Optional[YTMusic]:
+        with cls._cache_lock:
+            if cls._instance is not None:
+                return cls._instance
+
+            # Try OAuth first (auto-refreshes access_token via RefreshingToken)
+            if YTM_AUTH_FILE.exists():
+                try:
+                    with open(YTM_AUTH_FILE, "r", encoding="utf-8") as f:
+                        raw_token = json.load(f)
+
+                    if isinstance(raw_token, dict):
+                        # Ensure expires_at exists so OAuthToken.is_oauth() passes even on legacy files
+                        if "expires_at" not in raw_token and "refresh_token" in raw_token:
+                            raw_token["expires_at"] = 0
+                            _atomic_write_json(YTM_AUTH_FILE, raw_token)
+
+                        creds = cls._load_oauth_credentials(raw_token)
+                        if creds is None:
+                            raise RuntimeError(
+                                "Google Client ID / Secret missing for oauth.json. Reconnect Google OAuth in Settings."
+                            )
+                        cls._instance = YTMusic(str(YTM_AUTH_FILE), oauth_credentials=creds)
+                        cls._auth_type = "oauth"
+                        return cls._instance
+                except Exception as e:
+                    logger.warning(f"Failed to load YTM OAuth token: {e}")
+
+            # Try Browser headers fallback
+            if YTM_HEADERS_FILE.exists():
+                try:
+                    cls._instance = YTMusic(str(YTM_HEADERS_FILE))
+                    cls._auth_type = "browser"
+                    return cls._instance
+                except Exception as e:
+                    logger.warning(f"Failed to load YTM Browser headers: {e}")
+
+            return None
 
     @classmethod
     def invalidate_caches(cls):
@@ -88,9 +173,235 @@ class YTMService:
 
     @classmethod
     def reset(cls):
-        cls._instance = None
-        cls._auth_type = None
-        cls.invalidate_caches()
+        with cls._cache_lock:
+            cls._instance = None
+            cls._auth_type = None
+            cls.invalidate_caches()
+
+    @classmethod
+    def _verify_client_account(cls, client: YTMusic) -> Tuple[str, Optional[str]]:
+        """Verify live signed-in session via account_menu. Raises if signed out or expired."""
+        info = client.get_account_info()
+        if not isinstance(info, dict) or not info.get("accountName"):
+            raise RuntimeError("YouTube Music returned an empty account profile.")
+        account_name = str(info["accountName"])
+        channel_id = info.get("channelHandle") or info.get("channelId")
+        return account_name, channel_id
+
+    @classmethod
+    def _discover_zen_profiles(cls) -> List[Path]:
+        appdata = os.environ.get("APPDATA")
+        if not appdata:
+            return []
+        zen_root = Path(appdata) / "zen"
+        profiles: List[Path] = []
+        profiles_ini = zen_root / "profiles.ini"
+        if profiles_ini.exists():
+            cp = configparser.ConfigParser()
+            try:
+                cp.read(profiles_ini, encoding="utf-8")
+                ordered: List[Tuple[int, Path]] = []
+                for section in cp.sections():
+                    if not cp.has_option(section, "Path"):
+                        continue
+                    rel = cp.get(section, "Path")
+                    is_rel = cp.getboolean(section, "IsRelative", fallback=True)
+                    p = (zen_root / rel) if is_rel else Path(rel)
+                    if (p / "cookies.sqlite").exists():
+                        is_default = 0 if cp.getboolean(section, "Default", fallback=False) else 1
+                        ordered.append((is_default, p))
+                ordered.sort(key=lambda x: x[0])
+                profiles.extend(p for _, p in ordered)
+            except Exception as e:
+                logger.debug(f"Could not parse Zen profiles.ini: {e}")
+
+        profiles_dir = zen_root / "Profiles"
+        if profiles_dir.exists():
+            for p in profiles_dir.iterdir():
+                if p.is_dir() and (p / "cookies.sqlite").exists() and p not in profiles:
+                    profiles.append(p)
+        return profiles
+
+    @classmethod
+    def _extract_ytm_cookie_string(cls, jar: Any) -> str:
+        # Process broader domain first so subdomain cookies override cleanly
+        domain_rank = {d: i for i, d in enumerate(_YTM_COOKIE_DOMAINS)}
+        matched: List[Tuple[int, str, str]] = []
+        for c in jar:
+            dom = (getattr(c, "domain", "") or "").lower()
+            if dom in domain_rank and getattr(c, "name", None) and getattr(c, "value", None):
+                matched.append((domain_rank[dom], c.name, c.value))
+        matched.sort(key=lambda item: item[0])
+        cookie_map: Dict[str, str] = {}
+        for _, name, value in matched:
+            cookie_map[name] = value
+        return "; ".join(f"{k}={v}" for k, v in cookie_map.items())
+
+    @classmethod
+    def _build_and_verify_headers_from_jar(cls, jar: Any) -> Tuple[Dict[str, Any], str, Optional[str]]:
+        cookie_str = cls._extract_ytm_cookie_string(jar)
+        if not cookie_str:
+            raise ValueError("No YouTube Music cookies found in browser.")
+
+        try:
+            sap = sapisid_from_cookie(cookie_str)
+        except Exception as e:
+            raise ValueError(
+                "Missing YouTube Music sign-in cookie (__Secure-3PAPISID / SAPISID). Make sure you are signed into music.youtube.com in that browser."
+            ) from e
+
+        last_err: Optional[Exception] = None
+        for authuser in ("0", "1"):
+            headers = dict(initialize_headers())
+            headers.update(
+                {
+                    "cookie": cookie_str,
+                    "x-goog-authuser": authuser,
+                    "x-origin": _YTM_ORIGIN,
+                    "origin": _YTM_ORIGIN,
+                    "authorization": get_authorization(f"{sap} {_YTM_ORIGIN}"),
+                }
+            )
+            try:
+                client = YTMusic(headers)
+                account_name, channel_id = cls._verify_client_account(client)
+                return headers, account_name, channel_id
+            except Exception as e:
+                last_err = e
+
+        raise ValueError(
+            f"Found YouTube cookies, but the account appears signed out ({last_err})."
+        )
+
+    @classmethod
+    def _iter_browser_targets(cls, browser: str) -> List[Tuple[str, str, Optional[str], str]]:
+        """Yield (display_label, yt_dlp_browser, profile, setting_spec) targets."""
+        raw = (browser or "auto").strip()
+        target_name = raw.lower()
+        explicit_profile: Optional[str] = None
+        if ":" in raw:
+            bpart, ppart = raw.split(":", 1)
+            target_name = bpart.strip().lower()
+            explicit_profile = ppart.strip() or None
+
+        targets: List[Tuple[str, str, Optional[str], str]] = []
+        if target_name in ("auto", "zen"):
+            for p in cls._discover_zen_profiles():
+                if explicit_profile and p.name != explicit_profile and str(p) != explicit_profile:
+                    continue
+                targets.append((f"Zen ({p.name})", "firefox", str(p), f"zen:{p.name}"))
+
+        standard_browsers = ("firefox", "brave", "vivaldi", "edge", "chrome", "opera")
+        if target_name == "auto":
+            for b in standard_browsers:
+                targets.append((b.capitalize(), b, explicit_profile, b))
+        elif target_name in standard_browsers:
+            spec = f"{target_name}:{explicit_profile}" if explicit_profile else target_name
+            targets.append((target_name.capitalize(), target_name, explicit_profile, spec))
+        elif target_name != "zen":
+            raise ValueError(f"Unsupported browser '{browser}'.")
+
+        return targets
+
+    @classmethod
+    def sync_from_browser(
+        cls,
+        browser: str = "auto",
+        save_preference: bool = True,
+    ) -> Dict[str, Any]:
+        targets = cls._iter_browser_targets(browser)
+        if not targets:
+            raise ValueError(
+                "No supported browser profiles were found on this machine. Open Zen or Firefox signed into music.youtube.com, or paste Request Headers."
+            )
+
+        errors: List[str] = []
+        for label, ytdlp_browser, profile, spec in targets:
+            try:
+                jar = extract_cookies_from_browser(ytdlp_browser, profile=profile)
+                headers, account_name, channel_id = cls._build_and_verify_headers_from_jar(jar)
+                with cls._cache_lock:
+                    _atomic_write_json(YTM_HEADERS_FILE, headers)
+                    if YTM_AUTH_FILE.exists():
+                        YTM_AUTH_FILE.unlink(missing_ok=True)
+                    if save_preference:
+                        cls._set_setting(_SETTING_SYNC_BROWSER, spec)
+                    cls.reset()
+                    cls._instance = YTMusic(str(YTM_HEADERS_FILE))
+                    cls._auth_type = "browser"
+                    cls._auth_status_cache = (
+                        time.time(),
+                        YTMAuthStatus(
+                            is_authenticated=True,
+                            auth_type="browser",
+                            account_name=account_name,
+                            channel_id=channel_id,
+                        ),
+                    )
+                return {
+                    "success": True,
+                    "browser": spec,
+                    "label": label,
+                    "account_name": account_name,
+                    "channel_id": channel_id,
+                    "message": f"Synced {account_name} from {label} (auto-refresh enabled).",
+                }
+            except Exception as e:
+                err_txt = str(e)
+                if "DPAPI" in err_txt or "cookie database" in err_txt:
+                    errors.append(
+                        f"{label}: Windows blocked cookie decryption while browser is locked/encrypted"
+                    )
+                else:
+                    errors.append(f"{label}: {err_txt}")
+
+        summary = "; ".join(errors[:3])
+        raise ValueError(
+            f"Could not sync signed-in YouTube Music cookies ({summary}). "
+            "Sign into music.youtube.com in Zen or Firefox, or use Browser Headers / Google OAuth."
+        )
+
+    @classmethod
+    def _try_auto_resync(cls) -> bool:
+        sync_spec = cls._get_setting(_SETTING_SYNC_BROWSER)
+        if not sync_spec:
+            return False
+        try:
+            res = cls.sync_from_browser(sync_spec, save_preference=False)
+            logger.info(
+                f"Auto-refreshed expired YTM browser cookies from '{sync_spec}' for {res.get('account_name')}."
+            )
+            return True
+        except Exception as e:
+            logger.warning(f"Auto-resync from '{sync_spec}' failed: {e}")
+            return False
+
+    @classmethod
+    def call_authed(cls, fn: Callable[[YTMusic], T]) -> T:
+        client = cls.get_client()
+        if not client:
+            raise RuntimeError("YouTube Music is not authenticated.")
+        try:
+            return fn(client)
+        except Exception as e:
+            # Verify whether session actually expired vs normal API error
+            try:
+                cls._verify_client_account(client)
+                valid = True
+            except Exception:
+                valid = False
+            if valid:
+                raise
+
+            if cls._auth_type == "browser" and cls._try_auto_resync():
+                refreshed = cls.get_client()
+                if refreshed:
+                    return fn(refreshed)
+
+            cls.reset()
+            raise RuntimeError(
+                "YouTube Music session expired. Reconnect in Settings -> Connections."
+            ) from e
 
     @classmethod
     def get_auth_status(cls, force_refresh: bool = False) -> YTMAuthStatus:
@@ -102,28 +413,20 @@ class YTMService:
 
         client = cls.get_client()
         if not client:
-            status = YTMAuthStatus(is_authenticated=False)
+            error_msg = None
+            if YTM_AUTH_FILE.exists():
+                error_msg = "Google OAuth token could not be loaded. Reconnect Google OAuth in Settings."
+            status = YTMAuthStatus(is_authenticated=False, error=error_msg)
             with cls._cache_lock:
                 cls._auth_status_cache = (time.time(), status)
             return status
 
+        auth_type = cls._auth_type
         try:
-            # Check user library to verify token validity
-            client.get_library_playlists(limit=1)
-            account_name = "Connected Account"
-            channel_id = None
-            try:
-                # Some versions of ytmusicapi provide get_account_info
-                info = getattr(client, "get_account_info", lambda: {})()
-                if info and isinstance(info, dict):
-                    account_name = info.get("accountName", account_name)
-                    channel_id = info.get("channelId", None)
-            except Exception:
-                pass
-
+            account_name, channel_id = cls._verify_client_account(client)
             status = YTMAuthStatus(
                 is_authenticated=True,
-                auth_type=cls._auth_type,
+                auth_type=auth_type,
                 account_name=account_name,
                 channel_id=channel_id,
             )
@@ -131,11 +434,26 @@ class YTMService:
                 cls._auth_status_cache = (time.time(), status)
             return status
         except Exception as e:
-            logger.error(f"Error checking YTM auth validity: {e}")
-            return YTMAuthStatus(
-                is_authenticated=False,
-                error=str(e),
+            logger.warning(f"YTM session check failed ({auth_type}): {e}")
+            if auth_type == "browser" and cls._try_auto_resync():
+                with cls._cache_lock:
+                    if cls._auth_status_cache:
+                        return cls._auth_status_cache[1]
+
+            cls.reset()
+            hint = (
+                "Browser session expired or signed out. Sync from your browser or paste fresh headers."
+                if auth_type == "browser"
+                else "Google OAuth session expired or was revoked. Reconnect Google OAuth."
             )
+            status = YTMAuthStatus(
+                is_authenticated=False,
+                auth_type=auth_type,
+                error=hint,
+            )
+            with cls._cache_lock:
+                cls._auth_status_cache = (time.time(), status)
+            return status
 
     @classmethod
     def start_oauth(cls, client_id: str, client_secret: str) -> Dict[str, Any]:
@@ -147,25 +465,49 @@ class YTMService:
     def finish_oauth(cls, client_id: str, client_secret: str, device_code: str) -> bool:
         creds = OAuthCredentials(client_id, client_secret)
         raw_token = creds.token_from_code(device_code)
-        
-        # Save token with credentials metadata for automatic refresh
-        token_data = dict(raw_token)
-        token_data["client_id"] = client_id
-        token_data["client_secret"] = client_secret
 
-        with open(YTM_AUTH_FILE, "w", encoding="utf-8") as f:
-            json.dump(token_data, f, indent=2)
+        # Persist credentials in SQLite because ytmusicapi's RefreshingToken.store_token()
+        # overwrites oauth.json with only Token fields on subsequent refreshes.
+        cls._set_setting(_SETTING_GOOGLE_CLIENT_ID, client_id.strip())
+        cls._set_setting(_SETTING_GOOGLE_CLIENT_SECRET, client_secret.strip())
+
+        expires_in = int(raw_token.get("expires_in", 3600))
+        token_data = dict(raw_token)
+        token_data["expires_at"] = raw_token.get("expires_at") or (int(time.time()) + expires_in)
+        token_data["client_id"] = client_id.strip()
+        token_data["client_secret"] = client_secret.strip()
+
+        _atomic_write_json(YTM_AUTH_FILE, token_data)
+        if YTM_HEADERS_FILE.exists():
+            YTM_HEADERS_FILE.unlink(missing_ok=True)
+        cls._set_setting(_SETTING_SYNC_BROWSER, None)
 
         cls.reset()
         client = cls.get_client()
-        return client is not None
+        if client is None:
+            return False
+        cls._verify_client_account(client)
+        return True
 
     @classmethod
     def setup_browser(cls, headers_raw: str) -> bool:
-        setup_browser(filepath=str(YTM_HEADERS_FILE), headers_raw=headers_raw)
-        cls.reset()
-        client = cls.get_client()
-        return client is not None
+        headers_json = setup_browser(filepath=None, headers_raw=headers_raw)
+        parsed = json.loads(headers_json)
+        try:
+            test_client = YTMusic(parsed)
+            cls._verify_client_account(test_client)
+        except Exception as e:
+            raise ValueError(
+                "Those request headers are signed out or expired. Sign into music.youtube.com and copy a fresh browse request."
+            ) from e
+
+        with cls._cache_lock:
+            _atomic_write_json(YTM_HEADERS_FILE, parsed)
+            if YTM_AUTH_FILE.exists():
+                YTM_AUTH_FILE.unlink(missing_ok=True)
+            cls._set_setting(_SETTING_SYNC_BROWSER, None)
+            cls.reset()
+            return cls.get_client() is not None
 
     @classmethod
     def logout(cls):
@@ -173,6 +515,7 @@ class YTMService:
             YTM_AUTH_FILE.unlink(missing_ok=True)
         if YTM_HEADERS_FILE.exists():
             YTM_HEADERS_FILE.unlink(missing_ok=True)
+        cls._set_setting(_SETTING_SYNC_BROWSER, None)
         cls.reset()
 
     @classmethod
@@ -183,11 +526,14 @@ class YTMService:
                 if (time.time() - ts) < CACHE_TTL_SECONDS:
                     return cached
 
-        client = cls.get_client()
-        if not client:
-            raise RuntimeError("YouTube Music is not authenticated.")
+        raw_playlists = cls.call_authed(lambda c: c.get_library_playlists(limit=limit))
+        # ytmusicapi returns [] silently if browser cookies expired
+        if not raw_playlists and cls._auth_type == "browser":
+            status = cls.get_auth_status(force_refresh=True)
+            if not status.is_authenticated:
+                raise RuntimeError(status.error or "YouTube Music session expired.")
+            raw_playlists = cls.call_authed(lambda c: c.get_library_playlists(limit=limit))
 
-        raw_playlists = client.get_library_playlists(limit=limit)
         results = []
         for p in raw_playlists:
             # Normalize thumbnail to compact card size
@@ -219,16 +565,12 @@ class YTMService:
 
     @classmethod
     def get_playlist_detail(cls, playlist_id: str, limit: int = 2000) -> YTMPlaylistDetail:
-        client = cls.get_client()
-        if not client:
-            raise RuntimeError("YouTube Music is not authenticated.")
-
-        raw = client.get_playlist(playlist_id, limit=limit)
+        raw = cls.call_authed(lambda c: c.get_playlist(playlist_id, limit=limit))
         thumbs = raw.get("thumbnails", [])
         thumb_url = optimize_thumb_url(thumbs[-1].get("url") if thumbs else None, size=544)
 
         tracks = []
-        for t in raw.get("tracks", []):
+        for t in raw.get("tracks") or []:
             vid = t.get("videoId")
             if not vid:
                 continue
@@ -275,28 +617,52 @@ class YTMService:
         privacy_status: str = "PRIVATE",
         video_ids: Optional[List[str]] = None,
     ) -> str:
-        client = cls.get_client()
-        if not client:
-            raise RuntimeError("YouTube Music is not authenticated.")
-
-        playlist_id = client.create_playlist(
-            title=title,
-            description=description,
-            privacy_status=privacy_status,
-            video_ids=video_ids,
+        clean_ids = [v for v in (video_ids or []) if v]
+        res = cls.call_authed(
+            lambda c: c.create_playlist(
+                title=title,
+                description=description,
+                privacy_status=privacy_status,
+                video_ids=clean_ids or None,
+            )
         )
         cls.invalidate_caches()
-        return str(playlist_id)
+        if isinstance(res, dict):
+            pid = res.get("id") or res.get("playlistId") or ""
+            if not pid:
+                raise RuntimeError(f"YouTube Music rejected playlist creation: {res}")
+            return str(pid)
+        return str(res)
+
+    @classmethod
+    def edit_playlist(
+        cls,
+        playlist_id: str,
+        title: Optional[str] = None,
+        description: Optional[str] = None,
+        privacy_status: Optional[str] = None,
+    ):
+        cls.call_authed(
+            lambda c: c.edit_playlist(
+                playlistId=playlist_id,
+                title=title,
+                description=description,
+                privacyStatus=privacy_status,
+            )
+        )
+        cls.invalidate_caches()
+
+    @classmethod
+    def delete_playlist(cls, playlist_id: str):
+        cls.call_authed(lambda c: c.delete_playlist(playlist_id))
+        cls.invalidate_caches()
 
     @classmethod
     def add_tracks(cls, playlist_id: str, video_ids: List[str], duplicates_ok: bool = False):
-        client = cls.get_client()
-        if not client:
-            raise RuntimeError("YouTube Music is not authenticated.")
         if not video_ids:
             return
 
-        client.add_playlist_items(playlist_id, video_ids, duplicates=duplicates_ok)
+        cls.call_authed(lambda c: c.add_playlist_items(playlist_id, video_ids, duplicates=duplicates_ok))
         cls.invalidate_caches()
 
     @classmethod
@@ -304,13 +670,10 @@ class YTMService:
         """
         items: list of dicts with {"videoId": ..., "setVideoId": ...}
         """
-        client = cls.get_client()
-        if not client:
-            raise RuntimeError("YouTube Music is not authenticated.")
         if not items:
             return
 
-        client.remove_playlist_items(playlist_id, items)
+        cls.call_authed(lambda c: c.remove_playlist_items(playlist_id, items))
         cls.invalidate_caches()
 
     @classmethod

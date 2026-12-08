@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Loader2, Music2, Play, Radio, Trash2, X } from "lucide-react";
+import { BookmarkPlus, Loader2, Music2, Play, Radio, Trash2, X } from "lucide-react";
 import { getArtworkSrc } from "@/lib/api";
 import { usePlayer } from "./PlayerContext";
 
@@ -27,6 +27,7 @@ export default function NowPlayingSheet() {
     removeFromQueue,
     clearQueue,
     startRadioForTrack,
+    openSaveToPlaylistModal,
   } = usePlayer();
 
   const showVideoStage = effectiveEngine === "embed";
@@ -118,6 +119,13 @@ export default function NowPlayingSheet() {
                 >
                   <Radio className="h-3.5 w-3.5" />
                   Start radio
+                </button>
+                <button
+                  onClick={() => openSaveToPlaylistModal(currentTrack)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/15 px-3.5 py-1.5 text-xs font-medium text-white transition-colors"
+                >
+                  <BookmarkPlus className="h-3.5 w-3.5" />
+                  Save to playlist
                 </button>
               </div>
             </div>

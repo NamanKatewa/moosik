@@ -9,8 +9,14 @@ from ..database import get_db
 from ..models import (
     CleanupExecutionRequest,
     CleanupExecutionResponse,
+    CreatePlaylistRequest,
+    CreatePlaylistResponse,
     DedupAnalysisResponse,
+    EditPlaylistRequest,
+    PlaylistActionResponse,
     PlaylistSnapshot,
+    PlaylistTracksAddRequest,
+    PlaylistTracksRemoveRequest,
     SnapshotItem,
     YTMPlaylistDetail,
     YTMPlaylistSummary,
@@ -21,6 +27,9 @@ from ..services.ytm_client import YTMService
 router = APIRouter(prefix="/api/playlists", tags=["playlists"])
 logger = logging.getLogger("moosik.playlists_router")
 
+_VALID_PRIVACY = {"PRIVATE", "UNLISTED", "PUBLIC"}
+
+
 @router.get("", response_model=List[YTMPlaylistSummary])
 def list_library_playlists(limit: int = 100):
     try:
@@ -28,6 +37,114 @@ def list_library_playlists(limit: int = 100):
     except Exception as e:
         logger.error(f"Error fetching YTM playlists: {e}")
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("", response_model=CreatePlaylistResponse)
+def create_playlist(req: CreatePlaylistRequest):
+    title = (req.title or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Playlist title is required.")
+    privacy = (req.privacy_status or "PRIVATE").upper()
+    if privacy not in _VALID_PRIVACY:
+        raise HTTPException(status_code=400, detail="Invalid privacy status.")
+
+    try:
+        video_ids = [v.strip() for v in (req.video_ids or []) if v and v.strip()]
+        playlist_id = YTMService.create_playlist(
+            title=title,
+            description=(req.description or "").strip(),
+            privacy_status=privacy,
+            video_ids=video_ids or None,
+        )
+        return CreatePlaylistResponse(
+            success=True,
+            playlist_id=playlist_id,
+            title=title,
+            track_count=len(video_ids),
+            message=f"Created playlist '{title}'.",
+        )
+    except Exception as e:
+        logger.error(f"Error creating playlist '{title}': {e}")
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.patch("/{playlist_id}", response_model=PlaylistActionResponse)
+def edit_playlist(playlist_id: str, req: EditPlaylistRequest):
+    title = req.title.strip() if req.title is not None else None
+    if title is not None and not title:
+        raise HTTPException(status_code=400, detail="Playlist title cannot be empty.")
+    privacy = req.privacy_status.upper() if req.privacy_status is not None else None
+    if privacy is not None and privacy not in _VALID_PRIVACY:
+        raise HTTPException(status_code=400, detail="Invalid privacy status.")
+
+    try:
+        YTMService.edit_playlist(
+            playlist_id=playlist_id,
+            title=title,
+            description=req.description.strip() if req.description is not None else None,
+            privacy_status=privacy,
+        )
+        return PlaylistActionResponse(
+            success=True,
+            playlist_id=playlist_id,
+            message="Updated playlist details.",
+        )
+    except Exception as e:
+        logger.error(f"Error editing playlist {playlist_id}: {e}")
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.delete("/{playlist_id}", response_model=PlaylistActionResponse)
+def delete_playlist(playlist_id: str):
+    try:
+        YTMService.delete_playlist(playlist_id)
+        return PlaylistActionResponse(
+            success=True,
+            playlist_id=playlist_id,
+            message="Deleted playlist from YouTube Music.",
+        )
+    except Exception as e:
+        logger.error(f"Error deleting playlist {playlist_id}: {e}")
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/{playlist_id}/tracks", response_model=PlaylistActionResponse)
+def add_playlist_tracks(playlist_id: str, req: PlaylistTracksAddRequest):
+    clean_ids = [v.strip() for v in (req.video_ids or []) if v and v.strip()]
+    if not clean_ids:
+        raise HTTPException(status_code=400, detail="No video IDs provided.")
+    try:
+        YTMService.add_tracks(
+            playlist_id=playlist_id,
+            video_ids=clean_ids,
+            duplicates_ok=req.duplicates_ok,
+        )
+        return PlaylistActionResponse(
+            success=True,
+            playlist_id=playlist_id,
+            message=f"Added {len(clean_ids)} track(s) to playlist.",
+        )
+    except Exception as e:
+        logger.error(f"Error adding tracks to {playlist_id}: {e}")
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.delete("/{playlist_id}/tracks", response_model=PlaylistActionResponse)
+def remove_playlist_tracks(playlist_id: str, req: PlaylistTracksRemoveRequest):
+    if not req.items:
+        raise HTTPException(status_code=400, detail="No playlist items provided.")
+    try:
+        items = [{"videoId": it.video_id, "setVideoId": it.set_video_id} for it in req.items]
+        YTMService.remove_tracks(playlist_id=playlist_id, items=items)
+        return PlaylistActionResponse(
+            success=True,
+            playlist_id=playlist_id,
+            message=f"Removed {len(items)} track(s) from playlist.",
+        )
+    except Exception as e:
+        logger.error(f"Error removing tracks from {playlist_id}: {e}")
+        raise HTTPException(status_code=400, detail=str(e))
+
 
 @router.get("/{playlist_id}", response_model=YTMPlaylistDetail)
 def get_playlist_detail(playlist_id: str):

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ListPlus, Music2, Play, Radio } from "lucide-react";
+import { BookmarkPlus, ListPlus, Music2, Play, Radio, Trash2 } from "lucide-react";
 import { getArtworkSrc, PlayerShelfItem, PlayerTrackItem } from "@/lib/api";
 import { usePlayer } from "@/components/player/PlayerContext";
 
@@ -9,12 +9,21 @@ export function YTMTrackRow({
   track,
   index,
   onPlay,
+  onRemoveFromPlaylist,
 }: {
   track: PlayerTrackItem;
   index?: number;
   onPlay?: () => void;
+  onRemoveFromPlaylist?: () => void;
 }) {
-  const { currentTrack, isPlaying, playTrack, addToQueue, startRadioForTrack } = usePlayer();
+  const {
+    currentTrack,
+    isPlaying,
+    playTrack,
+    addToQueue,
+    startRadioForTrack,
+    openSaveToPlaylistModal,
+  } = usePlayer();
   const active = currentTrack?.video_id === track.video_id;
 
   const handlePlay = () => {
@@ -109,7 +118,15 @@ export function YTMTrackRow({
       </div>
 
       <div className="flex items-center gap-2 shrink-0">
-        <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 transition-opacity">
+        <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 flex items-center gap-1 transition-opacity">
+          <button
+            onClick={() => openSaveToPlaylistModal(track)}
+            title="Save to playlist"
+            aria-label={`Save ${track.title} to playlist`}
+            className="p-1.5 rounded-full text-[#AAAAAA] hover:text-white hover:bg-white/10 transition-colors"
+          >
+            <BookmarkPlus className="h-4 w-4" />
+          </button>
           <button
             onClick={() => addToQueue(track)}
             title="Add to queue"
@@ -126,6 +143,16 @@ export function YTMTrackRow({
           >
             <Radio className="h-4 w-4" />
           </button>
+          {onRemoveFromPlaylist && (
+            <button
+              onClick={onRemoveFromPlaylist}
+              title="Remove from playlist"
+              aria-label={`Remove ${track.title} from playlist`}
+              className="p-1.5 rounded-full text-[#AAAAAA] hover:text-rose-400 hover:bg-white/10 transition-colors"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          )}
         </div>
 
         {(track.duration_text || track.duration_seconds) && (

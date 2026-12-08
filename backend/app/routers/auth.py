@@ -24,9 +24,12 @@ class DeviceTokenRequest(BaseModel):
 class BrowserHeadersRequest(BaseModel):
     headers_raw: str
 
+class BrowserSyncRequest(BaseModel):
+    browser: str = "auto"
+
 @router.get("/ytm/status", response_model=YTMAuthStatus)
-def get_ytm_status():
-    return YTMService.get_auth_status()
+def get_ytm_status(refresh: bool = False):
+    return YTMService.get_auth_status(force_refresh=refresh)
 
 @router.post("/ytm/device-code", response_model=YTMDeviceCodeResponse)
 def start_ytm_device_code(req: DeviceCodeRequest):
@@ -64,6 +67,14 @@ def setup_ytm_browser_headers(req: BrowserHeadersRequest):
     except Exception as e:
         logger.error(f"Failed to parse browser headers: {e}")
         raise HTTPException(status_code=400, detail=f"Failed to parse headers: {e}")
+
+@router.post("/ytm/sync-browser")
+def sync_ytm_browser(req: BrowserSyncRequest):
+    try:
+        return YTMService.sync_from_browser(req.browser)
+    except Exception as e:
+        logger.error(f"Failed to sync browser cookies ({req.browser}): {e}")
+        raise HTTPException(status_code=400, detail=str(e))
 
 @router.post("/ytm/logout")
 def ytm_logout():

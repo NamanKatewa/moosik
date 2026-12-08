@@ -284,15 +284,14 @@ def player_scrobble(req: PlayerScrobbleRequest, db: Session = Depends(get_db)):
 
 @router.post("/like")
 def player_like_track(req: PlayerLikeRequest):
-    client = YTMService.get_client()
-    if not client:
-        raise HTTPException(status_code=401, detail="Connect YouTube Music in Settings to rate tracks.")
     try:
         rating = req.rating.upper()
         if rating not in ("LIKE", "DISLIKE", "INDIFFERENT"):
             rating = "LIKE"
-        client.rate_song(req.video_id, rating)
+        YTMService.call_authed(lambda client: client.rate_song(req.video_id, rating))
         return {"success": True, "video_id": req.video_id, "rating": rating}
+    except RuntimeError as e:
+        raise HTTPException(status_code=401, detail=str(e))
     except Exception as e:
         logger.error(f"Failed to rate track {req.video_id}: {e}")
         raise HTTPException(status_code=400, detail=str(e))

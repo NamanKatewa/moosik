@@ -357,6 +357,32 @@ class CreatePlaylistResponse(BaseModel):
     message: str
 
 
+class EditPlaylistRequest(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    privacy_status: Optional[str] = None
+
+
+class PlaylistTracksAddRequest(BaseModel):
+    video_ids: List[str] = Field(default_factory=list)
+    duplicates_ok: bool = False
+
+
+class PlaylistTrackRemoveItem(BaseModel):
+    video_id: str
+    set_video_id: str
+
+
+class PlaylistTracksRemoveRequest(BaseModel):
+    items: List[PlaylistTrackRemoveItem] = Field(default_factory=list)
+
+
+class PlaylistActionResponse(BaseModel):
+    success: bool
+    playlist_id: str
+    message: str
+
+
 class SpotifyPlaylistItem(BaseModel):
     id: str
     name: str

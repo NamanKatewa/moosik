@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Heart, Music2, Play } from "lucide-react";
+import { Heart, Music2, Play, Plus } from "lucide-react";
 import {
   getArtworkSrc,
   getLikedSongs,
@@ -14,7 +14,7 @@ import { usePlayer } from "@/components/player/PlayerContext";
 import { YTMTrackRow } from "@/components/ytm/YTMItems";
 
 export default function LibraryPage() {
-  const { playList } = usePlayer();
+  const { playList, openNewPlaylistModal, libraryPlaylists } = usePlayer();
   const [home, setHome] = useState<PlayerHomeResponse | null>(null);
   const [liked, setLiked] = useState<PlayerTrackItem[]>([]);
   const [tab, setTab] = useState<"playlists" | "liked" | "history">("playlists");
@@ -41,12 +41,24 @@ export default function LibraryPage() {
     };
   }, []);
 
+  const displayedPlaylists = libraryPlaylists.length > 0 ? libraryPlaylists : (home?.library_playlists || []);
+
   return (
     <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-2xl font-bold tracking-tight text-white">Library</h1>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {home?.is_authenticated && tab === "playlists" && (
+            <button
+              type="button"
+              onClick={() => openNewPlaylistModal()}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#212121] hover:bg-[#303030] border border-white/10 px-3.5 py-1.5 text-sm font-medium text-white transition-colors"
+            >
+              <Plus className="h-4 w-4" />
+              <span>New playlist</span>
+            </button>
+          )}
           {(
             [
               { id: "playlists", label: "Playlists" },
@@ -117,7 +129,7 @@ export default function LibraryPage() {
                     </div>
                   </Link>
 
-                  {home.library_playlists.map((pl) => (
+                  {displayedPlaylists.map((pl) => (
                     <Link
                       key={pl.id}
                       href={`/playlist/${encodeURIComponent(pl.id)}`}
