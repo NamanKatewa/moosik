@@ -197,6 +197,72 @@ class TestLyricsAndVideo(unittest.TestCase):
             self.assertEqual(resp.headers.get("accept-ranges"), "bytes")
             self.assertEqual(resp.headers.get("x-video-quality"), "720")
 
+    def test_watch_singular_thumbnail_and_related_sections(self):
+        from app.services.ytm_player import _RELATED_CACHE, _normalize_track
+
+        _RELATED_CACHE.clear()
+        track = _normalize_track(
+            {
+                "videoId": "vidArt1",
+                "title": "Blinding Lights",
+                "artists": [{"name": "The Weeknd"}],
+                "thumbnail": [
+                    {
+                        "url": "https://yt3.googleusercontent.com/abc=w544-h544-l90-rj",
+                        "width": 544,
+                        "height": 544,
+                    }
+                ],
+            }
+        )
+        self.assertIsNotNone(track)
+        self.assertIn("=w544-h544-l95-rj", track.artwork_url)
+
+        fake_ytm = unittest.mock.MagicMock()
+        fake_ytm.get_watch_playlist.return_value = {"related": "MPTRt_TEST"}
+        fake_ytm.get_song_related.return_value = [
+            {
+                "title": "You might also like",
+                "contents": [
+                    {
+                        "videoId": "relSong1",
+                        "title": "Save Your Tears",
+                        "artists": [{"name": "The Weeknd"}],
+                        "thumbnails": [
+                            {"url": "https://yt3.googleusercontent.com/rel1=w120-h120-l90-rj"}
+                        ],
+                    }
+                ],
+            },
+            {
+                "title": "Recommended playlists",
+                "contents": [
+                    {
+                        "title": "After Hours Essentials",
+                        "playlistId": "PL_RELATED_1",
+                        "description": "Playlist",
+                        "thumbnails": [{"url": "https://yt3.ggpht.com/pl1=s576"}],
+                    }
+                ],
+            },
+            {
+                "title": "About the artist",
+                "contents": "Canadian singer-songwriter and record producer.",
+            },
+        ]
+
+        with patch("app.services.ytm_player._get_ytm", return_value=fake_ytm):
+            client = TestClient(app)
+            resp = client.get("/api/player/related/vidArt1")
+            self.assertEqual(resp.status_code, 200)
+            data = resp.json()
+            self.assertEqual(data["video_id"], "vidArt1")
+            self.assertEqual(len(data["sections"]), 3)
+            self.assertEqual(data["sections"][0]["kind"], "songs")
+            self.assertEqual(data["sections"][0]["tracks"][0]["video_id"], "relSong1")
+            self.assertEqual(data["sections"][1]["kind"], "playlists")
+            self.assertEqual(data["sections"][2]["kind"], "about")
+
 
 if __name__ == "__main__":
     unittest.main()

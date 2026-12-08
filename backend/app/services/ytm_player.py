@@ -20,6 +20,8 @@ from ..models import (
     PlayerLyricsResponse,
     PlayerMoodCategory,
     PlayerMoodItem,
+    PlayerRelatedResponse,
+    PlayerRelatedSection,
     PlayerSearchResponse,
     PlayerShelf,
     PlayerShelfItem,
@@ -56,6 +58,7 @@ _HOME_SHELVES_CACHE: Optional[Tuple[float, int, str, List[PlayerShelf]]] = None
 _PLAYLIST_CACHE: Dict[Tuple[str, int, int], Tuple[float, YTMPlaylistDetail]] = {}
 _ALBUM_CACHE: Dict[str, Tuple[float, PlayerAlbumDetail]] = {}
 _ARTIST_CACHE: Dict[str, Tuple[float, PlayerArtistDetail]] = {}
+_RELATED_CACHE: Dict[str, Tuple[float, PlayerRelatedResponse]] = {}
 FEED_CACHE_TTL_SECONDS = 900  # 15 minutes
 BROWSE_CACHE_TTL_SECONDS = 300  # 5 minutes
 
@@ -72,7 +75,7 @@ def _get_ytm(require_auth: bool = False) -> YTMusic:
     return _PUBLIC_YTM_CLIENT
 
 
-def _pick_thumb(thumbs: Any, size: int = 240, fallback: Optional[str] = None) -> Optional[str]:
+def _pick_thumb(thumbs: Any, size: int = 544, fallback: Optional[str] = None) -> Optional[str]:
     if not isinstance(thumbs, list) or not thumbs:
         return optimize_thumb_url(fallback, size=size)
     url = thumbs[-1].get("url")
@@ -129,9 +132,10 @@ def _normalize_track(raw: Dict[str, Any], fallback_artwork: Optional[str] = None
     if not dur_text and isinstance(dur_sec, int) and dur_sec > 0:
         dur_text = f"{dur_sec // 60}:{dur_sec % 60:02d}"
 
-    artwork = _pick_thumb(raw.get("thumbnails"), size=160, fallback=fallback_artwork)
+    raw_thumbs = raw.get("thumbnails") or raw.get("thumbnail")
+    artwork = _pick_thumb(raw_thumbs, size=544, fallback=fallback_artwork)
     if not artwork:
-        artwork = f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"
+        artwork = f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
 
     return PlayerTrackItem(
         video_id=vid,
@@ -156,7 +160,7 @@ def _normalize_shelf_item(raw: Dict[str, Any]) -> Optional[PlayerShelfItem]:
     if not title:
         return None
 
-    artwork = _pick_thumb(raw.get("thumbnails"), size=240)
+    artwork = _pick_thumb(raw.get("thumbnails") or raw.get("thumbnail"), size=544)
     vid = raw.get("videoId")
     pid = raw.get("playlistId")
     bid = raw.get("browseId")
@@ -193,7 +197,7 @@ def _normalize_shelf_item(raw: Dict[str, Any]) -> Optional[PlayerShelfItem]:
     dur_text = raw.get("duration")
 
     if not artwork and vid:
-        artwork = f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"
+        artwork = f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
 
     return PlayerShelfItem(
         item_type=result_type,
@@ -235,7 +239,7 @@ def get_quick_picks_from_db(db: Session, limit: int = 18) -> List[PlayerTrackIte
         if not vid:
             continue
         raw_artwork = meta.artwork_url if meta and meta.artwork_url else None
-        artwork = optimize_thumb_url(raw_artwork, size=160) or f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"
+        artwork = optimize_thumb_url(raw_artwork, size=544) or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
         dur_sec = int(dur_ms / 1000) if dur_ms else None
         picks.append(
             PlayerTrackItem(
@@ -493,13 +497,13 @@ def resolve_track_for_playback(db: Session, artist: str, track: str) -> Optional
     key = make_track_meta_key(artist, track)
     meta = db.query(TrackMetadata).filter(TrackMetadata.id == key).first()
     if meta and meta.ytm_video_id:
-        art = optimize_thumb_url(meta.artwork_url, size=240) if meta.artwork_url else None
+        art = optimize_thumb_url(meta.artwork_url, size=544) if meta.artwork_url else None
         return PlayerTrackItem(
             video_id=meta.ytm_video_id,
             title=track,
             artist=artist,
             album=meta.album_name,
-            artwork_url=art or f"https://i.ytimg.com/vi/{meta.ytm_video_id}/mqdefault.jpg",
+            artwork_url=art or f"https://i.ytimg.com/vi/{meta.ytm_video_id}/hqdefault.jpg",
             source="cache",
         )
 
@@ -514,14 +518,14 @@ def resolve_track_for_playback(db: Session, artist: str, track: str) -> Optional
         .first()
     )
     if stream_hit and stream_hit.video_id:
-        art = optimize_thumb_url(meta.artwork_url, size=240) if (meta and meta.artwork_url) else None
+        art = optimize_thumb_url(meta.artwork_url, size=544) if (meta and meta.artwork_url) else None
         return PlayerTrackItem(
             video_id=stream_hit.video_id,
             title=track,
             artist=artist,
             album=meta.album_name if meta else stream_hit.album_clean,
             duration_seconds=int(stream_hit.duration_ms / 1000) if stream_hit.duration_ms else None,
-            artwork_url=art or f"https://i.ytimg.com/vi/{stream_hit.video_id}/mqdefault.jpg",
+            artwork_url=art or f"https://i.ytimg.com/vi/{stream_hit.video_id}/hqdefault.jpg",
             source="history",
         )
 
@@ -558,7 +562,8 @@ def resolve_track_for_playback(db: Session, artist: str, track: str) -> Optional
         artist=hit.get("artist") or artist,
         duration_seconds=dur,
         duration_text=f"{dur // 60}:{dur % 60:02d}" if isinstance(dur, int) and dur > 0 else None,
-        artwork_url=hit.get("thumbnail_url") or f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+        artwork_url=optimize_thumb_url(hit.get("thumbnail_url"), size=544)
+        or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
         source="ytm",
     )
 
@@ -576,6 +581,72 @@ def get_watch_queue(video_id: str, limit: int = 25) -> PlayerWatchResponse:
         tracks=tracks,
         lyrics_browse_id=wp.get("lyrics"),
     )
+
+
+def get_song_related_sections(video_id: str) -> PlayerRelatedResponse:
+    with _FEED_LOCK:
+        cached = _RELATED_CACHE.get(video_id)
+        if cached and (time.time() - cached[0]) < FEED_CACHE_TTL_SECONDS:
+            return cached[1]
+
+    ytm = _get_ytm(require_auth=False)
+    wp = ytm.get_watch_playlist(videoId=video_id, limit=5)
+    related_browse_id = wp.get("related")
+    if not related_browse_id:
+        resp = PlayerRelatedResponse(video_id=video_id, sections=[])
+        with _FEED_LOCK:
+            _RELATED_CACHE[video_id] = (time.time(), resp)
+        return resp
+
+    raw_sections = ytm.get_song_related(related_browse_id) or []
+    sections: List[PlayerRelatedSection] = []
+
+    for sec in raw_sections:
+        if not isinstance(sec, dict):
+            continue
+        title = (sec.get("title") or "").strip()
+        contents = sec.get("contents")
+        if not title or not contents:
+            continue
+
+        if isinstance(contents, str):
+            text = contents.strip()
+            if text:
+                sections.append(PlayerRelatedSection(title=title, kind="about", text=text))
+            continue
+
+        if not isinstance(contents, list):
+            continue
+
+        tracks: List[PlayerTrackItem] = []
+        items: List[PlayerShelfItem] = []
+        for entry in contents:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("videoId"):
+                t = _normalize_track(entry)
+                if t:
+                    tracks.append(t)
+            else:
+                norm_item = _normalize_shelf_item(entry)
+                if norm_item:
+                    items.append(norm_item)
+
+        if tracks:
+            sections.append(PlayerRelatedSection(title=title, kind="songs", tracks=tracks))
+        elif items:
+            first_type = items[0].item_type
+            kind = (
+                "artists"
+                if first_type == "artist"
+                else ("albums" if first_type == "album" else "playlists")
+            )
+            sections.append(PlayerRelatedSection(title=title, kind=kind, items=items))
+
+    resp = PlayerRelatedResponse(video_id=video_id, sections=sections)
+    with _FEED_LOCK:
+        _RELATED_CACHE[video_id] = (time.time(), resp)
+    return resp
 
 
 def get_lyrics_for_video(video_id: str, browse_id: Optional[str] = None) -> PlayerLyricsResponse:
@@ -661,7 +732,8 @@ def get_browse_playlist(playlist_id: str, limit: int = 200) -> YTMPlaylistDetail
                 album=album_name,
                 duration_seconds=dur_sec,
                 set_video_id=t.get("setVideoId"),
-                thumbnail_url=_pick_thumb(t.get("thumbnails"), size=160) or f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+                thumbnail_url=_pick_thumb(t.get("thumbnails"), size=544)
+                or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
                 is_explicit=bool(t.get("isExplicit", False)),
                 is_available=bool(t.get("isAvailable", True)),
             )
@@ -690,7 +762,7 @@ def get_browse_album(browse_id: str) -> PlayerAlbumDetail:
     ytm = _get_ytm(require_auth=False)
     raw = ytm.get_album(browse_id)
     album_art_hero = _pick_thumb(raw.get("thumbnails"), size=544)
-    album_art_row = _pick_thumb(raw.get("thumbnails"), size=160)
+    album_art_row = _pick_thumb(raw.get("thumbnails"), size=544)
     artist_name, artist_id = _extract_artists(raw)
 
     tracks: List[PlayerTrackItem] = []
@@ -728,7 +800,7 @@ def get_browse_artist(channel_id: str) -> PlayerArtistDetail:
     ytm = _get_ytm(require_auth=False)
     raw = ytm.get_artist(channel_id)
     artwork_hero = _pick_thumb(raw.get("thumbnails"), size=544)
-    artwork_row = _pick_thumb(raw.get("thumbnails"), size=160)
+    artwork_row = _pick_thumb(raw.get("thumbnails"), size=544)
 
     top_songs: List[PlayerTrackItem] = []
     songs_section = raw.get("songs") or {}

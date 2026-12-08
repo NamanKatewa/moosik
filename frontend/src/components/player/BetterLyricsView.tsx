@@ -367,7 +367,7 @@ export default function BetterLyricsView({
                 } ${typeof line.start_ms === "number" ? "cursor-pointer hover:bg-white/[0.04]" : "cursor-default"}`}
               >
                 <div
-                  className={`text-[22px] sm:text-[24px] leading-[1.3] font-bold tracking-tight transition-[transform,opacity,filter,color] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${blurClass} ${
+                  className={`text-[21px] sm:text-[24px] leading-[1.28] font-semibold tracking-[-0.02em] transition-[transform,opacity,filter,color] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${blurClass} ${
                     isActive
                       ? "text-white scale-100 opacity-100"
                       : isPast

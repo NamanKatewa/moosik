@@ -138,7 +138,7 @@ export default function LibraryPage() {
                       <div className="relative aspect-square w-full overflow-hidden rounded-md bg-[#181818]">
                         {pl.thumbnail_url ? (
                           <img
-                            src={getArtworkSrc(pl.thumbnail_url, { size: 240 })}
+                            src={getArtworkSrc(pl.thumbnail_url, { size: 480 })}
                             alt={pl.title}
                             loading="lazy"
                             decoding="async"

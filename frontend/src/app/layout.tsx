@@ -1,12 +1,13 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
-import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
+import { Figtree, JetBrains_Mono } from "next/font/google";
 import { PlayerProvider } from "@/components/player/PlayerContext";
 import YTMShell from "@/components/layout/YTMShell";
 import "./globals.css";
 
-const jakarta = Plus_Jakarta_Sans({
+const figtree = Figtree({
   subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "800"],
   variable: "--font-sans",
   display: "swap",
 });
@@ -28,7 +29,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`dark ${jakarta.variable} ${jetbrainsMono.variable}`}>
+    <html lang="en" className={`dark ${figtree.variable} ${jetbrainsMono.variable}`}>
       <body className="bg-[#030303] text-[#F1F1F1] font-sans min-h-screen antialiased">
         <PlayerProvider>
           <Suspense fallback={<div className="min-h-screen bg-[#030303]" />}>

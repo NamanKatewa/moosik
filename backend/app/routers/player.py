@@ -18,6 +18,7 @@ from ..models import (
     PlayerLyricsTranslateRequest,
     PlayerLyricsTranslateResponse,
     PlayerPrefetchRequest,
+    PlayerRelatedResponse,
     PlayerScrobbleRequest,
     PlayerScrobbleResponse,
     PlayerSearchResponse,
@@ -37,6 +38,7 @@ from ..services.ytm_player import (
     get_home_feed,
     get_liked_tracks,
     get_mood_playlists,
+    get_song_related_sections,
     get_watch_queue,
     invalidate_stream_cache,
     invalidate_video_cache,
@@ -138,6 +140,15 @@ def player_watch(video_id: str, limit: int = Query(25, ge=1, le=50)):
     except Exception as e:
         logger.error(f"Failed to fetch watch playlist for {video_id}: {e}")
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/related/{video_id}", response_model=PlayerRelatedResponse)
+def player_related(video_id: str):
+    try:
+        return get_song_related_sections(video_id)
+    except Exception as e:
+        logger.error(f"Failed to fetch related sections for {video_id}: {e}")
+        return PlayerRelatedResponse(video_id=video_id, sections=[])
 
 
 @router.get("/lyrics/{video_id}", response_model=PlayerLyricsResponse)

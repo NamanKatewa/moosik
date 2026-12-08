@@ -747,6 +747,19 @@ class PlayerWatchResponse(BaseModel):
     lyrics_browse_id: Optional[str] = None
 
 
+class PlayerRelatedSection(BaseModel):
+    title: str
+    kind: str = "items"  # "songs" | "playlists" | "artists" | "albums" | "about"
+    tracks: List[PlayerTrackItem] = Field(default_factory=list)
+    items: List[PlayerShelfItem] = Field(default_factory=list)
+    text: Optional[str] = None
+
+
+class PlayerRelatedResponse(BaseModel):
+    video_id: str
+    sections: List[PlayerRelatedSection] = Field(default_factory=list)
+
+
 class PlayerLyricsSourceOption(BaseModel):
     key: str
     label: str

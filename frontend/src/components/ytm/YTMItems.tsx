@@ -51,7 +51,7 @@ export function YTMTrackRow({
         >
           {track.artwork_url ? (
             <img
-              src={getArtworkSrc(track.artwork_url, { size: 160 })}
+              src={getArtworkSrc(track.artwork_url, { size: 226 })}
               alt={track.title}
               loading="lazy"
               decoding="async"
@@ -210,7 +210,7 @@ export function YTMShelfCard({ item }: { item: PlayerShelfItem }) {
       >
         {item.artwork_url ? (
           <img
-            src={getArtworkSrc(item.artwork_url, { size: 240 })}
+            src={getArtworkSrc(item.artwork_url, { size: 480 })}
             alt={item.title}
             loading="lazy"
             decoding="async"

@@ -144,7 +144,7 @@ export default function PlayerBar() {
           >
             {currentTrack.artwork_url && (
               <img
-                src={getArtworkSrc(currentTrack.artwork_url, { size: 160 })}
+                src={getArtworkSrc(currentTrack.artwork_url, { size: 226 })}
                 alt={currentTrack.title}
                 decoding="async"
                 className="h-full w-full object-cover"

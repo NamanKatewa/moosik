@@ -8,6 +8,7 @@ interface KawarpBackdropProps {
   artworkUrl?: string;
   audioElement?: HTMLAudioElement | null;
   videoElement?: HTMLVideoElement | null;
+  artworkStageRef?: React.RefObject<HTMLDivElement | null>;
   active: boolean;
   isPlaying: boolean;
 }
@@ -35,6 +36,7 @@ export default function KawarpBackdrop({
   artworkUrl,
   audioElement = null,
   videoElement = null,
+  artworkStageRef,
   active,
   isPlaying,
 }: KawarpBackdropProps) {
@@ -78,12 +80,16 @@ export default function KawarpBackdrop({
     }
   }, [shouldRenderKawarp, shouldAnimate]);
 
-  // Real-time 60fps audio reactivity modulating Kawarp shader uniforms directly (zero re-blur, zero React re-renders)
+  // Real-time 60fps bass-reactive loop modulating Kawarp shaders, beat bloom, and cover bounce
   useEffect(() => {
     if (!shouldAnimate) {
       if (pulseLayerRef.current) {
         pulseLayerRef.current.style.opacity = "0";
         pulseLayerRef.current.style.transform = "scale(1)";
+      }
+      if (artworkStageRef?.current) {
+        artworkStageRef.current.style.transform = "scale(1)";
+        artworkStageRef.current.style.boxShadow = "";
       }
       return;
     }
@@ -92,19 +98,28 @@ export default function KawarpBackdrop({
     const step = (now: number) => {
       const instance = kawarpRef.current?.instance;
       const bands = sampleAudioBands(audioElement, isPlaying, now);
+      const kick = Math.min(1, bands.bass * 0.65 + bands.beat * 0.75);
 
       if (instance) {
-        instance.animationSpeed = 1.15 + bands.mid * 2.5 + bands.beat * 5.2;
-        instance.warpIntensity = 0.48 + bands.bass * 0.34 + bands.beat * 0.18;
-        instance.scale = 1.04 + bands.bass * 0.13 + bands.beat * 0.09;
-        instance.saturation = 1.35 + bands.energy * 0.55 + bands.high * 0.45;
+        instance.animationSpeed = 1.2 + bands.mid * 2.8 + bands.beat * 6.8;
+        instance.warpIntensity = 0.52 + bands.bass * 0.42 + bands.beat * 0.28;
+        instance.scale = 1.04 + bands.bass * 0.22 + bands.beat * 0.16;
+        instance.saturation = 1.4 + bands.energy * 0.65 + bands.high * 0.45;
       }
 
       if (pulseLayerRef.current) {
-        const pulseScale = 0.96 + bands.bass * 0.18 + bands.beat * 0.16;
-        const pulseOpacity = Math.min(0.42, 0.06 + bands.bass * 0.18 + bands.beat * 0.24);
+        const pulseScale = 0.94 + kick * 0.28;
+        const pulseOpacity = Math.min(0.58, 0.08 + bands.bass * 0.22 + bands.beat * 0.34);
         pulseLayerRef.current.style.transform = `scale(${pulseScale.toFixed(3)})`;
         pulseLayerRef.current.style.opacity = pulseOpacity.toFixed(3);
+      }
+
+      if (artworkStageRef?.current) {
+        const artScale = 1 + bands.bass * 0.038 + bands.beat * 0.068;
+        const glowAlpha = Math.min(0.45, 0.14 + kick * 0.32);
+        const glowSpread = Math.round(28 + kick * 46);
+        artworkStageRef.current.style.transform = `scale(${artScale.toFixed(4)})`;
+        artworkStageRef.current.style.boxShadow = `0 22px ${glowSpread}px rgba(0, 0, 0, 0.68), 0 0 ${glowSpread}px rgba(255, 255, 255, ${glowAlpha.toFixed(3)})`;
       }
 
       rafId = requestAnimationFrame(step);
@@ -112,7 +127,7 @@ export default function KawarpBackdrop({
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [shouldAnimate, audioElement, isPlaying]);
+  }, [shouldAnimate, audioElement, isPlaying, artworkStageRef]);
 
   const handleLoad = useCallback(() => {
     if (!shouldAnimate) {
@@ -166,21 +181,21 @@ export default function KawarpBackdrop({
         )
       )}
 
-      {/* Subtle audio-reactive bloom layered over Kawarp for crisp beat feedback */}
+      {/* Kick-reactive radial bloom centered behind artwork stage */}
       <div
         ref={pulseLayerRef}
         className="absolute inset-0 transition-none"
         style={{
           opacity: 0,
           background:
-            "radial-gradient(circle at 32% 48%, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.06) 35%, transparent 72%)",
+            "radial-gradient(circle at 30% 48%, rgba(255,255,255,0.30) 0%, rgba(255,255,255,0.09) 34%, transparent 68%)",
           mixBlendMode: "overlay",
           willChange: "transform, opacity",
         }}
       />
 
-      {/* Contrast scrim keeps lyrics legible while letting warped album colors stay vivid */}
-      <div className="absolute inset-0 bg-gradient-to-b from-[#030303]/38 via-[#030303]/46 to-[#030303]/86" />
+      {/* Balanced contrast scrim keeping lyrics crisp while letting bass pulse show through */}
+      <div className="absolute inset-0 bg-gradient-to-b from-[#030303]/30 via-[#030303]/40 to-[#030303]/82" />
     </div>
   );
 }

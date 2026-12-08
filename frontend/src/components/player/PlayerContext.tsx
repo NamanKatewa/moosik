@@ -13,8 +13,10 @@ import {
   getPlayerHome,
   getPlayerLyrics,
   getPlayerStreamUrl,
+  getSongRelated,
   getWatchQueue,
   PlayerLyricsResponse,
+  PlayerRelatedResponse,
   PlayerTrackItem,
   prefetchPlayerStreams,
   ratePlayerTrack,
@@ -66,6 +68,8 @@ interface PlayerContextValue {
   nowPlayingTab: NowPlayingTab;
   lyrics: PlayerLyricsResponse | null;
   loadingLyrics: boolean;
+  related: PlayerRelatedResponse | null;
+  loadingRelated: boolean;
   playbackError: string | null;
   likedIds: Set<string>;
   libraryPlaylists: YTMPlaylistSummary[];
@@ -158,6 +162,51 @@ function loadYouTubeIframeApi(): Promise<void> {
   });
 }
 
+function shouldUpgradeArtwork(current?: string | null, next?: string | null): boolean {
+  if (!next) return false;
+  if (!current) return true;
+  const isCurrentYtThumb = current.includes("i.ytimg.com");
+  const isNextGoogleThumb =
+    next.includes("googleusercontent.com") || next.includes("yt3.ggpht.com");
+  if (isCurrentYtThumb && isNextGoogleThumb) return true;
+  if (current.includes("mqdefault.jpg") && !next.includes("mqdefault.jpg")) return true;
+  return false;
+}
+
+function mergeCanonicalTrack(
+  current: PlayerTrackItem,
+  canonical?: PlayerTrackItem
+): PlayerTrackItem {
+  if (!canonical) return current;
+  const nextArtwork = shouldUpgradeArtwork(current.artwork_url, canonical.artwork_url)
+    ? canonical.artwork_url
+    : current.artwork_url;
+  const nextDur = current.duration_seconds || canonical.duration_seconds;
+  const nextDurText = current.duration_text || canonical.duration_text;
+  const nextAlbum = current.album || canonical.album;
+  const nextAlbumId = current.album_id || canonical.album_id;
+  const nextArtistId = current.artist_id || canonical.artist_id;
+  if (
+    nextArtwork === current.artwork_url &&
+    nextDur === current.duration_seconds &&
+    nextDurText === current.duration_text &&
+    nextAlbum === current.album &&
+    nextAlbumId === current.album_id &&
+    nextArtistId === current.artist_id
+  ) {
+    return current;
+  }
+  return {
+    ...current,
+    artwork_url: nextArtwork,
+    duration_seconds: nextDur,
+    duration_text: nextDurText,
+    album: nextAlbum,
+    album_id: nextAlbumId,
+    artist_id: nextArtistId,
+  };
+}
+
 export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [queue, setQueue] = useState<PlayerTrackItem[]>([]);
   const [currentIndex, setCurrentIndex] = useState<number>(-1);
@@ -180,6 +229,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [nowPlayingTab, setNowPlayingTab] = useState<NowPlayingTab>("upnext");
   const [lyrics, setLyrics] = useState<PlayerLyricsResponse | null>(null);
   const [loadingLyrics, setLoadingLyrics] = useState(false);
+  const [related, setRelated] = useState<PlayerRelatedResponse | null>(null);
+  const [loadingRelated, setLoadingRelated] = useState(false);
+  const relatedCacheRef = useRef<Map<string, PlayerRelatedResponse>>(new Map());
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
 
@@ -437,6 +489,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!currentTrack) {
       setLyrics(null);
+      setRelated(null);
+      setLoadingRelated(false);
       setProgress(0);
       setDuration(0);
       setVideoError(null);
@@ -454,6 +508,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     pausedForVideoRef.current = false;
     setProgress(0);
     setDuration(currentTrack.duration_seconds || 0);
+
+    const cachedRelated = relatedCacheRef.current.get(currentTrack.video_id) || null;
+    setRelated(cachedRelated);
 
     let cancelled = false;
     setLoadingLyrics(true);
@@ -476,6 +533,64 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
     };
   }, [currentTrack?.video_id, currentIndex]);
+
+  // Lazy-fetch genuine YouTube Music Related sections when the Related tab is open
+  useEffect(() => {
+    const vid = currentTrack?.video_id;
+    if (!nowPlayingOpen || nowPlayingTab !== "related" || !vid) return;
+
+    const cached = relatedCacheRef.current.get(vid);
+    if (cached) {
+      setRelated(cached);
+      setLoadingRelated(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingRelated(true);
+    getSongRelated(vid)
+      .then((res) => {
+        if (cancelled) return;
+        relatedCacheRef.current.set(vid, res);
+        setRelated(res);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRelated({ video_id: vid, sections: [] });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingRelated(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [nowPlayingOpen, nowPlayingTab, currentTrack?.video_id]);
+
+  // Upgrade low-res or missing cover art (e.g., from local history quick picks) via YTM watch metadata
+  useEffect(() => {
+    const vid = currentTrack?.video_id;
+    if (!vid) return;
+    const art = currentTrack.artwork_url;
+    if (art && !art.includes("i.ytimg.com")) return;
+
+    let cancelled = false;
+    getWatchQueue(vid, 2)
+      .then((wp) => {
+        if (cancelled) return;
+        const canonical = wp.tracks.find((t) => t.video_id === vid);
+        if (!canonical) return;
+        setQueue((prev) =>
+          prev.map((item) => (item.video_id === vid ? mergeCanonicalTrack(item, canonical) : item))
+        );
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack?.video_id, currentTrack?.artwork_url]);
 
   // Load audio or YouTube IFrame when track or engine changes
   useEffect(() => {
@@ -889,13 +1004,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (opts?.startRadio !== false && autoRadio) {
         getWatchQueue(track.video_id, 24)
           .then((wp) => {
+            const canonical = wp.tracks.find((t) => t.video_id === track.video_id);
             const extras = wp.tracks.filter((t) => t.video_id !== track.video_id);
-            if (extras.length > 0) {
-              setQueue((prev) => {
-                if (prev[0]?.video_id !== track.video_id) return prev;
-                return [prev[0], ...extras];
-              });
-            }
+            setQueue((prev) => {
+              if (prev[0]?.video_id !== track.video_id) return prev;
+              const upgradedHead = mergeCanonicalTrack(prev[0], canonical);
+              if (extras.length > 0) {
+                return [upgradedHead, ...extras];
+              }
+              if (upgradedHead !== prev[0]) {
+                return [upgradedHead, ...prev.slice(1)];
+              }
+              return prev;
+            });
           })
           .catch(() => {});
       }
@@ -1003,8 +1124,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setCurrentIndex(0);
     try {
       const wp = await getWatchQueue(track.video_id, 25);
+      const canonical = wp.tracks.find((t) => t.video_id === track.video_id);
       const extras = wp.tracks.filter((t) => t.video_id !== track.video_id);
-      setQueue([track, ...extras]);
+      setQueue((prev) => {
+        if (prev[0]?.video_id !== track.video_id) return prev;
+        const upgradedHead = mergeCanonicalTrack(prev[0], canonical);
+        return [upgradedHead, ...extras];
+      });
     } catch {}
   }, []);
 
@@ -1110,6 +1236,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         nowPlayingTab,
         lyrics,
         loadingLyrics,
+        related,
+        loadingRelated,
         playbackError,
         likedIds,
         libraryPlaylists,

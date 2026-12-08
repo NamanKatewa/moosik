@@ -746,6 +746,19 @@ export interface PlayerWatchResponse {
   lyrics_browse_id?: string | null;
 }
 
+export interface PlayerRelatedSection {
+  title: string;
+  kind: "songs" | "playlists" | "artists" | "albums" | "about" | string;
+  tracks: PlayerTrackItem[];
+  items: PlayerShelfItem[];
+  text?: string | null;
+}
+
+export interface PlayerRelatedResponse {
+  video_id: string;
+  sections: PlayerRelatedSection[];
+}
+
 export interface LyricWordPart {
   text: string;
   start_ms: number;
@@ -831,10 +844,18 @@ export function getHighResArtworkUrl(url?: string | null): string | undefined {
     url.includes("googleusercontent.com") ||
     url.includes("yt3.ggpht.com")
   ) {
-    return url.replace(/=(?:w\d+-h\d+|s\d+)[^&\s]*/, "=w544-h544-l90-rj-rw");
+    if (/=(?:w\d+-h\d+|s\d+)/.test(url)) {
+      return url.replace(/=(?:w\d+-h\d+|s\d+)[^&\s]*/, "=w1200-h1200-l95-rj");
+    }
+    return `${url}=w1200-h1200-l95-rj`;
   }
   if (url.includes("is1-ssl.mzstatic.com")) {
-    return url.replace(/\d+x\d+bb\.(jpg|png)/, "600x600bb.jpg");
+    return url.replace(/\d+x\d+bb\.(jpg|png)/, "1200x1200bb.jpg");
+  }
+  if (url.includes("i.ytimg.com") && !url.includes("?")) {
+    return url
+      .replace("/mqdefault.jpg", "/hqdefault.jpg")
+      .replace("/default.jpg", "/hqdefault.jpg");
   }
   return url;
 }
@@ -856,22 +877,24 @@ export function getArtworkSrc(
     ) {
       normalized = normalized.replace(
         /=(?:w\d+-h\d+|s\d+)[^&\s]*/,
-        `=w${s}-h${s}-l85-rj-rw`
+        `=w${s}-h${s}-l92-rj`
       );
     } else if (normalized.includes("is1-ssl.mzstatic.com")) {
       normalized = normalized.replace(/\d+x\d+bb\.(jpg|png)/, `${s}x${s}bb.jpg`);
+    } else if (normalized.includes("i.ytimg.com") && !normalized.includes("?")) {
+      normalized = normalized.replace("/mqdefault.jpg", "/hqdefault.jpg");
     }
   } else {
-    // Shrink unoptimized big thumbnails from older caches/endpoints (e.g. Wrapped)
+    // Keep non-hero thumbnails sharp at 360px instead of upscaling 160px stamps
     if (
       normalized.includes("googleusercontent.com") ||
       normalized.includes("yt3.ggpht.com")
     ) {
-      normalized = normalized.replace(/=s576[^&\s]*/, "=w240-h240-l85-rj-rw");
+      normalized = normalized.replace(/=s576[^&\s]*/, "=w360-h360-l92-rj");
     } else if (normalized.includes("is1-ssl.mzstatic.com")) {
-      normalized = normalized.replace(/600x600bb\.(jpg|png)/, "240x240bb.jpg");
+      normalized = normalized.replace(/600x600bb\.(jpg|png)/, "360x360bb.jpg");
     } else if (normalized.includes("i.ytimg.com") && !normalized.includes("?")) {
-      normalized = normalized.replace("/hqdefault.jpg", "/mqdefault.jpg");
+      normalized = normalized.replace("/mqdefault.jpg", "/hqdefault.jpg");
     }
   }
 
@@ -950,6 +973,10 @@ export async function resolvePlayerTrack(artist: string, track: string): Promise
 
 export async function getWatchQueue(videoId: string, limit: number = 25): Promise<PlayerWatchResponse> {
   return fetchJson<PlayerWatchResponse>(`/api/player/watch/${encodeURIComponent(videoId)}?limit=${limit}`);
+}
+
+export async function getSongRelated(videoId: string): Promise<PlayerRelatedResponse> {
+  return fetchJson<PlayerRelatedResponse>(`/api/player/related/${encodeURIComponent(videoId)}`);
 }
 
 export async function getPlayerLyrics(

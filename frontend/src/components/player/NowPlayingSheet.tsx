@@ -1,12 +1,35 @@
 "use client";
 
+import { useRef } from "react";
 import Link from "next/link";
-import { BookmarkPlus, Music2, Play, Radio, Trash2, X } from "lucide-react";
-import { getArtworkSrc } from "@/lib/api";
+import { BookmarkPlus, ListPlus, Loader2, Music2, Play, Radio, Trash2, X } from "lucide-react";
+import { getArtworkSrc, PlayerShelfItem } from "@/lib/api";
 import BetterLyricsView from "./BetterLyricsView";
 import CustomVideoPlayer from "./CustomVideoPlayer";
 import KawarpBackdrop from "./KawarpBackdrop";
 import { usePlayer } from "./PlayerContext";
+
+function resolveShelfHref(item: PlayerShelfItem): string {
+  if (item.playlist_id) {
+    return `/playlist/${encodeURIComponent(item.playlist_id)}`;
+  }
+  if (item.item_type === "album" && item.browse_id) {
+    return `/album/${encodeURIComponent(item.browse_id)}`;
+  }
+  if (item.item_type === "artist" && (item.artist_id || item.browse_id)) {
+    return `/channel/${encodeURIComponent((item.artist_id || item.browse_id)!)}`;
+  }
+  if (item.browse_id && item.browse_id.startsWith("VL")) {
+    return `/playlist/${encodeURIComponent(item.browse_id.slice(2))}`;
+  }
+  if (item.browse_id && item.browse_id.startsWith("MPRE")) {
+    return `/album/${encodeURIComponent(item.browse_id)}`;
+  }
+  if (item.browse_id && item.browse_id.startsWith("UC")) {
+    return `/channel/${encodeURIComponent(item.browse_id)}`;
+  }
+  return "#";
+}
 
 export default function NowPlayingSheet() {
   const {
@@ -22,6 +45,8 @@ export default function NowPlayingSheet() {
     nowPlayingTab,
     lyrics,
     loadingLyrics,
+    related,
+    loadingRelated,
     ytHostRef,
     audioElement,
     videoElement,
@@ -29,6 +54,8 @@ export default function NowPlayingSheet() {
     setAutoRadio,
     setNowPlayingOpen,
     setNowPlayingTab,
+    playTrack,
+    addToQueue,
     jumpToIndex,
     removeFromQueue,
     clearQueue,
@@ -39,10 +66,11 @@ export default function NowPlayingSheet() {
     switchLyricsSource,
   } = usePlayer();
 
+  const artworkStageRef = useRef<HTMLDivElement | null>(null);
   const showEmbedFallback = effectiveEngine === "embed";
   const showCustomVideo = !showEmbedFallback && playMode === "video";
   const ambientArtwork = currentTrack?.artwork_url
-    ? getArtworkSrc(currentTrack.artwork_url, { size: 320 })
+    ? getArtworkSrc(currentTrack.artwork_url, { size: 480 })
     : undefined;
 
   return (
@@ -59,6 +87,7 @@ export default function NowPlayingSheet() {
         artworkUrl={ambientArtwork}
         audioElement={showEmbedFallback ? null : audioElement}
         videoElement={showCustomVideo ? videoElement : null}
+        artworkStageRef={showCustomVideo || showEmbedFallback ? undefined : artworkStageRef}
         active={nowPlayingOpen && Boolean(currentTrack)}
         isPlaying={isPlaying}
       />
@@ -89,7 +118,11 @@ export default function NowPlayingSheet() {
           {/* Media Frame */}
           <div className="relative w-full flex items-center justify-center">
             {!showCustomVideo && !showEmbedFallback && currentTrack && (
-              <div className="w-full max-w-[380px] sm:max-w-[420px] aspect-square rounded-lg overflow-hidden bg-[#121212] shadow-2xl">
+              <div
+                ref={artworkStageRef}
+                style={{ willChange: "transform, box-shadow" }}
+                className="w-full max-w-[380px] sm:max-w-[420px] aspect-square rounded-lg overflow-hidden bg-[#121212] shadow-2xl"
+              >
                 {currentTrack.artwork_url ? (
                   <img
                     src={getArtworkSrc(currentTrack.artwork_url, { highRes: true })}
@@ -234,7 +267,7 @@ export default function NowPlayingSheet() {
                           <div className="relative h-10 w-10 shrink-0 rounded overflow-hidden bg-[#121212]">
                             {item.artwork_url && (
                               <img
-                                src={getArtworkSrc(item.artwork_url, { size: 160 })}
+                                src={getArtworkSrc(item.artwork_url, { size: 226 })}
                                 alt={item.title}
                                 loading="lazy"
                                 decoding="async"
@@ -297,52 +330,171 @@ export default function NowPlayingSheet() {
             )}
 
             {nowPlayingTab === "related" && (
-              <div className="space-y-2 px-1">
-                {queue.slice(currentIndex + 1, currentIndex + 15).length === 0 ? (
-                  <div className="py-6 text-sm text-[#AAAAAA] space-y-3">
-                    <p>No upcoming tracks queued yet.</p>
+              <div className="space-y-5 pb-6 px-1">
+                {loadingRelated && !related ? (
+                  <div className="flex items-center gap-2.5 px-2 py-8 text-sm text-[#AAAAAA]">
+                    <Loader2 className="h-4 w-4 animate-spin text-white/70" />
+                    <span>Finding related music...</span>
+                  </div>
+                ) : !related || related.sections.length === 0 ? (
+                  <div className="px-2 py-8 text-sm text-[#AAAAAA] space-y-3">
+                    <p>No related suggestions available for this track.</p>
                     {currentTrack && (
                       <button
                         onClick={() => startRadioForTrack(currentTrack)}
                         className="inline-flex items-center gap-1.5 rounded-full bg-white text-black px-4 py-1.5 text-xs font-semibold hover:bg-white/90 transition-colors"
                       >
                         <Radio className="h-3.5 w-3.5" />
-                        Load radio tracks
+                        Start radio
                       </button>
                     )}
                   </div>
                 ) : (
-                  queue.slice(currentIndex + 1, currentIndex + 15).map((item, idx) => {
-                    const realIndex = currentIndex + 1 + idx;
-                    return (
-                      <button
-                        key={`rel-${item.video_id}-${idx}`}
-                        onClick={() => jumpToIndex(realIndex)}
-                        className="w-full flex items-center gap-3 px-2 py-2 rounded-md hover:bg-white/[0.06] text-left transition-colors"
-                      >
-                        <div className="h-10 w-10 shrink-0 rounded overflow-hidden bg-[#121212]">
-                          {item.artwork_url && (
-                            <img
-                              src={getArtworkSrc(item.artwork_url, { size: 160 })}
-                              alt={item.title}
-                              loading="lazy"
-                              decoding="async"
-                              className="h-full w-full object-cover"
-                            />
-                          )}
+                  related.sections.map((sec, sIdx) => (
+                    <section key={`${sec.title}-${sIdx}`} className="space-y-2">
+                      <h3 className="px-2 text-xs font-semibold uppercase tracking-wider text-[#AAAAAA]">
+                        {sec.title}
+                      </h3>
+
+                      {sec.kind === "songs" && sec.tracks.length > 0 && (
+                        <div className="divide-y divide-white/[0.06]">
+                          {sec.tracks.map((item, idx) => {
+                            const active = item.video_id === currentTrack?.video_id;
+                            return (
+                              <div
+                                key={`rel-song-${item.video_id}-${idx}`}
+                                className={`group flex items-center justify-between gap-3 px-2 py-2 rounded-md transition-colors ${
+                                  active ? "bg-[#212121]" : "hover:bg-white/[0.06]"
+                                }`}
+                              >
+                                <button
+                                  onClick={() => playTrack(item)}
+                                  className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                                >
+                                  <div className="relative h-11 w-11 shrink-0 rounded overflow-hidden bg-[#121212]">
+                                    {item.artwork_url ? (
+                                      <img
+                                        src={getArtworkSrc(item.artwork_url, { size: 226 })}
+                                        alt={item.title}
+                                        loading="lazy"
+                                        decoding="async"
+                                        className="h-full w-full object-cover"
+                                      />
+                                    ) : (
+                                      <div className="h-full w-full flex items-center justify-center text-[#717171]">
+                                        <Music2 className="h-4 w-4" />
+                                      </div>
+                                    )}
+                                    {active ? (
+                                      <div className="absolute inset-0 bg-black/55 flex items-center justify-center">
+                                        <span className="h-2.5 w-2.5 rounded-full bg-white animate-pulse" />
+                                      </div>
+                                    ) : (
+                                      <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                                        <Play className="h-4 w-4 text-white fill-current ml-0.5" />
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <p className="truncate text-sm font-medium text-white">
+                                      {item.title}
+                                    </p>
+                                    <p className="truncate text-xs text-[#AAAAAA]">
+                                      {item.artist}
+                                      {item.album ? ` · ${item.album}` : ""}
+                                    </p>
+                                  </div>
+                                </button>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 flex items-center gap-0.5 transition-opacity">
+                                    <button
+                                      onClick={() => openSaveToPlaylistModal(item)}
+                                      title="Save to playlist"
+                                      aria-label={`Save ${item.title} to playlist`}
+                                      className="p-1.5 rounded-full text-[#AAAAAA] hover:text-white hover:bg-white/10 transition-colors"
+                                    >
+                                      <BookmarkPlus className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      onClick={() => addToQueue(item)}
+                                      title="Add to queue"
+                                      aria-label={`Add ${item.title} to queue`}
+                                      className="p-1.5 rounded-full text-[#AAAAAA] hover:text-white hover:bg-white/10 transition-colors"
+                                    >
+                                      <ListPlus className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                  {item.duration_text && (
+                                    <span className="text-xs text-[#AAAAAA] tabular-nums w-10 text-right">
+                                      {item.duration_text}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-medium text-white">{item.title}</p>
-                          <p className="truncate text-xs text-[#AAAAAA]">{item.artist}</p>
-                        </div>
-                        {item.duration_text && (
-                          <span className="text-xs text-[#AAAAAA] tabular-nums">
-                            {item.duration_text}
-                          </span>
+                      )}
+
+                      {(sec.kind === "playlists" ||
+                        sec.kind === "albums" ||
+                        sec.kind === "artists") &&
+                        sec.items.length > 0 && (
+                          <div className="grid grid-cols-2 gap-3 px-2 pt-0.5">
+                            {sec.items.map((item, idx) => {
+                              const isArtist =
+                                item.item_type === "artist" || sec.kind === "artists";
+                              const href = resolveShelfHref(item);
+                              return (
+                                <Link
+                                  key={`rel-item-${item.browse_id || item.playlist_id || idx}`}
+                                  href={href}
+                                  onClick={() => setNowPlayingOpen(false)}
+                                  className="group space-y-2"
+                                >
+                                  <div
+                                    className={`aspect-square w-full overflow-hidden bg-[#121212] ${
+                                      isArtist ? "rounded-full" : "rounded-md"
+                                    }`}
+                                  >
+                                    {item.artwork_url ? (
+                                      <img
+                                        src={getArtworkSrc(item.artwork_url, { size: 360 })}
+                                        alt={item.title}
+                                        loading="lazy"
+                                        decoding="async"
+                                        className="h-full w-full object-cover group-hover:brightness-75 transition-all duration-200"
+                                      />
+                                    ) : (
+                                      <div className="h-full w-full flex items-center justify-center text-[#717171]">
+                                        <Music2 className="h-7 w-7" />
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div className={isArtist ? "text-center" : "text-left"}>
+                                    <p className="truncate text-sm font-medium text-white group-hover:underline">
+                                      {item.title}
+                                    </p>
+                                    {item.subtitle && (
+                                      <p className="truncate text-xs text-[#AAAAAA]">
+                                        {item.subtitle}
+                                      </p>
+                                    )}
+                                  </div>
+                                </Link>
+                              );
+                            })}
+                          </div>
                         )}
-                      </button>
-                    );
-                  })
+
+                      {sec.kind === "about" && sec.text && (
+                        <div className="mx-2 rounded-lg bg-white/[0.04] p-3.5 text-xs leading-relaxed text-[#CCCCCC] whitespace-pre-line">
+                          {sec.text}
+                        </div>
+                      )}
+                    </section>
+                  ))
                 )}
               </div>
             )}
