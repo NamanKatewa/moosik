@@ -28,6 +28,7 @@ import {
   ratePlayerTrack,
   resolvePlayerTrack,
   scrobblePlayerTrack,
+  withoutLikedMusicPlaylists,
   YTMPlaylistSummary,
 } from "@/lib/api";
 import { ensureAudioAnalyser } from "@/lib/audioAnalyser";
@@ -84,6 +85,7 @@ interface PlayerContextValue {
   libraryPlaylists: YTMPlaylistSummary[];
   isYtmAuthed: boolean;
   accountName: string | null;
+  accountPhotoUrl: string | null;
   ytHostRef: React.RefObject<HTMLDivElement>;
   audioElement: HTMLAudioElement | null;
   videoRef: React.RefObject<HTMLVideoElement>;
@@ -280,6 +282,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [libraryPlaylists, setLibraryPlaylists] = useState<YTMPlaylistSummary[]>([]);
   const [isYtmAuthed, setIsYtmAuthed] = useState(false);
   const [accountName, setAccountName] = useState<string | null>(null);
+  const [accountPhotoUrl, setAccountPhotoUrl] = useState<string | null>(null);
 
   const [newPlaylistModalOpen, setNewPlaylistModalOpen] = useState(false);
   const [editPlaylistTarget, setEditPlaylistTarget] = useState<PlaylistEditTarget | null>(null);
@@ -487,7 +490,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const home = await getPlayerHome(true);
       setIsYtmAuthed(home.is_authenticated);
       setAccountName(home.account_name || null);
-      setLibraryPlaylists(home.library_playlists || []);
+      setAccountPhotoUrl(home.account_photo_url || null);
+      setLibraryPlaylists(withoutLikedMusicPlaylists(home.library_playlists || []));
       if (home.is_authenticated) {
         void syncLikedLibrary();
       }
@@ -507,7 +511,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           if (cancelled) return;
           setIsYtmAuthed(home.is_authenticated);
           setAccountName(home.account_name || null);
-          setLibraryPlaylists(home.library_playlists || []);
+          setAccountPhotoUrl(home.account_photo_url || null);
+          setLibraryPlaylists(withoutLikedMusicPlaylists(home.library_playlists || []));
           if (home.is_authenticated) {
             void syncLikedLibrary();
           }
@@ -1646,6 +1651,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       libraryPlaylists,
       isYtmAuthed,
       accountName,
+      accountPhotoUrl,
       ytHostRef,
       audioElement,
       videoRef,
@@ -1731,6 +1737,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       libraryPlaylists,
       isYtmAuthed,
       accountName,
+      accountPhotoUrl,
       audioElement,
       videoElement,
       bindVideoElement,

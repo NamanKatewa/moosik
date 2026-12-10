@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ChevronRight, Music2, Play, RotateCw } from "lucide-react";
+import { Music2, Play, RotateCw } from "lucide-react";
 import { getArtworkSrc, getPlayerHome, PlayerHomeResponse } from "@/lib/api";
 import { usePlayer } from "@/components/player/PlayerContext";
 import { YTMShelfCard } from "@/components/ytm/YTMItems";
@@ -139,6 +139,7 @@ export default function HomePage() {
     );
   }
 
+
   return (
     <div className="space-y-10">
       {/* YTM Mood Filter Chips */}
@@ -225,10 +226,18 @@ export default function HomePage() {
             {data.quick_picks.slice(0, 12).map((track, idx) => {
               const active = currentTrack?.video_id === track.video_id;
               return (
-                <button
+                <div
                   key={`${track.video_id}-${idx}`}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => playTrack(track)}
-                  className={`group flex items-center gap-3 px-2 py-2 rounded-md text-left transition-colors ${
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      playTrack(track);
+                    }
+                  }}
+                  className={`group flex items-center gap-3 px-2 py-2 rounded-md text-left transition-colors cursor-pointer ${
                     active ? "bg-[#212121]" : "hover:bg-white/[0.06]"
                   }`}
                 >
@@ -263,67 +272,28 @@ export default function HomePage() {
                       {track.title}
                     </p>
                     <p className="truncate text-xs text-[#AAAAAA] mt-0.5">
-                      {track.artist}
+                      {track.artist_id ? (
+                        <Link
+                          href={`/channel/${encodeURIComponent(track.artist_id)}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="hover:text-white hover:underline"
+                        >
+                          {track.artist}
+                        </Link>
+                      ) : (
+                        <span>{track.artist}</span>
+                      )}
                       {track.play_count ? ` · ${track.play_count} plays` : ""}
                     </p>
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>
         </section>
       )}
 
-      {/* Your Library Playlists Shelf (when connected) */}
-      {data && data.library_playlists.length > 0 && (
-        <section className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xl font-bold tracking-tight text-white">
-              Your playlists
-            </h2>
-            <Link
-              href="/library"
-              className="inline-flex items-center gap-1 text-xs font-medium text-[#AAAAAA] hover:text-white transition-colors"
-            >
-              See all <ChevronRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
 
-          <div className="flex gap-5 overflow-x-auto pb-2">
-            {data.library_playlists.slice(0, 12).map((pl) => (
-              <Link
-                key={pl.id}
-                href={`/playlist/${encodeURIComponent(pl.id)}`}
-                className="group w-[164px] sm:w-[184px] shrink-0 space-y-2.5"
-              >
-                <div className="aspect-square w-full overflow-hidden rounded-md bg-[#181818]">
-                  {pl.thumbnail_url ? (
-                    <img
-                      src={getArtworkSrc(pl.thumbnail_url, { size: 240 })}
-                      alt={pl.title}
-                      loading="lazy"
-                      decoding="async"
-                      className="h-full w-full object-cover group-hover:brightness-75 transition-all"
-                    />
-                  ) : (
-                    <div className="h-full w-full flex items-center justify-center text-[#717171]">
-                      <Music2 className="h-10 w-10" />
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <p className="truncate text-sm font-medium text-white group-hover:underline">
-                    {pl.title}
-                  </p>
-                  <p className="truncate text-xs text-[#AAAAAA] mt-0.5">
-                    Playlist · {pl.track_count} songs
-                  </p>
-                </div>
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
 
       {/* YouTube Music Home Shelves */}
       {data?.shelves.map((shelf) => (

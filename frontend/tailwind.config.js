@@ -11,6 +11,7 @@ module.exports = {
       fontFamily: {
         sans: ["var(--font-sans)", "sans-serif"],
         mono: ["var(--font-mono)", "monospace"],
+        lyrics: ["var(--font-lyrics)", "var(--font-sans)", "sans-serif"],
       },
       colors: {
         canvas: "#030303",

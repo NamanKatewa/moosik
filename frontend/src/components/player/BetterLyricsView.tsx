@@ -223,8 +223,9 @@ const LyricLineRow = React.memo(function LyricLineRow({
   }
 
   const showPronunciationBelow = displayMode === "all" && showRom;
+  // In "Sing" mode for foreign lyrics we want the singable line + English meaning only (no translation line).
   const showMeaningBelow =
-    (displayMode === "all" || displayMode === "sing" || displayMode === "meaning") && showTr;
+    (displayMode === "all" || displayMode === "meaning") && showTr;
   const useSingLead = displayMode === "sing" && showRom;
 
   return (
@@ -236,7 +237,7 @@ const LyricLineRow = React.memo(function LyricLineRow({
       } ${typeof line.start_ms === "number" ? "cursor-pointer hover:bg-white/[0.04]" : "cursor-default"}`}
     >
       <div
-        className={`text-[22px] sm:text-[26px] leading-[1.24] font-bold tracking-[-0.025em] text-white transition-[transform,opacity,filter] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:opacity-95 group-hover:blur-0 ${distanceTone} ${
+        className={`text-[24px] sm:text-[30px] lg:text-[34px] leading-[1.22] font-bold tracking-[-0.025em] text-white transition-[transform,opacity,filter] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:opacity-95 group-hover:blur-0 ${distanceTone} ${
           isActive
             ? "scale-100"
             : "scale-[0.84] group-hover:scale-[0.88]"
@@ -365,6 +366,7 @@ export default function BetterLyricsView({
   const [romanizations, setRomanizations] = useState<string[]>([]);
   const [displayMode, setDisplayMode] = useState<LyricsDisplayMode>("all");
   const [syncOffsetMs, setSyncOffsetMs] = useState(0);
+  const [showSyncPanel, setShowSyncPanel] = useState(false);
   const syncStorageKey = syncMode === "song"
     ? `moosik_lyrics_offset_${videoId}`
     : `moosik_lyrics_offset_video_${videoId}_${syncTargetId}`;
@@ -374,6 +376,7 @@ export default function BetterLyricsView({
       const saved = Number(localStorage.getItem(syncStorageKey) || 0);
       setSyncOffsetMs(Number.isFinite(saved) ? saved : 0);
     } catch { setSyncOffsetMs(0); }
+    setShowSyncPanel(false);
   }, [syncStorageKey]);
 
   const saveSyncOffset = useCallback((offsetMs: number) => {
@@ -862,36 +865,58 @@ export default function BetterLyricsView({
     syncedLines[0].start_ms! > 1200;
 
   return (
-    <div className="relative flex h-full flex-col overflow-hidden">
-      <div className="mb-2 shrink-0 rounded-lg border border-white/10 bg-white/[0.035] px-3 py-2">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-white/70">
-            {syncMode === "video" ? "Video lyrics sync" : "Song lyrics sync"}
-          </span>
-          <div className="flex items-center gap-1">
-            <button type="button" onClick={() => adjustSyncOffset(-500)} aria-label="Lyrics 0.5 seconds earlier" className="rounded-full p-1.5 text-white/70 hover:bg-white/10 hover:text-white"><Minus className="h-3.5 w-3.5" /></button>
-            <span className="min-w-[4.5rem] text-center text-xs tabular-nums text-white">{syncOffsetMs === 0 ? "0.0 s" : `${syncOffsetMs > 0 ? "+" : "−"}${(Math.abs(syncOffsetMs) / 1000).toFixed(1)} s`}</span>
-            <button type="button" onClick={() => adjustSyncOffset(500)} aria-label="Lyrics 0.5 seconds later" className="rounded-full p-1.5 text-white/70 hover:bg-white/10 hover:text-white"><Plus className="h-3.5 w-3.5" /></button>
-            <button
-              type="button"
-              onClick={() => saveSyncOffset(0)}
-              disabled={syncOffsetMs === 0}
-              className={`ml-1 w-12 text-right text-[11px] text-white/50 hover:text-white ${syncOffsetMs === 0 ? "pointer-events-none opacity-0" : ""}`}
-            >
-              Reset
-            </button>
-          </div>
+    <div className="relative flex h-full flex-col overflow-hidden font-lyrics">
+      <div className="mb-2 shrink-0 px-1">
+        <div className="flex items-center justify-end">
+          <button
+            type="button"
+            onClick={() => setShowSyncPanel((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+              showSyncPanel || syncOffsetMs !== 0
+                ? "border-white/20 bg-white/10 text-white"
+                : "border-white/10 bg-white/[0.04] text-white/70 hover:text-white hover:bg-white/[0.08]"
+            }`}
+            aria-expanded={showSyncPanel}
+            aria-label="Toggle lyrics sync controls"
+            title="Lyrics sync"
+          >
+            <span>Sync{syncOffsetMs !== 0 ? ` ${syncOffsetMs > 0 ? "+" : "−"}${(Math.abs(syncOffsetMs) / 1000).toFixed(1)}s` : ""}</span>
+            <ChevronDown className={`h-3 w-3 transition-transform ${showSyncPanel ? "rotate-180" : ""}`} />
+          </button>
         </div>
-        <input
-          type="range"
-          min={-10000}
-          max={10000}
-          step={100}
-          value={syncOffsetMs}
-          onChange={(event) => saveSyncOffset(Number(event.target.value))}
-          aria-label={`${syncMode === "video" ? "Video" : "Song"} lyrics sync offset`}
-          className="mt-1.5 h-1 w-full cursor-pointer accent-white"
-        />
+
+        {showSyncPanel && (
+          <div className="mt-2 rounded-lg border border-white/10 bg-white/[0.035] px-3 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-white/70">
+                {syncMode === "video" ? "Video lyrics sync" : "Song lyrics sync"}
+              </span>
+              <div className="flex items-center gap-1">
+                <button type="button" onClick={() => adjustSyncOffset(-500)} aria-label="Lyrics 0.5 seconds earlier" className="rounded-full p-1.5 text-white/70 hover:bg-white/10 hover:text-white"><Minus className="h-3.5 w-3.5" /></button>
+                <span className="min-w-[4.5rem] text-center text-xs tabular-nums text-white">{syncOffsetMs === 0 ? "0.0 s" : `${syncOffsetMs > 0 ? "+" : "−"}${(Math.abs(syncOffsetMs) / 1000).toFixed(1)} s`}</span>
+                <button type="button" onClick={() => adjustSyncOffset(500)} aria-label="Lyrics 0.5 seconds later" className="rounded-full p-1.5 text-white/70 hover:bg-white/10 hover:text-white"><Plus className="h-3.5 w-3.5" /></button>
+                <button
+                  type="button"
+                  onClick={() => saveSyncOffset(0)}
+                  disabled={syncOffsetMs === 0}
+                  className={`ml-1 w-12 text-right text-[11px] text-white/50 hover:text-white ${syncOffsetMs === 0 ? "pointer-events-none opacity-0" : ""}`}
+                >
+                  Reset
+                </button>
+              </div>
+            </div>
+            <input
+              type="range"
+              min={-10000}
+              max={10000}
+              step={100}
+              value={syncOffsetMs}
+              onChange={(event) => saveSyncOffset(Number(event.target.value))}
+              aria-label={`${syncMode === "video" ? "Video" : "Song"} lyrics sync offset`}
+              className="mt-1.5 h-1 w-full cursor-pointer accent-white"
+            />
+          </div>
+        )}
       </div>
       {/* Top Lyrics Controls: Display Modes & Source Switcher */}
       {(modeOptions.length > 1 || sources.length > 0 || translating) && (

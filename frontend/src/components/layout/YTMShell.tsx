@@ -12,6 +12,7 @@ import {
   ListMusic,
   Menu,
   Minus,
+  Music2,
   Play,
   Plus,
   Search,
@@ -25,7 +26,7 @@ import NowPlayingSheet from "@/components/player/NowPlayingSheet";
 import PlaylistModals from "@/components/ytm/PlaylistModals";
 import OnboardingDialog from "@/components/layout/OnboardingDialog";
 import KawarpBackdrop from "@/components/player/KawarpBackdrop";
-import { getArtworkSrc } from "@/lib/api";
+import { getArtworkSrc, getBrowsePlaylist, PlayerTrackItem } from "@/lib/api";
 
 export default function YTMShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -44,7 +45,9 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
     libraryPlaylists,
     isYtmAuthed,
     accountName,
+    accountPhotoUrl,
     openNewPlaylistModal,
+    playList,
   } = usePlayer();
 
   const [railExpanded, setRailExpanded] = useState(true);
@@ -114,6 +117,23 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
     if (href === "/") return pathname === "/";
     return pathname?.startsWith(href);
   };
+
+  // Shared row styling for sidebar entries (nav items, New playlist,
+  // Liked Music, and library playlist rows). When the rail is collapsed
+  // the row stays the same height and centers its icon or artwork.
+  const sidebarItemClass = (active: boolean) =>
+    `flex h-10 w-full items-center rounded-lg transition-colors ${
+      railExpanded
+        ? "gap-5 px-3 py-2.5"
+        : "justify-center gap-0 px-0 py-0"
+    } ${
+      active
+        ? "bg-[#212121] text-white font-medium"
+        : "text-[#AAAAAA] hover:bg-white/[0.08] hover:text-white"
+    }`;
+
+  const sidebarItemLabelClass = () =>
+    railExpanded ? "text-sm truncate" : "text-sm md:text-[10px] truncate";
 
   const hasBottomBar = Boolean(currentTrack || resolvingQuery);
 
@@ -236,7 +256,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
           </div>
         </form>
 
-        {/* Right: Settings & Connection indicator */}
+        {/* Right: Connection indicator */}
         <div className="flex items-center gap-2 shrink-0 app-no-drag">
           {!isYtmAuthed ? (
             <Link
@@ -251,31 +271,23 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
               href="/settings?tab=connections"
               onClick={() => setNowPlayingOpen(false)}
               title={`Connected: ${accountName || "YouTube Music"}`}
-              className={`hidden sm:inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold text-white transition-colors ${
+              className={`hidden sm:inline-flex h-7 w-7 items-center justify-center rounded-full overflow-hidden text-white transition-colors ${
                 fullVisualizer
                   ? "bg-white/20 hover:bg-white/30"
                   : "bg-[#272727] hover:bg-[#3A3A3A]"
               }`}
             >
-              {(accountName || "M").slice(0, 1).toUpperCase()}
+              {accountPhotoUrl ? (
+                <img
+                  src={getArtworkSrc(accountPhotoUrl, { size: 128 })}
+                  alt={accountName || "Account"}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                (accountName || "M").slice(0, 1).toUpperCase()
+              )}
             </Link>
           )}
-
-          <Link
-            href="/settings"
-            onClick={() => setNowPlayingOpen(false)}
-            aria-label="Settings and moosik tools"
-            title="Settings & moosik tools"
-            className={`p-2 rounded-full transition-colors ${
-              pathname?.startsWith("/settings") && !nowPlayingOpen
-                ? "bg-white/15 text-white"
-                : fullVisualizer
-                ? "text-white/80 hover:text-white hover:bg-white/15"
-                : "text-[#AAAAAA] hover:text-white hover:bg-white/10"
-            }`}
-          >
-            <Settings className="h-5 w-5" />
-          </Link>
         </div>
 
         {showDesktopWindowControls && (
@@ -339,92 +351,114 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
                   setNowPlayingOpen(false);
                   setMobileMenuOpen(false);
                 }}
-                className={`flex items-center rounded-lg transition-colors ${
-                  railExpanded
-                    ? "gap-5 px-3 py-2.5"
-                    : "md:flex-col md:justify-center md:gap-1 md:py-3 md:px-1 gap-5 px-3 py-2.5"
-                } ${
-                  active
-                    ? "bg-[#212121] text-white font-medium"
-                    : "text-[#AAAAAA] hover:bg-white/[0.08] hover:text-white"
-                }`}
+                className={sidebarItemClass(active)}
               >
                 <Icon className="h-5 w-5 shrink-0" />
-                <span
-                  className={
-                    railExpanded
-                      ? "text-sm truncate"
-                      : "text-sm md:text-[10px] truncate"
-                  }
-                >
-                  {item.label}
-                </span>
+                {railExpanded && <span className={sidebarItemLabelClass()}>{item.label}</span>}
               </Link>
             );
           })}
 
-          {railExpanded && (
-            <>
-              <div className="my-3 border-t border-white/10" />
+          <div className="my-3 border-t border-white/10" />
 
-              <div className="px-1 space-y-1">
-                <button
-                  type="button"
+          <div className="px-1 space-y-1">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                openNewPlaylistModal();
+              }}
+              className={`flex items-center justify-center gap-2 w-full rounded-full bg-[#212121] hover:bg-[#303030] px-3 h-10 text-xs font-medium text-white transition-colors ${
+                railExpanded ? "mb-2" : ""
+              }`}
+            >
+              <Plus className="h-4 w-4 shrink-0" />
+              {railExpanded && <span>New playlist</span>}
+            </button>
+
+            {isYtmAuthed && (
+              <Link
+                href="/playlist/LM"
+                onClick={() => {
+                  setNowPlayingOpen(false);
+                  setMobileMenuOpen(false);
+                }}
+                className={sidebarItemClass(pathname === "/playlist/LM")}
+              >
+                <Heart className="h-5 w-5 shrink-0" />
+                {railExpanded && <span className={sidebarItemLabelClass()}>Liked Music</span>}
+              </Link>
+            )}
+
+            {libraryPlaylists.map((pl) => {
+              const plHref = `/playlist/${encodeURIComponent(pl.id)}`;
+              const active = pathname === plHref;
+              return (
+                <Link
+                  key={pl.id}
+                  href={plHref}
                   onClick={() => {
+                    setNowPlayingOpen(false);
                     setMobileMenuOpen(false);
-                    openNewPlaylistModal();
                   }}
-                  className="flex items-center justify-center gap-2 w-full rounded-full bg-[#212121] hover:bg-[#303030] px-3 py-2 text-xs font-medium text-white transition-colors mb-2"
+                  className={`${sidebarItemClass(active)} group/playlist`}
                 >
-                  <Plus className="h-4 w-4" />
-                  <span>New playlist</span>
-                </button>
-
-                {isYtmAuthed && (
-                  <Link
-                    href="/playlist/LM"
-                    onClick={() => {
-                      setNowPlayingOpen(false);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
-                      pathname === "/playlist/LM"
-                        ? "bg-[#212121] text-white"
-                        : "text-[#AAAAAA] hover:bg-white/[0.08] hover:text-white"
-                    }`}
-                  >
-                    <Heart className="h-4 w-4 shrink-0 text-[#AAAAAA]" />
-                    <span className="truncate">Liked Music</span>
-                  </Link>
-                )}
-
-                {libraryPlaylists.slice(0, 18).map((pl) => {
-                  const plHref = `/playlist/${encodeURIComponent(pl.id)}`;
-                  const active = pathname === plHref;
-                  return (
-                    <Link
-                      key={pl.id}
-                      href={plHref}
-                      onClick={() => {
-                        setNowPlayingOpen(false);
-                        setMobileMenuOpen(false);
+                  <div className="relative h-7 w-7 min-h-7 min-w-7 max-h-7 max-w-7 flex-none">
+                    {pl.thumbnail_url ? (
+                      <img
+                        src={getArtworkSrc(pl.thumbnail_url, { size: 96 })}
+                        alt={pl.title}
+                        className="h-7 w-7 min-h-7 min-w-7 max-h-7 max-w-7 rounded object-cover"
+                        loading="lazy"
+                      />
+                    ) : (
+                      <div className="h-7 w-7 flex items-center justify-center rounded bg-white/5">
+                        <Music2 className="h-4 w-4" />
+                      </div>
+                    )}
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Play ${pl.title}`}
+                      className="absolute inset-0 flex items-center justify-center rounded bg-black/55 opacity-0 group-hover/playlist:opacity-100 transition-opacity"
+                      onClick={async (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        try {
+                          const detail = await getBrowsePlaylist(pl.id);
+                          const tracks: PlayerTrackItem[] = (detail.tracks || []).map((t) => ({
+                            video_id: t.video_id,
+                            title: t.title,
+                            artist: t.artist,
+                            album: t.album ?? null,
+                            duration_seconds: t.duration_seconds ?? null,
+                            duration_text: t.duration_seconds
+                              ? `${Math.floor(t.duration_seconds / 60)}:${String(t.duration_seconds % 60).padStart(2, "0")}`
+                              : undefined,
+                            artwork_url: t.thumbnail_url ?? null,
+                            is_explicit: t.is_explicit,
+                            like_status: (t as { like_status?: string | null }).like_status ?? null,
+                          }));
+                          if (tracks.length > 0) playList(tracks, 0);
+                        } catch {
+                          // ignore play errors from sidebar quick action
+                        }
                       }}
-                      className={`block rounded-lg px-3 py-2 transition-colors ${
-                        active
-                          ? "bg-[#212121] text-white"
-                          : "text-[#AAAAAA] hover:bg-white/[0.08] hover:text-white"
-                      }`}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          (e.currentTarget as HTMLElement).click();
+                        }
+                      }}
                     >
-                      <p className="truncate text-sm text-white/90">{pl.title}</p>
-                      <p className="truncate text-[11px] text-[#717171]">
-                        Playlist · {pl.track_count} songs
-                      </p>
-                    </Link>
-                  );
-                })}
-              </div>
-            </>
-          )}
+                      <Play className="h-3.5 w-3.5 text-white fill-current" />
+                    </span>
+                  </div>
+                  {railExpanded && <span className={sidebarItemLabelClass()}>{pl.title}</span>}
+                </Link>
+              );
+            })}
+          </div>
         </div>
 
         {/* Bottom Settings Link */}
@@ -435,24 +469,12 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
               setNowPlayingOpen(false);
               setMobileMenuOpen(false);
             }}
-            className={`flex items-center rounded-lg transition-colors ${
-              railExpanded
-                ? "gap-4 px-3 py-2.5"
-                : "md:flex-col md:justify-center md:gap-1 md:py-2.5 md:px-1 gap-4 px-3 py-2.5"
-            } ${
-              pathname?.startsWith("/settings") && !nowPlayingOpen
-                ? "bg-[#212121] text-white font-medium"
-                : "text-[#AAAAAA] hover:bg-white/[0.08] hover:text-white"
-            }`}
+            className={sidebarItemClass(
+              Boolean(pathname?.startsWith("/settings")) && !nowPlayingOpen
+            )}
           >
             <Settings className="h-5 w-5 shrink-0" />
-            <span
-              className={
-                railExpanded ? "text-sm truncate" : "text-sm md:text-[10px] truncate"
-              }
-            >
-              Settings
-            </span>
+            <span className={sidebarItemLabelClass()}>Settings</span>
           </Link>
         </div>
       </aside>

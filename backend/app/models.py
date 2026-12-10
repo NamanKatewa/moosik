@@ -217,6 +217,7 @@ class YTMAuthStatus(BaseModel):
     auth_type: Optional[str] = None  # "oauth" or "browser"
     account_name: Optional[str] = None
     channel_id: Optional[str] = None
+    account_photo_url: Optional[str] = None
     error: Optional[str] = None
 
 
@@ -711,6 +712,7 @@ class PlayerShelf(BaseModel):
 class PlayerHomeResponse(BaseModel):
     is_authenticated: bool = False
     account_name: Optional[str] = None
+    account_photo_url: Optional[str] = None
     quick_picks: List[PlayerTrackItem] = Field(default_factory=list)
     library_playlists: List[YTMPlaylistSummary] = Field(default_factory=list)
     shelves: List[PlayerShelf] = Field(default_factory=list)

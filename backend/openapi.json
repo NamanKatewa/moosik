@@ -2798,6 +2798,17 @@
             ],
             "title": "Channel Id"
           },
+          "account_photo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Photo Url"
+          },
           "error": {
             "anyOf": [
               {

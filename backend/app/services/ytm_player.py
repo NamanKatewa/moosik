@@ -469,6 +469,7 @@ def get_home_feed(db: Session, fast: bool = False) -> PlayerHomeResponse:
             return PlayerHomeResponse(
                 is_authenticated=False,
                 account_name=None,
+                account_photo_url=None,
                 quick_picks=quick_picks,
                 library_playlists=[],
                 shelves=[],
@@ -499,6 +500,7 @@ def get_home_feed(db: Session, fast: bool = False) -> PlayerHomeResponse:
         return PlayerHomeResponse(
             is_authenticated=is_auth,
             account_name=cached_auth.account_name,
+            account_photo_url=cached_auth.account_photo_url,
             quick_picks=quick_picks,
             library_playlists=cached_playlists,
             shelves=cached_shelves or [],
@@ -554,6 +556,7 @@ def get_home_feed(db: Session, fast: bool = False) -> PlayerHomeResponse:
     return PlayerHomeResponse(
         is_authenticated=is_auth,
         account_name=auth_status.account_name,
+        account_photo_url=auth_status.account_photo_url,
         quick_picks=quick_picks,
         library_playlists=library_playlists,
         shelves=shelves,

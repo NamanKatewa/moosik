@@ -1084,6 +1084,8 @@ export interface components {
             account_name?: string | null;
             /** Channel Id */
             channel_id?: string | null;
+            /** Account Photo Url */
+            account_photo_url?: string | null;
             /** Error */
             error?: string | null;
         };

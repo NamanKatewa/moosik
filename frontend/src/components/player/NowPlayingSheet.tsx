@@ -74,6 +74,7 @@ export default function NowPlayingSheet() {
     seek,
     getPlaybackTimeSec,
     switchLyricsSource,
+    togglePlay,
   } = usePlayer();
 
   type VisualMode = "apple" | "canvas" | "static" | "video";
@@ -299,7 +300,7 @@ export default function NowPlayingSheet() {
         {/* Left Stage: Song Artwork or Direct Custom Video */}
         <div
           className={`flex flex-col items-center justify-center ${
-            showCustomVideo ? "lg:col-span-8 gap-3.5" : "lg:col-span-7 gap-5"
+            showCustomVideo ? "lg:col-span-7 gap-3.5" : "lg:col-span-6 gap-5"
           }`}
         >
           {/* Visual Media Mode Switcher (only shows actually available options) */}
@@ -369,7 +370,17 @@ export default function NowPlayingSheet() {
               <div
                 ref={artworkStageRef}
                 style={{ willChange: "transform", clipPath: "inset(0 round 0.5rem)" }}
-                className="relative isolate w-full max-w-[380px] sm:max-w-[420px] aspect-square rounded-lg overflow-hidden bg-[#121212] shadow-2xl"
+                className="relative isolate w-full max-w-[380px] sm:max-w-[420px] aspect-square rounded-lg overflow-hidden bg-[#121212] shadow-2xl cursor-pointer"
+                onClick={togglePlay}
+                role="button"
+                tabIndex={0}
+                aria-label={isPlaying ? "Pause" : "Play"}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    togglePlay();
+                  }
+                }}
               >
                 {currentTrack.artwork_url ? (
                   <img
@@ -499,7 +510,7 @@ export default function NowPlayingSheet() {
         {/* Right Column: Up Next / Lyrics / Related */}
         <div
           className={`flex flex-col min-h-[420px] lg:h-full overflow-hidden ${
-            showCustomVideo ? "lg:col-span-4" : "lg:col-span-5"
+            showCustomVideo ? "lg:col-span-5" : "lg:col-span-6"
           }`}
         >
           <div className="relative grid grid-cols-3 border-b border-white/10 text-xs font-medium tracking-wider shrink-0">

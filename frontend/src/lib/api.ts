@@ -798,9 +798,31 @@ export interface PlayerShelf {
 export interface PlayerHomeResponse {
   is_authenticated: boolean;
   account_name?: string | null;
+  account_photo_url?: string | null;
   quick_picks: PlayerTrackItem[];
   library_playlists: YTMPlaylistSummary[];
   shelves: PlayerShelf[];
+}
+
+/**
+ * Liked Music is a special auto playlist (id "LM") that is surfaced from its
+ * own dedicated entry (Heart icon, /playlist/LM). It must not also appear in
+ * the generic library playlist lists, otherwise it is duplicated.
+ */
+export function isLikedMusicPlaylist(
+  pl: { id?: string | null; title?: string | null } | null | undefined
+): boolean {
+  if (!pl) return false;
+  const id = String(pl.id ?? "").trim();
+  const title = String(pl.title ?? "").trim();
+  return id === "LM" || title.toLowerCase() === "liked music";
+}
+
+export function withoutLikedMusicPlaylists(
+  playlists: YTMPlaylistSummary[] | null | undefined
+): YTMPlaylistSummary[] {
+  if (!playlists) return [];
+  return playlists.filter((pl) => !isLikedMusicPlaylist(pl));
 }
 
 export interface PlayerMoodItem {

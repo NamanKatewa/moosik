@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { BookmarkPlus, ListPlus, Music2, Play, Radio, Trash2 } from "lucide-react";
-import { getArtworkSrc, PlayerShelfItem, PlayerTrackItem } from "@/lib/api";
+import { getArtworkSrc, getBrowseAlbum, getBrowsePlaylist, PlayerShelfItem, PlayerTrackItem } from "@/lib/api";
 import { usePlayer } from "@/components/player/PlayerContext";
 
 export function YTMTrackRow({
@@ -169,7 +169,7 @@ export function YTMTrackRow({
 }
 
 export function YTMShelfCard({ item }: { item: PlayerShelfItem }) {
-  const { playTrack } = usePlayer();
+  const { playTrack, playList } = usePlayer();
   const isArtist = item.item_type === "artist";
   const isSong = Boolean(item.video_id && (item.item_type === "song" || item.item_type === "video"));
 
@@ -201,6 +201,63 @@ export function YTMShelfCard({ item }: { item: PlayerShelfItem }) {
     });
   };
 
+  const handlePlayCollection = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      // Playlist
+      const playlistId =
+        item.playlist_id ||
+        (item.browse_id?.startsWith("VL") ? item.browse_id.slice(2) : null);
+      if (playlistId) {
+        const detail = await getBrowsePlaylist(playlistId);
+        const tracks: PlayerTrackItem[] = (detail.tracks || []).map((t) => ({
+          video_id: t.video_id,
+          title: t.title,
+          artist: t.artist,
+          album: t.album ?? null,
+          duration_seconds: t.duration_seconds ?? null,
+          duration_text: t.duration_seconds
+            ? `${Math.floor(t.duration_seconds / 60)}:${String(t.duration_seconds % 60).padStart(2, "0")}`
+            : undefined,
+          artwork_url: t.thumbnail_url ?? null,
+          is_explicit: t.is_explicit,
+          like_status: (t as { like_status?: string | null }).like_status ?? null,
+        }));
+        if (tracks.length > 0) playList(tracks, 0);
+        return;
+      }
+
+      // Album
+      const albumBrowseId =
+        item.item_type === "album"
+          ? item.browse_id || null
+          : item.browse_id?.startsWith("MPRE")
+            ? item.browse_id
+            : null;
+      if (albumBrowseId) {
+        const album = await getBrowseAlbum(albumBrowseId);
+        const tracks: PlayerTrackItem[] = (album.tracks || []).map((t) => ({
+          video_id: t.video_id,
+          title: t.title,
+          artist: t.artist,
+          album: t.album ?? album.title ?? null,
+          album_id: t.album_id ?? album.browse_id ?? null,
+          artist_id: t.artist_id ?? album.artist_id ?? null,
+          duration_seconds: t.duration_seconds ?? null,
+          duration_text: t.duration_seconds
+            ? `${Math.floor(t.duration_seconds / 60)}:${String(t.duration_seconds % 60).padStart(2, "0")}`
+            : undefined,
+          artwork_url: t.artwork_url ?? album.artwork_url ?? null,
+          is_explicit: t.is_explicit,
+        }));
+        if (tracks.length > 0) playList(tracks, 0);
+      }
+    } catch {
+      // ignore play errors from shelf quick action
+    }
+  };
+
   const artwork = item.artwork_url ? (
     <img
       src={getArtworkSrc(item.artwork_url, { size: 240 })}
@@ -215,27 +272,31 @@ export function YTMShelfCard({ item }: { item: PlayerShelfItem }) {
     </div>
   );
 
-  const titleBlock = (
-    <div className={isArtist ? "text-center" : "text-left"}>
-      <p className="truncate text-sm font-medium text-white group-hover:underline">
-        {item.title}
-      </p>
-      {item.subtitle && (
-        <p className="truncate text-xs text-[#AAAAAA] mt-0.5">{item.subtitle}</p>
-      )}
-    </div>
-  );
+  const artistHref =
+    item.artist_id || (isArtist ? item.browse_id : null)
+      ? `/channel/${encodeURIComponent((item.artist_id || item.browse_id) as string)}`
+      : null;
+
+  const canPlayCollection =
+    !isSong &&
+    !isArtist &&
+    Boolean(
+      item.playlist_id ||
+        item.browse_id?.startsWith("VL") ||
+        item.item_type === "album" ||
+        item.browse_id?.startsWith("MPRE")
+    );
 
   if (isSong) {
     return (
-      <button
-        onClick={handlePlaySong}
-        className="group w-[164px] sm:w-[184px] shrink-0 space-y-2.5 text-left"
-      >
-        <div
+      <div className="group w-[164px] sm:w-[184px] shrink-0 space-y-2.5 text-left">
+        <button
+          type="button"
+          onClick={handlePlaySong}
           className={`relative aspect-square w-full overflow-hidden bg-[#181818] ${
             isArtist ? "rounded-full" : "rounded-md"
           }`}
+          aria-label={`Play ${item.title}`}
         >
           {artwork}
           <span
@@ -244,9 +305,30 @@ export function YTMShelfCard({ item }: { item: PlayerShelfItem }) {
           >
             <Play className="h-4 w-4 fill-current ml-0.5" />
           </span>
+        </button>
+        <div className={isArtist ? "text-center" : "text-left"}>
+          <button
+            type="button"
+            onClick={handlePlaySong}
+            className="block max-w-full truncate text-left text-sm font-medium text-white hover:underline"
+          >
+            {item.title}
+          </button>
+          {item.subtitle && (
+            artistHref ? (
+              <Link
+                href={artistHref}
+                onClick={(e) => e.stopPropagation()}
+                className="block truncate text-xs text-[#AAAAAA] mt-0.5 hover:text-white hover:underline"
+              >
+                {item.subtitle}
+              </Link>
+            ) : (
+              <p className="truncate text-xs text-[#AAAAAA] mt-0.5">{item.subtitle}</p>
+            )
+          )}
         </div>
-        {titleBlock}
-      </button>
+      </div>
     );
   }
 
@@ -260,9 +342,9 @@ export function YTMShelfCard({ item }: { item: PlayerShelfItem }) {
         <Link href={href} className="block h-full w-full">
           {artwork}
         </Link>
-        {item.video_id && (
+        {(item.video_id || canPlayCollection) && (
           <button
-            onClick={handlePlaySong}
+            onClick={item.video_id ? handlePlaySong : handlePlayCollection}
             aria-label={`Play ${item.title}`}
             className="absolute bottom-2.5 right-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 group-hover:opacity-100 hover:scale-105 hover:bg-black transition-all shadow-lg"
           >
@@ -270,9 +352,26 @@ export function YTMShelfCard({ item }: { item: PlayerShelfItem }) {
           </button>
         )}
       </div>
-      <Link href={href} className={isArtist ? "block text-center" : "block text-left"}>
-        {titleBlock}
-      </Link>
+      <div className={isArtist ? "text-center" : "text-left"}>
+        <Link href={href} className="block">
+          <p className="truncate text-sm font-medium text-white group-hover:underline">
+            {item.title}
+          </p>
+        </Link>
+        {item.subtitle && (
+          artistHref && !isArtist ? (
+            <Link
+              href={artistHref}
+              onClick={(e) => e.stopPropagation()}
+              className="block truncate text-xs text-[#AAAAAA] mt-0.5 hover:text-white hover:underline"
+            >
+              {item.subtitle}
+            </Link>
+          ) : (
+            <p className="truncate text-xs text-[#AAAAAA] mt-0.5">{item.subtitle}</p>
+          )
+        )}
+      </div>
     </div>
   );
 }

@@ -181,14 +181,15 @@ class YTMService:
             cls.invalidate_caches()
 
     @classmethod
-    def _verify_client_account(cls, client: YTMusic) -> Tuple[str, Optional[str]]:
+    def _verify_client_account(cls, client: YTMusic) -> Tuple[str, Optional[str], Optional[str]]:
         """Verify live signed-in session via account_menu. Raises if signed out or expired."""
         info = client.get_account_info()
         if not isinstance(info, dict) or not info.get("accountName"):
             raise RuntimeError("YouTube Music returned an empty account profile.")
         account_name = str(info["accountName"])
         channel_id = info.get("channelHandle") or info.get("channelId")
-        return account_name, channel_id
+        account_photo_url = info.get("accountPhotoUrl") or None
+        return account_name, channel_id, account_photo_url
 
     @classmethod
     def _discover_zen_profiles(cls) -> List[Path]:
@@ -240,7 +241,7 @@ class YTMService:
         return "; ".join(f"{k}={v}" for k, v in cookie_map.items())
 
     @classmethod
-    def _build_and_verify_headers_from_jar(cls, jar: Any) -> Tuple[Dict[str, Any], str, Optional[str]]:
+    def _build_and_verify_headers_from_jar(cls, jar: Any) -> Tuple[Dict[str, Any], str, Optional[str], Optional[str]]:
         cookie_str = cls._extract_ytm_cookie_string(jar)
         if not cookie_str:
             raise ValueError("No YouTube Music cookies found in browser.")
@@ -266,8 +267,8 @@ class YTMService:
             )
             try:
                 client = YTMusic(headers)
-                account_name, channel_id = cls._verify_client_account(client)
-                return headers, account_name, channel_id
+                account_name, channel_id, account_photo_url = cls._verify_client_account(client)
+                return headers, account_name, channel_id, account_photo_url
             except Exception as e:
                 last_err = e
 
@@ -321,7 +322,7 @@ class YTMService:
         for label, ytdlp_browser, profile, spec in targets:
             try:
                 jar = extract_cookies_from_browser(ytdlp_browser, profile=profile)
-                headers, account_name, channel_id = cls._build_and_verify_headers_from_jar(jar)
+                headers, account_name, channel_id, account_photo_url = cls._build_and_verify_headers_from_jar(jar)
                 with cls._cache_lock:
                     _atomic_write_json(YTM_HEADERS_FILE, headers)
                     if YTM_AUTH_FILE.exists():
@@ -338,6 +339,7 @@ class YTMService:
                             auth_type="browser",
                             account_name=account_name,
                             channel_id=channel_id,
+                            account_photo_url=account_photo_url,
                         ),
                     )
                 return {
@@ -346,6 +348,7 @@ class YTMService:
                     "label": label,
                     "account_name": account_name,
                     "channel_id": channel_id,
+                    "account_photo_url": account_photo_url,
                     "message": f"Synced {account_name} from {label} (auto-refresh enabled).",
                 }
             except Exception as e:
@@ -434,12 +437,13 @@ class YTMService:
 
         auth_type = cls._auth_type
         try:
-            account_name, channel_id = cls._verify_client_account(client)
+            account_name, channel_id, account_photo_url = cls._verify_client_account(client)
             status = YTMAuthStatus(
                 is_authenticated=True,
                 auth_type=auth_type,
                 account_name=account_name,
                 channel_id=channel_id,
+                account_photo_url=account_photo_url,
             )
             with cls._read_lock:
                 cls._auth_status_cache = (time.time(), status)
@@ -533,7 +537,7 @@ class YTMService:
             for c in cookies
             if isinstance(c, dict) and c.get("name") and c.get("value")
         ]
-        headers, account_name, channel_id = cls._build_and_verify_headers_from_jar(jar)
+        headers, account_name, channel_id, account_photo_url = cls._build_and_verify_headers_from_jar(jar)
 
         with cls._cache_lock:
             _atomic_write_json(YTM_HEADERS_FILE, headers)
@@ -549,6 +553,7 @@ class YTMService:
                 auth_type="browser",
                 account_name=account_name,
                 channel_id=channel_id,
+                account_photo_url=account_photo_url,
             )
             with cls._read_lock:
                 cls._auth_status_cache = (time.time(), status)
@@ -557,6 +562,7 @@ class YTMService:
             "success": True,
             "account_name": account_name,
             "channel_id": channel_id,
+            "account_photo_url": account_photo_url,
             "message": f"Connected YouTube Music as {account_name}.",
         }
 

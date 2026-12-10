@@ -19,7 +19,12 @@ body {
   color: #ffffff;
 }
 
-/* Subtle shared scrollbar treatment */
+/* Subtle shared scrollbar treatment (thin, no layout-reserving gutter) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
 ::-webkit-scrollbar {
   width: 5px;
   height: 5px;
@@ -40,6 +45,16 @@ body {
 
 ::-webkit-scrollbar-corner {
   background: transparent;
+}
+
+/* Avoid scrollbars taking extra layout space where supported (desktop/Electron/Chromium) */
+@supports (overflow: overlay) {
+  .overflow-y-auto {
+    overflow-y: overlay;
+  }
+  .overflow-x-auto {
+    overflow-x: overlay;
+  }
 }
 
 @keyframes panelEnterFade {

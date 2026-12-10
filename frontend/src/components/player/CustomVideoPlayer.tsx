@@ -18,6 +18,7 @@ export default function CustomVideoPlayer() {
     syncAudioWithVideoReady,
     pauseAudioForVideoBuffer,
     recoverAudioFromVideoError,
+    togglePlay,
   } = usePlayer();
 
   const [videoAspect, setVideoAspect] = useState<number | null>(null);
@@ -48,7 +49,17 @@ export default function CustomVideoPlayer() {
   return (
     <div
       style={stageStyle}
-      className="relative overflow-hidden bg-black shadow-2xl select-none rounded-xl"
+      className="relative overflow-hidden bg-black shadow-2xl select-none rounded-xl cursor-pointer"
+      onClick={togglePlay}
+      role="button"
+      tabIndex={0}
+      aria-label="Toggle playback"
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          togglePlay();
+        }
+      }}
     >
       {/* Direct HTML5 Official Music Video Stream (muted; audio plays seamlessly from master <audio>) */}
       {videoSrc ? (

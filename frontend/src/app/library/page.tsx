@@ -9,6 +9,7 @@ import {
   getPlayerHome,
   PlayerHomeResponse,
   PlayerTrackItem,
+  withoutLikedMusicPlaylists,
 } from "@/lib/api";
 import { usePlayer } from "@/components/player/PlayerContext";
 import { YTMTrackRow } from "@/components/ytm/YTMItems";
@@ -50,7 +51,11 @@ export default function LibraryPage() {
     };
   }, [retryNonce]);
 
-  const displayedPlaylists = libraryPlaylists.length > 0 ? libraryPlaylists : (home?.library_playlists || []);
+  // Liked Music is a special auto playlist surfaced separately; keep it out
+  // of the generic playlist grid.
+  const displayedPlaylists = withoutLikedMusicPlaylists(
+    libraryPlaylists.length > 0 ? libraryPlaylists : (home?.library_playlists || [])
+  );
 
   return (
     <div className="space-y-8">
