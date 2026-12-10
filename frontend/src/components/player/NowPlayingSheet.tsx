@@ -410,7 +410,7 @@ export default function NowPlayingSheet() {
             )}
 
             {showCustomVideo && currentTrack && (
-              <CustomVideoPlayer active={nowPlayingOpen && showCustomVideo} />
+              <CustomVideoPlayer />
             )}
 
             {/* Kept mounted offscreen only for rare audio-stream failure IFrame fallback */}
@@ -454,7 +454,22 @@ export default function NowPlayingSheet() {
                   ) : (
                     currentTrack.artist
                   )}
-                  {currentTrack.album ? ` · ${currentTrack.album}` : ""}
+                  {currentTrack.album && (
+                    <>
+                      <span aria-hidden="true"> · </span>
+                      {currentTrack.album_id ? (
+                        <Link
+                          href={`/album/${encodeURIComponent(currentTrack.album_id)}`}
+                          onClick={() => setNowPlayingOpen(false)}
+                          className="hover:text-white hover:underline"
+                        >
+                          {currentTrack.album}
+                        </Link>
+                      ) : (
+                        <span>{currentTrack.album}</span>
+                      )}
+                    </>
+                  )}
                 </p>
               </div>
               <div
@@ -623,6 +638,8 @@ export default function NowPlayingSheet() {
               <BetterLyricsView
                 key={currentTrack.video_id}
                 videoId={currentTrack.video_id}
+                syncMode={showCustomVideo ? "video" : "song"}
+                syncTargetId={showCustomVideo ? musicVideo?.music_video_id || currentTrack.video_id : currentTrack.video_id}
                 lyrics={lyrics}
                 loading={loadingLyrics}
                 isPlaying={isPlaying}

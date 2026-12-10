@@ -828,7 +828,7 @@ def build_wrapped_report(
             used_dates.add(by_variety[0][0])
             standout_days.append(_build_day_item(by_variety[0], "Widest Crate Day", "Most distinct tracks played in a single day"))
 
-        # Late night session (00:00 - 04:59 IST)
+        # Late night session (00:00 - 04:59 local time)
         night_row = (
             db.query(
                 text(f"date(datetime(played_at, '{mod}')) as d_str"),

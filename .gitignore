@@ -4,6 +4,12 @@ node_modules/
 .next/
 dist/
 build/
+backend/build_bundle/
+backend/dist_bundle/
+release/
+release-resources/
+moosik.icns
+moosik.png
 
 # Local databases and SQLite WAL
 *.db
@@ -30,3 +36,4 @@ __pycache__/
 Thumbs.db
 [Ee]xternal/
 .DS_Store
+.gemini/

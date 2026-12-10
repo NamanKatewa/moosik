@@ -6,20 +6,26 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Bookmark,
   Compass,
+  Copy,
   Heart,
   Home,
   ListMusic,
   Menu,
+  Minus,
   Play,
   Plus,
   Search,
   Settings,
+  Square,
   X,
 } from "lucide-react";
 import { usePlayer } from "@/components/player/PlayerContext";
 import PlayerBar from "@/components/player/PlayerBar";
 import NowPlayingSheet from "@/components/player/NowPlayingSheet";
 import PlaylistModals from "@/components/ytm/PlaylistModals";
+import OnboardingDialog from "@/components/layout/OnboardingDialog";
+import KawarpBackdrop from "@/components/player/KawarpBackdrop";
+import { getArtworkSrc } from "@/lib/api";
 
 export default function YTMShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -27,6 +33,11 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   const searchParams = useSearchParams();
   const {
     currentTrack,
+    isPlaying,
+    audioElement,
+    videoElement,
+    videoError,
+    playMode,
     resolvingQuery,
     nowPlayingOpen,
     setNowPlayingOpen,
@@ -39,7 +50,11 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   const [railExpanded, setRailExpanded] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchValue, setSearchValue] = useState("");
+  const [desktopUpdate, setDesktopUpdate] = useState<{ version: string; url: string; kind: string } | null>(null);
+  const [showDesktopWindowControls, setShowDesktopWindowControls] = useState(false);
+  const [isWindowMaximized, setIsWindowMaximized] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const fullVisualizer = nowPlayingOpen && Boolean(currentTrack);
 
   useEffect(() => {
     const q = searchParams?.get("q");
@@ -47,6 +62,16 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
       setSearchValue(q);
     }
   }, [pathname, searchParams]);
+
+  useEffect(() => window.moosik?.onUpdateAvailable(setDesktopUpdate), []);
+
+  useEffect(() => {
+    const desktop = window.moosik;
+    if (!desktop || desktop.platform === "darwin") return;
+    setShowDesktopWindowControls(true);
+    void desktop.isWindowMaximized().then(setIsWindowMaximized);
+    return desktop.onWindowMaximized(setIsWindowMaximized);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -91,7 +116,6 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   };
 
   const hasBottomBar = Boolean(currentTrack || resolvingQuery);
-  const fullVisualizer = nowPlayingOpen && Boolean(currentTrack);
 
   useEffect(() => {
     if (!fullVisualizer) return;
@@ -108,17 +132,30 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   }, [fullVisualizer]);
 
   return (
-    <div className="min-h-screen bg-[#030303] text-[#F1F1F1]">
+    <div className="relative isolate min-h-screen bg-[#030303] text-[#F1F1F1]">
+      {currentTrack?.artwork_url && (
+        <div className="pointer-events-none fixed inset-0 z-[-1] overflow-hidden" aria-hidden="true">
+          <KawarpBackdrop
+            artworkUrl={getArtworkSrc(currentTrack.artwork_url, { size: 128 })}
+            audioElement={audioElement}
+            videoElement={playMode === "video" && !videoError ? videoElement : null}
+            active={!nowPlayingOpen}
+            isPlaying={isPlaying}
+            opacity={0.5}
+          />
+        </div>
+      )}
       {/* Fixed YTM Top Bar */}
       <header
-        className={`fixed top-0 inset-x-0 z-50 h-16 backdrop-blur-md border-b px-3 sm:px-4 flex items-center justify-between gap-3 transition-colors duration-200 ${
+        className={`fixed top-0 inset-x-0 z-50 h-16 backdrop-blur-md border-b pl-3 pr-3 sm:pl-4 sm:pr-4 flex items-center justify-between gap-3 transition-colors duration-200 app-drag-region ${
           fullVisualizer
             ? "bg-[#030303]/40 border-white/[0.12] shadow-[0_4px_24px_rgba(0,0,0,0.28)]"
             : "bg-[#030303]/95 border-white/[0.08]"
         }`}
+        style={{ paddingLeft: "calc(0.75rem + env(titlebar-area-x, 0px))" }}
       >
         {/* Left: Menu + Brand */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-3 shrink-0 app-no-drag">
           <button
             onClick={() => {
               if (nowPlayingOpen) {
@@ -162,7 +199,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
         {/* Center: YTM Search Bar */}
         <form
           onSubmit={handleSearchSubmit}
-          className="flex-1 max-w-xl mx-auto"
+          className="flex-1 max-w-xl mx-auto app-no-drag"
         >
           <div
             className={`flex items-center h-10 rounded-lg border px-3 transition-colors ${
@@ -200,7 +237,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
         </form>
 
         {/* Right: Settings & Connection indicator */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 app-no-drag">
           {!isYtmAuthed ? (
             <Link
               href="/settings?tab=connections"
@@ -240,6 +277,38 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
             <Settings className="h-5 w-5" />
           </Link>
         </div>
+
+        {showDesktopWindowControls && (
+          <div className="flex h-16 shrink-0 items-stretch app-no-drag">
+            <button
+              type="button"
+              onClick={() => window.moosik?.minimizeWindow()}
+              aria-label="Minimize window"
+              title="Minimize"
+              className="flex w-11 items-center justify-center text-white/80 transition-colors hover:bg-white/10 hover:text-white"
+            >
+              <Minus className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={async () => setIsWindowMaximized(await window.moosik?.toggleMaximizeWindow() ?? false)}
+              aria-label={isWindowMaximized ? "Restore window" : "Maximize window"}
+              title={isWindowMaximized ? "Restore" : "Maximize"}
+              className="flex w-11 items-center justify-center text-white/80 transition-colors hover:bg-white/10 hover:text-white"
+            >
+              {isWindowMaximized ? <Copy className="h-3.5 w-3.5" /> : <Square className="h-3 w-3" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => window.moosik?.closeWindow()}
+              aria-label="Close window"
+              title="Close"
+              className="flex w-12 items-center justify-center text-white/80 transition-colors hover:bg-[#C42B1C] hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
       </header>
 
       {/* Mobile Backdrop */}
@@ -252,7 +321,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
 
       {/* Left Collapsible Sidebar Rail */}
       <aside
-        className={`fixed top-16 left-0 z-40 flex flex-col bg-[#030303] border-r border-white/[0.08] transition-all duration-150 ${
+        className={`fixed top-16 left-0 z-40 flex flex-col bg-[#030303]/75 backdrop-blur-lg border-r border-white/[0.08] transition-all duration-150 ${
           hasBottomBar ? "bottom-[72px]" : "bottom-0"
         } ${
           mobileMenuOpen ? "translate-x-0 w-[240px]" : "-translate-x-full md:translate-x-0"
@@ -398,7 +467,9 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
       </main>
 
       <NowPlayingSheet />
+      {desktopUpdate && <div className="fixed bottom-24 right-5 z-[90] max-w-sm rounded-xl border border-white/15 bg-[#151515] p-4 shadow-xl"><p className="text-sm font-medium text-white">moosik {desktopUpdate.version} is available</p><p className="mt-1 text-xs text-[#aaa]">{desktopUpdate.kind} to update.</p><button onClick={() => window.moosik?.openRelease(desktopUpdate.url)} className="mt-3 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-black">Download update</button><button onClick={() => setDesktopUpdate(null)} className="ml-2 rounded-full px-3 py-1.5 text-xs text-[#aaa]">Later</button></div>}
       <PlaylistModals />
+      <OnboardingDialog />
       <PlayerBar />
     </div>
   );

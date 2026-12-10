@@ -130,6 +130,24 @@ export default function ConnectionsPanel() {
     }
   };
 
+  const handleDesktopYtm = async () => {
+    if (!window.moosik) return;
+    setSubmittingYtm(true);
+    setYtmErr(null);
+    setYtmMsg(null);
+    try {
+      const result = await window.moosik.connectYtm();
+      if (!result.success) throw new Error(result.message || "YouTube Music sign-in did not complete.");
+      setYtmMsg(result.message || "YouTube Music connected.");
+      await loadAll(true);
+      await refreshSidebarLibrary();
+    } catch (err: any) {
+      setYtmErr(err.message || "Could not connect YouTube Music.");
+    } finally {
+      setSubmittingYtm(false);
+    }
+  };
+
   const handleSaveHeaders = async () => {
     if (!rawHeaders.trim()) return;
     setSubmittingYtm(true);
@@ -335,6 +353,15 @@ export default function ConnectionsPanel() {
 
         {!ytmStatus?.is_authenticated && (
           <div className="space-y-4 pt-1">
+            {window.moosik && (
+              <div className="rounded-xl border border-white/10 bg-[#0F0F0F] p-4">
+                <p className="text-sm font-medium text-white">Sign in inside moosik</p>
+                <p className="mt-1 text-xs text-[#AAAAAA]">A private sign-in window will open. Your session stays in this device’s app data.</p>
+                <button onClick={handleDesktopYtm} disabled={submittingYtm} className="mt-3 rounded-full bg-white px-4 py-2 text-xs font-semibold text-black disabled:opacity-50">
+                  {submittingYtm ? "Waiting for sign-in…" : "Connect YouTube Music"}
+                </button>
+              </div>
+            )}
             <div className="inline-flex rounded-lg bg-[#0F0F0F] border border-white/10 p-1">
               <button
                 onClick={() => setYtmAuthMode("sync")}

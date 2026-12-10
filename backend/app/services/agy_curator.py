@@ -1,10 +1,7 @@
-import json
 import logging
-import re
-import subprocess
 from typing import Any, Dict, List, Optional
-from ..config import AGY_CLI_PATH
 from ..models import StudioGenerateResponse, StudioTrackRecommendation
+from .ai_provider import generate_ai_json
 from .ytm_client import YTMService
 
 logger = logging.getLogger("moosik.curator")
@@ -27,72 +24,27 @@ Return ONLY a valid JSON array of objects with the following schema:
 Do not wrap in markdown or backticks if possible, return raw json.
 """
 
+
 def generate_curated_playlist(
     prompt: str,
     track_count: int = 25,
     include_ytm_search: bool = True,
 ) -> StudioGenerateResponse:
     """
-    Invokes the local antigravity CLI (`agy.exe`) to generate curated track recommendations,
-    and optionally resolves them to YouTube Music song records.
+    Uses the configured BYO AI provider (or optional local agy CLI) to generate
+    curated track recommendations, and optionally resolves them on YouTube Music.
     """
     formatted_prompt = PROMPT_SYSTEM_TEMPLATE.format(
         user_prompt=prompt,
         track_count=track_count,
     )
 
-    cmd = [
-        str(AGY_CLI_PATH),
-        "-p",
-        formatted_prompt,
-        "--output-format",
-        "json",
-    ]
-
-    try:
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=45,
-            check=False,
-        )
-    except Exception as e:
-        logger.error(f"Failed to execute agy.exe: {e}")
-        raise RuntimeError(f"AI CLI execution failed: {e}")
-
-    if proc.returncode != 0:
-        logger.error(f"agy.exe returned code {proc.returncode}: {proc.stderr}")
-        raise RuntimeError(f"AI CLI execution error: {proc.stderr}")
-
-    stdout = proc.stdout.strip()
-    # agy.exe output might be wrapped in JSON envelope: {"conversation_id": "...", "response": "..."}
-    raw_response_text = stdout
-    try:
-        outer_json = json.loads(stdout)
-        if isinstance(outer_json, dict) and "response" in outer_json:
-            raw_response_text = outer_json["response"]
-    except Exception:
-        pass
-
-    # Extract JSON array from markdown codeblocks if present
-    match = re.search(r"```(?:json)?\s*(\[\s*\{.*?\}\s*\])\s*```", raw_response_text, re.DOTALL)
-    if match:
-        json_str = match.group(1)
-    else:
-        # Try raw bracket search
-        bracket_match = re.search(r"(\[\s*\{.*?\}\s*\])", raw_response_text, re.DOTALL)
-        json_str = bracket_match.group(1) if bracket_match else raw_response_text
-
-    try:
-        parsed_tracks = json.loads(json_str)
-    except Exception as e:
-        logger.error(f"Failed to parse JSON from AI response: {e}\nRaw output: {raw_response_text}")
-        raise ValueError(f"AI returned invalid JSON: {e}")
+    parsed_tracks, _provider = generate_ai_json(formatted_prompt, timeout=60)
+    if not isinstance(parsed_tracks, list):
+        raise ValueError("AI response must be a JSON array of tracks.")
 
     recommendations: List[StudioTrackRecommendation] = []
-    
+
     for item in parsed_tracks:
         if not isinstance(item, dict):
             continue

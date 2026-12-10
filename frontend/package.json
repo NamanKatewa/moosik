@@ -1,12 +1,11 @@
 {
-  "name": "moosik-web",
+  "name": "moosik-desktop-ui",
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "next dev -p 3000",
+    "dev": "next dev --hostname 127.0.0.1 -p 3000",
     "build": "next build",
-    "start": "next start -p 3000",
-    "lint": "next lint",
+    "lint": "eslint .",
     "typegen": "openapi-typescript ../backend/openapi.json -o src/types/api.ts",
     "blyrics:check": "node -e \"const{execFileSync}=require('child_process'),fs=require('fs');const py=['../backend/.venv/Scripts/python.exe','../backend/.venv/bin/python','python3','python'].find(p=>p.startsWith('py')||fs.existsSync(p));execFileSync(py,['../backend/scripts/check_blyrics_upstream.py'],{stdio:'inherit'})\"",
     "blyrics:update": "npm update @kawarp/react && npm run blyrics:check"
@@ -15,7 +14,7 @@
     "@kawarp/react": "^1.4.0",
     "clsx": "^2.1.0",
     "lucide-react": "^0.359.0",
-    "next": "14.2.25",
+    "next": "16.5.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "recharts": "^2.12.7",
@@ -26,6 +25,8 @@
     "@types/react": "^18.2.70",
     "@types/react-dom": "^18.2.22",
     "autoprefixer": "^10.4.19",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.5.1",
     "openapi-typescript": "^7.4.3",
     "postcss": "^8.4.38",
     "tailwindcss": "^3.4.1",

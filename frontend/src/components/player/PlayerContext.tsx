@@ -250,12 +250,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     durationRef.current = val;
     setDuration(val);
   }, []);
-  const [volume, setVolumeState] = useState(0.85);
+  const [volume, setVolumeState] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>("off");
   const [playMode, setPlayModeState] = useState<PlayEngineMode>("song");
-  const [videoQuality, setVideoQualityState] = useState<VideoQuality>(720);
+  const [videoQuality, setVideoQualityState] = useState<VideoQuality>(1080);
   const [videoBuffering, setVideoBuffering] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
   const [embedFallbackForVideo, setEmbedFallbackForVideo] = useState<string | null>(null);

@@ -47,7 +47,7 @@ export default function StatsPanel() {
       getTopArtists(timeframe, 50),
       getTopTracks(timeframe, 50),
       getTopGenres(timeframe, 20),
-      getBehaviorStats(timeframe, "Asia/Kolkata"),
+      getBehaviorStats(timeframe),
       getTrends(timeframe),
     ])
       .then(([sum, art, trk, gen, beh, trd]) => {
@@ -144,7 +144,7 @@ export default function StatsPanel() {
         <SoundwaveActivity
           hourly={behavior?.hourly || []}
           dayOfWeek={behavior?.day_of_week || []}
-          timezone="Asia/Kolkata"
+          timezone={Intl.DateTimeFormat().resolvedOptions().timeZone || "local"}
           loading={loading}
         />
       </div>

@@ -6,7 +6,7 @@ import requests
 import spotipy
 from spotipy.oauth2 import SpotifyOAuth
 from sqlalchemy.orm import Session
-from ..config import SPOTIFY_CACHE_FILE
+from ..config import BACKEND_PORT, SPOTIFY_CACHE_FILE
 from ..models import Setting, SpotifyAuthStatus, SpotifyPlaylistItem
 
 logger = logging.getLogger("moosik.spotify")
@@ -20,7 +20,8 @@ class SpotifyService:
         
         cid = client_id_row.value if client_id_row else None
         csec = client_secret_row.value if client_secret_row else None
-        ruri = redirect_uri_row.value if redirect_uri_row else "http://localhost:8000/api/auth/spotify/callback"
+        default_ruri = f"http://localhost:{BACKEND_PORT}/api/auth/spotify/callback"
+        ruri = redirect_uri_row.value if (redirect_uri_row and redirect_uri_row.value.strip()) else default_ruri
         return cid, csec, ruri
 
     @classmethod

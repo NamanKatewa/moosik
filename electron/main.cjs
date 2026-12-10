@@ -1,0 +1,301 @@
+const { app, BrowserWindow, shell, Tray, Menu, nativeImage, session, dialog } = require("electron");
+const { autoUpdater } = require("electron-updater");
+const { spawn } = require("node:child_process");
+const { createServer } = require("node:net");
+const https = require("node:https");
+const fs = require("node:fs");
+const path = require("node:path");
+const http = require("node:http");
+
+const APP_NAME = "moosik";
+const BACKEND_BASE_PORT = 17890;
+const FRONTEND_BASE_PORT = 17990;
+let backendProcess;
+let frontendProcess;
+let mainWindow;
+let tray;
+let quitting = false;
+let minimizeToTray = true;
+let apiPort;
+let webPort;
+
+app.setName(APP_NAME);
+app.setAppUserModelId("com.moosik.desktop");
+Menu.setApplicationMenu(null);
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) app.quit();
+
+function resourcePath(...parts) {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, ...parts)
+    : path.join(__dirname, "..", ...parts);
+}
+
+function reservePort(start) {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(start, "127.0.0.1", () => {
+      const port = server.address().port;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+function waitFor(url, child, timeoutMs = 90000) {
+  return new Promise((resolve, reject) => {
+    const started = Date.now();
+    const poll = () => {
+      if (child.exitCode !== null) return reject(new Error(`${path.basename(child.spawnfile)} exited (${child.exitCode})`));
+      const req = http.get(url, (res) => {
+        res.resume();
+        if (res.statusCode && res.statusCode < 500) return resolve();
+        retry();
+      });
+      req.setTimeout(1000, () => req.destroy());
+      req.on("error", retry);
+      function retry() {
+        if (Date.now() - started > timeoutMs) return reject(new Error(`Timed out waiting for ${url}`));
+        setTimeout(poll, 300);
+      }
+    };
+    poll();
+  });
+}
+
+function startServices() {
+  const packaged = app.isPackaged;
+  const backendDir = resourcePath("backend");
+  const executable = process.platform === "win32" ? "moosik-backend.exe" : "moosik-backend";
+  const backendBin = path.join(backendDir, "moosik-backend", executable);
+  const frontendDir = resourcePath("frontend");
+  const serverJs = path.join(frontendDir, "server.js");
+  const dataDir = app.getPath("userData");
+  const env = {
+    ...process.env,
+    MOOSIK_DATA_DIR: dataDir,
+    MOOSIK_PORT: String(apiPort),
+    MOOSIK_FRONTEND_URL: `http://127.0.0.1:${webPort}`,
+    HOSTNAME: "127.0.0.1",
+    PORT: String(webPort),
+    NEXT_TELEMETRY_DISABLED: "1",
+    MOOSIK_PACKAGED: packaged ? "1" : "0",
+  };
+
+  if (packaged) {
+    backendProcess = spawn(backendBin, ["--host", "127.0.0.1", "--port", String(apiPort)], {
+      cwd: backendDir, env, stdio: "ignore", windowsHide: true,
+    });
+    frontendProcess = spawn(process.execPath, [serverJs], {
+      cwd: frontendDir, env: { ...env, ELECTRON_RUN_AS_NODE: "1" },
+      stdio: "ignore", windowsHide: true,
+    });
+  } else {
+    const root = path.resolve(__dirname, "..");
+    const python = process.platform === "win32" ? path.join(root, "backend", ".venv", "Scripts", "python.exe") : path.join(root, "backend", ".venv", "bin", "python");
+    const nextBin = path.join(root, "frontend", "node_modules", "next", "dist", "bin", "next");
+    backendProcess = spawn(fs.existsSync(python) ? python : "python", ["pyinstaller_entry.py", "--host", "127.0.0.1", "--port", String(apiPort)], {
+      cwd: path.join(root, "backend"), env: { ...env, PYTHONPATH: path.join(root, "backend") }, stdio: "ignore", windowsHide: true,
+    });
+    frontendProcess = spawn(process.execPath, [nextBin, "start", "-p", String(webPort)], {
+      cwd: path.join(root, "frontend"), env, stdio: "ignore", windowsHide: true,
+    });
+  }
+  backendProcess.once("error", (error) => showStartupError(`Could not start backend: ${error.message}`));
+  frontendProcess.once("error", (error) => showStartupError(`Could not start app interface: ${error.message}`));
+  for (const child of [backendProcess, frontendProcess]) {
+    child.once("exit", (code, signal) => {
+      if (quitting) return;
+      showStartupError(`A moosik service stopped unexpectedly (${signal || `exit ${code ?? 1}`}).`);
+    });
+  }
+}
+
+async function showStartupError(message) {
+  await dialog.showMessageBox({ type: "error", title: "moosik could not start", message });
+  app.quit();
+}
+
+function stopServices() {
+  for (const child of [frontendProcess, backendProcess]) {
+    if (child && child.exitCode === null) child.kill();
+  }
+}
+
+function makeWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1420, height: 920, minWidth: 1000, minHeight: 680,
+    backgroundColor: "#030303", show: false,
+    title: "moosik",
+    autoHideMenuBar: true,
+    frame: process.platform === "darwin",
+    titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "hidden",
+    thickFrame: process.platform === "win32",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true, nodeIntegration: false, sandbox: true,
+      additionalArguments: [
+        `--moosik-api-port=${apiPort}`,
+        `--moosik-packaged=${app.isPackaged ? "1" : "0"}`,
+      ],
+    },
+  });
+  mainWindow.on("maximize", () => mainWindow?.webContents.send("moosik:window-maximized", true));
+  mainWindow.on("unmaximize", () => mainWindow?.webContents.send("moosik:window-maximized", false));
+  mainWindow.setMenuBarVisibility(false);
+  mainWindow.once("ready-to-show", () => mainWindow.show());
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith("https://") || url.startsWith("http://")) shell.openExternal(url);
+    return { action: "deny" };
+  });
+  mainWindow.loadURL(`http://127.0.0.1:${webPort}`);
+  mainWindow.on("close", (event) => {
+    if (quitting) return;
+    if (minimizeToTray && tray) { event.preventDefault(); mainWindow.hide(); }
+    else { quitting = true; app.quit(); }
+  });
+  if (app.isPackaged) {
+    const supportsInPlaceUpdate = process.platform === "win32" || (process.platform === "linux" && Boolean(process.env.APPIMAGE));
+    if (supportsInPlaceUpdate) {
+      autoUpdater.autoDownload = true;
+      autoUpdater.checkForUpdatesAndNotify().catch(() => {});
+    } else {
+      checkManualUpdate();
+    }
+    autoUpdater.on("update-downloaded", () => {
+      const choice = dialog.showMessageBoxSync(mainWindow, {
+        type: "info", title: "moosik update ready", message: "An update is ready to install.",
+        buttons: ["Restart and install", "Later"], defaultId: 0, cancelId: 1,
+      });
+      if (choice === 0) autoUpdater.quitAndInstall();
+    });
+  }
+}
+
+function checkManualUpdate() {
+  const request = https.get("https://api.github.com/repos/NamanKatewa/moosik/releases/latest", {
+    headers: { "User-Agent": "moosik-desktop" },
+  }, (response) => {
+    let body = "";
+    response.setEncoding("utf8");
+    response.on("data", (chunk) => { body += chunk; });
+    response.on("end", () => {
+      try {
+        const release = JSON.parse(body);
+        const latest = String(release.tag_name || "").replace(/^v/, "");
+        if (!latest || latest === app.getVersion()) return;
+        const extension = process.platform === "darwin" ? ".dmg" : ".deb";
+        const asset = (release.assets || []).find((item) => item.name.toLowerCase().endsWith(extension));
+        mainWindow?.webContents.send("moosik:update-available", {
+          version: latest,
+          url: asset?.browser_download_url || release.html_url,
+          kind: process.platform === "darwin" ? "Download the new disk image" : "Download the new Debian package",
+        });
+      } catch {}
+    });
+  });
+  request.setTimeout(5000, () => request.destroy());
+  request.on("error", () => {});
+}
+
+async function connectYtm() {
+  const partition = "persist:ytm-login";
+  const authSession = session.fromPartition(partition);
+  const loginWindow = new BrowserWindow({
+    width: 1040, height: 760, parent: mainWindow, modal: false,
+    title: "Connect YouTube Music",
+    webPreferences: { partition, contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  await loginWindow.loadURL("https://music.youtube.com");
+  return new Promise((resolve) => {
+    let done = false;
+    let capturing = false;
+    const finish = async (result) => {
+      if (done) return;
+      done = true;
+      loginWindow.close();
+      resolve(result);
+    };
+    const capture = async () => {
+      if (done || capturing) return;
+      const cookies = await authSession.cookies.get({ url: "https://music.youtube.com" });
+      if (!cookies.some((cookie) => cookie.name === "__Secure-3PAPISID" || cookie.name === "SAPISID")) return;
+      capturing = true;
+      try {
+        const response = await fetch(`http://127.0.0.1:${apiPort}/api/auth/ytm/electron-session`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cookies: cookies.map(({ domain, name, value }) => ({ domain, name, value })) }),
+        });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.detail || "Could not verify the YouTube Music session.");
+        finish({ success: true, message: payload.message });
+      } catch (error) {
+        capturing = false;
+        dialog.showMessageBox(loginWindow, { type: "warning", title: "Sign-in not ready", message: error.message, detail: "Keep the window open and finish signing in to YouTube Music." }).catch(() => {});
+      }
+    };
+    authSession.on("changed", (_event, cookie, _cause, removed) => {
+      if (!removed && cookie.domain.includes("youtube.com")) capture();
+    });
+    loginWindow.webContents.on("did-navigate", capture);
+    loginWindow.on("closed", () => { if (!done) finish({ success: false, message: "Sign-in window closed." }); });
+  });
+}
+
+app.on("second-instance", () => { if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); } });
+app.whenReady().then(async () => {
+  if (!gotLock) return;
+  try {
+    const desktopSettings = path.join(app.getPath("userData"), "desktop.json");
+    try { minimizeToTray = JSON.parse(fs.readFileSync(desktopSettings, "utf8")).minimizeToTray !== false; } catch {}
+    if (app.isPackaged) {
+      apiPort = await reservePort(BACKEND_BASE_PORT);
+      webPort = await reservePort(FRONTEND_BASE_PORT);
+      startServices();
+    } else {
+      apiPort = Number(process.env.MOOSIK_PORT || 8000);
+      webPort = Number(process.env.MOOSIK_FRONTEND_PORT || 3000);
+    }
+    await waitFor(`http://127.0.0.1:${apiPort}/health`, backendProcess || { exitCode: null });
+    await waitFor(`http://127.0.0.1:${webPort}/`, frontendProcess || { exitCode: null });
+    makeWindow();
+    let iconPath = resourcePath(process.platform === "win32" ? "moosik.ico" : "moosik.png");
+    if (!fs.existsSync(iconPath)) iconPath = resourcePath("moosik.ico");
+    const icon = fs.existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
+    tray = new Tray(icon);
+    tray.setToolTip("moosik");
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: "Open moosik", click: () => mainWindow.show() },
+      { type: "separator" },
+      { label: "Quit", click: () => { quitting = true; app.quit(); } },
+    ]));
+    tray.on("double-click", () => mainWindow.show());
+  } catch (error) { showStartupError(error.message); }
+});
+
+app.on("before-quit", () => { quitting = true; stopServices(); });
+app.on("window-all-closed", () => { if (process.platform !== "darwin" && !tray) app.quit(); });
+app.on("activate", () => { if (mainWindow) mainWindow.show(); });
+
+const { ipcMain } = require("electron");
+ipcMain.handle("moosik:open-data-folder", () => shell.openPath(app.getPath("userData")));
+ipcMain.handle("moosik:connect-ytm", connectYtm);
+ipcMain.handle("moosik:get-minimize-to-tray", () => minimizeToTray);
+ipcMain.handle("moosik:set-minimize-to-tray", (_event, enabled) => {
+  minimizeToTray = enabled === true;
+  const settingsFile = path.join(app.getPath("userData"), "desktop.json");
+  fs.writeFileSync(settingsFile, JSON.stringify({ minimizeToTray }, null, 2), "utf8");
+  return minimizeToTray;
+});
+ipcMain.on("moosik:window-minimize", () => mainWindow?.minimize());
+ipcMain.on("moosik:window-close", () => mainWindow?.close());
+ipcMain.handle("moosik:window-toggle-maximize", () => {
+  if (!mainWindow) return false;
+  if (mainWindow.isMaximized()) mainWindow.unmaximize();
+  else mainWindow.maximize();
+  return mainWindow.isMaximized();
+});
+ipcMain.handle("moosik:window-is-maximized", () => mainWindow?.isMaximized() ?? false);
+ipcMain.handle("moosik:open-release", (_event, url) => {
+  if (typeof url === "string" && url.startsWith("https://github.com/NamanKatewa/moosik/releases/")) return shell.openExternal(url);
+});

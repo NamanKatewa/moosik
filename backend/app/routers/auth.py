@@ -1,9 +1,11 @@
+import html
 import logging
-from typing import Dict, Optional
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
+from ..config import FRONTEND_URL
 from ..database import get_db
 from ..models import Setting, SpotifyAuthStatus, YTMAuthStatus, YTMDeviceCodeResponse
 from ..services.spotify_api import SpotifyService
@@ -26,6 +28,14 @@ class BrowserHeadersRequest(BaseModel):
 
 class BrowserSyncRequest(BaseModel):
     browser: str = "auto"
+
+class ElectronCookieItem(BaseModel):
+    domain: str = ""
+    name: str
+    value: str
+
+class ElectronSessionRequest(BaseModel):
+    cookies: List[ElectronCookieItem]
 
 @router.get("/ytm/status", response_model=YTMAuthStatus)
 def get_ytm_status(refresh: bool = False):
@@ -76,6 +86,14 @@ def sync_ytm_browser(req: BrowserSyncRequest):
         logger.error(f"Failed to sync browser cookies ({req.browser}): {e}")
         raise HTTPException(status_code=400, detail=str(e))
 
+@router.post("/ytm/electron-session")
+def setup_ytm_electron_session(req: ElectronSessionRequest):
+    try:
+        return YTMService.setup_electron_session([c.model_dump() for c in req.cookies])
+    except Exception as e:
+        logger.error(f"Failed to initialize YTM desktop session: {e}")
+        raise HTTPException(status_code=400, detail=str(e))
+
 @router.post("/ytm/logout")
 def ytm_logout():
     YTMService.logout()
@@ -103,11 +121,23 @@ def spotify_callback(code: str = Query(...), db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="Spotify OAuth not configured.")
     try:
         sp_oauth.get_access_token(code)
-        # Redirect back to frontend transfer tab
-        return RedirectResponse(url="http://localhost:3000/transfer?spotify=connected")
+        if FRONTEND_URL:
+            return RedirectResponse(url=f"{FRONTEND_URL}/settings?tab=sync&spotify=connected")
+        return HTMLResponse(
+            """<!doctype html><html><body style="background:#030303;color:#f1f1f1;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
+            <div style="text-align:center;"><h2>Spotify Connected</h2><p style="color:#aaa;">You can close this window and return to moosik.</p></div>
+            <script>setTimeout(() => { try { window.close(); } catch(e) {} }, 600);</script>
+            </body></html>"""
+        )
     except Exception as e:
         logger.error(f"Spotify callback failed: {e}")
-        return RedirectResponse(url=f"http://localhost:3000/transfer?spotify=error&msg={e}")
+        safe_msg = html.escape(str(e))
+        return HTMLResponse(
+            f"""<!doctype html><html><body style="background:#030303;color:#f1f1f1;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
+            <div style="text-align:center;max-width:440px;"><h2>Spotify Connection Failed</h2><p style="color:#f87171;">{safe_msg}</p></div>
+            </body></html>""",
+            status_code=400,
+        )
 
 @router.post("/spotify/logout")
 def spotify_logout():

@@ -100,7 +100,7 @@ export function YTMTrackRow({
             )}
             {track.album && (
               <>
-                <span>·</span>
+                <span>•</span>
                 {track.album_id ? (
                   <Link
                     href={`/album/${encodeURIComponent(track.album_id)}`}
@@ -201,27 +201,65 @@ export function YTMShelfCard({ item }: { item: PlayerShelfItem }) {
     });
   };
 
-  const inner = (
+  const artwork = item.artwork_url ? (
+    <img
+      src={getArtworkSrc(item.artwork_url, { size: 240 })}
+      alt={item.title}
+      loading="lazy"
+      decoding="async"
+      className="h-full w-full object-cover group-hover:brightness-75 transition-all duration-200"
+    />
+  ) : (
+    <div className="h-full w-full flex items-center justify-center text-[#717171]">
+      <Music2 className="h-10 w-10" />
+    </div>
+  );
+
+  const titleBlock = (
+    <div className={isArtist ? "text-center" : "text-left"}>
+      <p className="truncate text-sm font-medium text-white group-hover:underline">
+        {item.title}
+      </p>
+      {item.subtitle && (
+        <p className="truncate text-xs text-[#AAAAAA] mt-0.5">{item.subtitle}</p>
+      )}
+    </div>
+  );
+
+  if (isSong) {
+    return (
+      <button
+        onClick={handlePlaySong}
+        className="group w-[164px] sm:w-[184px] shrink-0 space-y-2.5 text-left"
+      >
+        <div
+          className={`relative aspect-square w-full overflow-hidden bg-[#181818] ${
+            isArtist ? "rounded-full" : "rounded-md"
+          }`}
+        >
+          {artwork}
+          <span
+            aria-hidden="true"
+            className="absolute bottom-2.5 right-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-black/80 text-white opacity-0 group-hover:opacity-100 transition-all shadow-lg"
+          >
+            <Play className="h-4 w-4 fill-current ml-0.5" />
+          </span>
+        </div>
+        {titleBlock}
+      </button>
+    );
+  }
+
+  return (
     <div className="group w-[164px] sm:w-[184px] shrink-0 space-y-2.5">
       <div
         className={`relative aspect-square w-full overflow-hidden bg-[#181818] ${
           isArtist ? "rounded-full" : "rounded-md"
         }`}
       >
-        {item.artwork_url ? (
-          <img
-            src={getArtworkSrc(item.artwork_url, { size: 240 })}
-            alt={item.title}
-            loading="lazy"
-            decoding="async"
-            className="h-full w-full object-cover group-hover:brightness-75 transition-all duration-200"
-          />
-        ) : (
-          <div className="h-full w-full flex items-center justify-center text-[#717171]">
-            <Music2 className="h-10 w-10" />
-          </div>
-        )}
-
+        <Link href={href} className="block h-full w-full">
+          {artwork}
+        </Link>
         {item.video_id && (
           <button
             onClick={handlePlaySong}
@@ -232,29 +270,9 @@ export function YTMShelfCard({ item }: { item: PlayerShelfItem }) {
           </button>
         )}
       </div>
-
-      <div className={isArtist ? "text-center" : "text-left"}>
-        <p className="truncate text-sm font-medium text-white group-hover:underline">
-          {item.title}
-        </p>
-        {item.subtitle && (
-          <p className="truncate text-xs text-[#AAAAAA] mt-0.5">{item.subtitle}</p>
-        )}
-      </div>
+      <Link href={href} className={isArtist ? "block text-center" : "block text-left"}>
+        {titleBlock}
+      </Link>
     </div>
-  );
-
-  if (isSong) {
-    return (
-      <button onClick={handlePlaySong} className="text-left">
-        {inner}
-      </button>
-    );
-  }
-
-  return (
-    <Link href={href} className="block">
-      {inner}
-    </Link>
   );
 }

@@ -3,14 +3,13 @@ import datetime
 import json
 import logging
 import re
-import subprocess
 from typing import Any, Dict, List, Optional, Tuple
 import httpx
 from rapidfuzz import fuzz
 from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 from ytmusicapi import YTMusic
-from ..config import AGY_CLI_PATH, DEFAULT_TIMEZONE
+from ..config import DEFAULT_TIMEZONE
 from ..database import SessionLocal
 from ..models import ArtistGenre, Setting, Stream, TrackMetadata, WrappedAIPersona
 from .musicbrainz import fetch_artist_genres_from_mb
@@ -430,15 +429,15 @@ def _build_heuristic_persona(stats: Dict[str, Any]) -> WrappedAIPersona:
     if peak_hour >= 22 or peak_hour <= 3:
         place_title = "Midnight Rain Overpass"
         place_scene = "Sodium streetlights reflecting on wet asphalt at 1 AM while sub-bass hums through your headphones."
-        place_why = f"Your peak listening hour hit {peak_hour:02d}:00 IST, powered by late-night {top_genre.lower()} and {top_artist}."
+        place_why = f"Your peak listening hour hit {peak_hour:02d}:00 local time, powered by late-night {top_genre.lower()} and {top_artist}."
     elif 5 <= peak_hour <= 10:
         place_title = "First-Train Window Seat"
         place_scene = "Cool morning air, fast city blocks blurring past glass, and an energized queue setting the pace."
-        place_why = f"You spun up your heaviest sessions around {peak_hour:02d}:00 IST."
+        place_why = f"You spun up your heaviest sessions around {peak_hour:02d}:00 local time."
     else:
         place_title = "Velvet Neon Listening Room"
         place_scene = "Warm studio monitors, low amber lamps, and a stacked crate of records spanning eras and scenes."
-        place_why = f"Your afternoon and evening peak around {peak_hour:02d}:00 IST balanced focus and high-energy {top_genre.lower()}."
+        place_why = f"Your afternoon and evening peak around {peak_hour:02d}:00 local time balanced focus and high-energy {top_genre.lower()}."
 
     # Club & Role
     if skip_pct > 45.0:
@@ -455,7 +454,7 @@ def _build_heuristic_persona(stats: Dict[str, Any]) -> WrappedAIPersona:
         club_desc = f"Deep repeat loyalty around {top_artist} and {stats.get('unique_tracks', 0):,} curated tracks."
 
     proofs = [
-        f"Peak listening hour: {peak_hour:02d}:00 IST",
+        f"Peak listening hour: {peak_hour:02d}:00 local time",
         f"Top 10 track share: {top10_share:.1f}% of qualified plays",
         f"New-to-you artists in {year}: {new_artist_pct:.0f}%",
     ]
@@ -502,14 +501,16 @@ def generate_wrapped_ai_persona(
         # Return instant heuristic when not explicitly generating via AI so page load stays sub-second
         return _build_heuristic_persona(stats_payload)
 
-    # Explicit AI generation via local agy.exe
+    # Explicit AI generation via configured BYO provider (falls back to heuristic if unconfigured)
+    from .ai_provider import generate_ai_json
+
     prompt = f"""You are writing the editorial copy for a user's personal {year} Music Wrapped dossier (combining their Spotify + YouTube Music history).
 Use these exact facts from their {year} database:
 - Total hours: {stats_payload.get('total_hours')}h across {stats_payload.get('qualified_plays')} qualified plays ({stats_payload.get('unique_artists')} unique artists, {stats_payload.get('unique_tracks')} unique tracks)
 - Top 5 Artists: {', '.join(stats_payload.get('top5_artists', []))}
 - Top 5 Tracks: {', '.join(stats_payload.get('top5_tracks', []))}
 - Top 5 Genres: {', '.join(stats_payload.get('top5_genres', []))}
-- Peak listening hour (IST): {stats_payload.get('peak_hour')}:00
+- Peak listening hour (local time): {stats_payload.get('peak_hour')}:00
 - New artists first heard in {year}: {stats_payload.get('new_artists_share_pct')}%
 - Top 10 track replay concentration: {stats_payload.get('top10_track_share_pct')}%
 - Cultural / language spread: {stats_payload.get('cultural_mix_label')}
@@ -530,53 +531,36 @@ Return ONLY valid raw JSON matching this exact object schema (no markdown fences
 }}"""
 
     try:
-        proc = subprocess.run(
-            [str(AGY_CLI_PATH), "-p", prompt, "--output-format", "json"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=45,
-            check=False,
-        )
-        if proc.returncode == 0 and proc.stdout.strip():
-            raw_text = proc.stdout.strip()
-            try:
-                outer = json.loads(raw_text)
-                if isinstance(outer, dict) and "response" in outer:
-                    raw_text = outer["response"]
-            except Exception:
-                pass
-            m = re.search(r"\{.*\}", raw_text, re.DOTALL)
-            if m:
-                parsed = json.loads(m.group(0))
-                fallback = _build_heuristic_persona(stats_payload)
-                persona = WrappedAIPersona(
-                    source="agy",
-                    sound_status_title=parsed.get("sound_status_title") or fallback.sound_status_title,
-                    sound_status_tagline=parsed.get("sound_status_tagline") or fallback.sound_status_tagline,
-                    sound_status_description=parsed.get("sound_status_description") or fallback.sound_status_description,
-                    sound_status_proofs=fallback.sound_status_proofs,
-                    listening_place_title=parsed.get("listening_place_title") or fallback.listening_place_title,
-                    listening_place_scene=parsed.get("listening_place_scene") or fallback.listening_place_scene,
-                    listening_place_why=parsed.get("listening_place_why") or fallback.listening_place_why,
-                    club_name=parsed.get("club_name") or fallback.club_name,
-                    club_role=parsed.get("club_role") or fallback.club_role,
-                    club_description=parsed.get("club_description") or fallback.club_description,
-                    year_headline=parsed.get("year_headline") or fallback.year_headline,
-                    generated_at=datetime.datetime.utcnow(),
-                )
-                row = db.query(Setting).filter(Setting.key == cache_key).first()
-                payload_str = json.dumps({
-                    "_stream_sig": stream_sig,
-                    "persona": persona.model_dump(mode="json"),
-                })
-                if row:
-                    row.value = payload_str
-                else:
-                    db.add(Setting(key=cache_key, value=payload_str))
-                db.commit()
-                return persona
+        parsed, provider_name = generate_ai_json(prompt, db=db, timeout=45)
+        if isinstance(parsed, dict):
+            fallback = _build_heuristic_persona(stats_payload)
+            persona = WrappedAIPersona(
+                source=provider_name,
+                sound_status_title=parsed.get("sound_status_title") or fallback.sound_status_title,
+                sound_status_tagline=parsed.get("sound_status_tagline") or fallback.sound_status_tagline,
+                sound_status_description=parsed.get("sound_status_description") or fallback.sound_status_description,
+                sound_status_proofs=fallback.sound_status_proofs,
+                listening_place_title=parsed.get("listening_place_title") or fallback.listening_place_title,
+                listening_place_scene=parsed.get("listening_place_scene") or fallback.listening_place_scene,
+                listening_place_why=parsed.get("listening_place_why") or fallback.listening_place_why,
+                club_name=parsed.get("club_name") or fallback.club_name,
+                club_role=parsed.get("club_role") or fallback.club_role,
+                club_description=parsed.get("club_description") or fallback.club_description,
+                year_headline=parsed.get("year_headline") or fallback.year_headline,
+                generated_at=datetime.datetime.utcnow(),
+            )
+            row = db.query(Setting).filter(Setting.key == cache_key).first()
+            payload_str = json.dumps({
+                "_stream_sig": stream_sig,
+                "persona": persona.model_dump(mode="json"),
+            })
+            if row:
+                row.value = payload_str
+            else:
+                db.add(Setting(key=cache_key, value=payload_str))
+            db.commit()
+            return persona
     except Exception as e:
-        logger.warning(f"agy.exe persona generation fallback triggered: {e}")
+        logger.warning(f"AI persona generation fallback triggered: {e}")
 
     return _build_heuristic_persona(stats_payload)

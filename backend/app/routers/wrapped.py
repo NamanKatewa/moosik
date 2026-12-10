@@ -58,7 +58,7 @@ async def enrich_wrapped(
         if with_ai:
             ctx = get_ai_context_for_year(db, year)
             persona = generate_wrapped_ai_persona(db, ctx, force_refresh=True)
-            ai_done = persona.source == "agy"
+            ai_done = persona.source != "heuristic"
             invalidate_wrapped_cache()
 
         return WrappedEnrichResponse(

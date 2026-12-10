@@ -521,6 +521,46 @@ class YTMService:
             return cls.get_client() is not None
 
     @classmethod
+    def setup_electron_session(cls, cookies: List[Dict[str, Any]]) -> Dict[str, Any]:
+        from types import SimpleNamespace
+
+        jar = [
+            SimpleNamespace(
+                domain=str(c.get("domain") or ""),
+                name=str(c.get("name") or ""),
+                value=str(c.get("value") or ""),
+            )
+            for c in cookies
+            if isinstance(c, dict) and c.get("name") and c.get("value")
+        ]
+        headers, account_name, channel_id = cls._build_and_verify_headers_from_jar(jar)
+
+        with cls._cache_lock:
+            _atomic_write_json(YTM_HEADERS_FILE, headers)
+            if YTM_AUTH_FILE.exists():
+                YTM_AUTH_FILE.unlink(missing_ok=True)
+            cls._set_setting(_SETTING_SYNC_BROWSER, None)
+            cls.reset()
+            client = cls.get_client()
+            if client is None:
+                raise RuntimeError("Failed to initialize YouTube Music client from desktop session.")
+            status = YTMAuthStatus(
+                is_authenticated=True,
+                auth_type="browser",
+                account_name=account_name,
+                channel_id=channel_id,
+            )
+            with cls._read_lock:
+                cls._auth_status_cache = (time.time(), status)
+
+        return {
+            "success": True,
+            "account_name": account_name,
+            "channel_id": channel_id,
+            "message": f"Connected YouTube Music as {account_name}.",
+        }
+
+    @classmethod
     def logout(cls):
         if YTM_AUTH_FILE.exists():
             YTM_AUTH_FILE.unlink(missing_ok=True)

@@ -31,10 +31,36 @@ def invalidate_stats_cache():
 
 
 def get_timezone_modifier(tz_name: str) -> str:
-    """Return SQLite datetime modifier string for timezone offset."""
-    if "kolkata" in tz_name.lower() or "calcutta" in tz_name.lower() or "ist" in tz_name.lower():
-        return "+5 hours', '+30 minutes"
-    return "+0 hours"
+    """Return SQLite datetime modifier string for a given IANA timezone or local system offset."""
+    raw = (tz_name or "").strip()
+    upper = raw.upper()
+    offset_td: Optional[datetime.timedelta] = None
+
+    if upper in ("UTC", "ETC/UTC", "GMT", "Z"):
+        offset_td = datetime.timedelta(0)
+    elif raw and raw.lower() != "local":
+        try:
+            from zoneinfo import ZoneInfo
+
+            tz_obj = ZoneInfo(raw)
+            offset_td = datetime.datetime.now(tz_obj).utcoffset()
+        except Exception:
+            if "kolkata" in raw.lower() or "calcutta" in raw.lower() or "ist" in raw.lower():
+                offset_td = datetime.timedelta(hours=5, minutes=30)
+
+    if offset_td is None:
+        try:
+            offset_td = datetime.datetime.now().astimezone().utcoffset()
+        except Exception:
+            offset_td = datetime.timedelta(0)
+
+    total_minutes = int(round((offset_td or datetime.timedelta(0)).total_seconds() / 60.0))
+    sign = "+" if total_minutes >= 0 else "-"
+    abs_mins = abs(total_minutes)
+    hours, minutes = divmod(abs_mins, 60)
+    if minutes:
+        return f"{sign}{hours} hours', '{sign}{minutes} minutes"
+    return f"{sign}{hours} hours"
 
 
 def build_date_filter(timeframe: Optional[str], start_date: Optional[str], end_date: Optional[str]):

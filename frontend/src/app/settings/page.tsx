@@ -9,6 +9,7 @@ import CleanPanel from "@/components/settings/CleanPanel";
 import StudioPanel from "@/components/settings/StudioPanel";
 import SyncPanel from "@/components/settings/SyncPanel";
 import ImportPanel from "@/components/settings/ImportPanel";
+import DesktopSettingsPanel from "@/components/settings/DesktopSettingsPanel";
 
 const SETTINGS_TABS = [
   { id: "connections", label: "Connections" },
@@ -18,6 +19,7 @@ const SETTINGS_TABS = [
   { id: "studio", label: "AI Studio" },
   { id: "sync", label: "Spotify Sync" },
   { id: "import", label: "Import" },
+  { id: "desktop", label: "Desktop & AI" },
 ] as const;
 
 type SettingsTabId = (typeof SETTINGS_TABS)[number]["id"];
@@ -79,6 +81,7 @@ function SettingsContent() {
         {activeTab === "studio" && <StudioPanel />}
         {activeTab === "sync" && <SyncPanel />}
         {activeTab === "import" && <ImportPanel />}
+        {activeTab === "desktop" && <DesktopSettingsPanel />}
       </div>
     </div>
   );

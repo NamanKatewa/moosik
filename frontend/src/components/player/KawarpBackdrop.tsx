@@ -15,6 +15,7 @@ interface KawarpBackdropProps {
   artworkStageRef?: React.RefObject<HTMLDivElement | null>;
   active: boolean;
   isPlaying: boolean;
+  opacity?: number;
 }
 
 /**
@@ -75,6 +76,7 @@ export default function KawarpBackdrop({
   artworkStageRef,
   active,
   isPlaying,
+  opacity = 0.95,
 }: KawarpBackdropProps) {
   const kawarpRef = useRef<KawarpRef>(null);
   const bandsScratchRef = useRef(createAudioBandsScratch());
@@ -236,9 +238,8 @@ export default function KawarpBackdrop({
   return (
     <div
       aria-hidden="true"
-      className={`pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-500 ${
-        active ? "opacity-95" : "opacity-0"
-      }`}
+      className="pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-500"
+      style={{ opacity: active ? opacity : 0 }}
     >
       {shouldRenderKawarp ? (
         <Kawarp

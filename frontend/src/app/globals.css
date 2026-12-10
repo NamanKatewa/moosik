@@ -4,6 +4,8 @@
 
 :root {
   color-scheme: dark;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
 }
 
 body {
@@ -17,10 +19,10 @@ body {
   color: #ffffff;
 }
 
-/* Subtle YTM-style scrollbars */
+/* Subtle shared scrollbar treatment */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 5px;
+  height: 5px;
 }
 
 ::-webkit-scrollbar-track {
@@ -28,29 +30,16 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #2f2f2f;
+  background: rgba(255, 255, 255, 0.14);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #474747;
-}
-
-.lyrics-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
-}
-
-.lyrics-scroll::-webkit-scrollbar {
-  width: 5px;
-}
-
-.lyrics-scroll::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
-}
-
-.lyrics-scroll:hover::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.28);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 @keyframes panelEnterFade {
@@ -105,3 +94,8 @@ body {
     animation: none !important;
   }
 }
+
+
+/* Desktop frameless window helpers */
+.app-drag-region { -webkit-app-region: drag; }
+.app-no-drag { -webkit-app-region: no-drag; }

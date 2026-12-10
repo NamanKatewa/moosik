@@ -1,0 +1,112 @@
+{
+  "name": "moosik",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Local-first music desktop app",
+  "author": "Naman Katewa",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "desktop": "node scripts/desktop.mjs dev",
+    "desktop:build": "node scripts/desktop.mjs package",
+    "release": "node scripts/desktop.mjs release"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.moosik.desktop",
+    "productName": "moosik",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*",
+      "moosik.ico",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "release-resources/backend",
+        "to": "backend",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "release-resources/frontend",
+        "to": "frontend",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "moosik.ico",
+        "to": "moosik.ico",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "moosik.png",
+        "to": "moosik.png",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "moosik.ico",
+      "signExecutable": false
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowElevation": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "moosik.icns",
+      "identity": null,
+      "hardenedRuntime": false
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "build/icons",
+      "category": "AudioVideo"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "NamanKatewa",
+        "repo": "moosik"
+      }
+    ],
+    "afterPack": "scripts/after-pack.cjs"
+  }
+}

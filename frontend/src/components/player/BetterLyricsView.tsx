@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Loader2 } from "lucide-react";
+import { ChevronDown, Loader2, Minus, Plus } from "lucide-react";
 import {
   LyricWordPart,
   PlayerLyricsResponse,
@@ -11,6 +11,8 @@ import {
 
 interface BetterLyricsViewProps {
   videoId: string;
+  syncMode: "song" | "video";
+  syncTargetId: string;
   lyrics: PlayerLyricsResponse | null;
   loading: boolean;
   isPlaying: boolean;
@@ -317,6 +319,8 @@ const LyricLineRow = React.memo(function LyricLineRow({
 
 export default function BetterLyricsView({
   videoId,
+  syncMode,
+  syncTargetId,
   lyrics: lyricsProp,
   loading,
   isPlaying,
@@ -360,6 +364,27 @@ export default function BetterLyricsView({
   const [translations, setTranslations] = useState<string[]>([]);
   const [romanizations, setRomanizations] = useState<string[]>([]);
   const [displayMode, setDisplayMode] = useState<LyricsDisplayMode>("all");
+  const [syncOffsetMs, setSyncOffsetMs] = useState(0);
+  const syncStorageKey = syncMode === "song"
+    ? `moosik_lyrics_offset_${videoId}`
+    : `moosik_lyrics_offset_video_${videoId}_${syncTargetId}`;
+
+  useEffect(() => {
+    try {
+      const saved = Number(localStorage.getItem(syncStorageKey) || 0);
+      setSyncOffsetMs(Number.isFinite(saved) ? saved : 0);
+    } catch { setSyncOffsetMs(0); }
+  }, [syncStorageKey]);
+
+  const saveSyncOffset = useCallback((offsetMs: number) => {
+    const next = Math.max(-10000, Math.min(10000, offsetMs));
+    setSyncOffsetMs(next);
+    try { localStorage.setItem(syncStorageKey, String(next)); } catch {}
+  }, [syncStorageKey]);
+
+  const adjustSyncOffset = useCallback((delta: number) => {
+    saveSyncOffset(syncOffsetMs + delta);
+  }, [saveSyncOffset, syncOffsetMs]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
@@ -611,7 +636,7 @@ export default function BetterLyricsView({
     if (activeLineIndex >= 0) {
       const parts = syncedLines[activeLineIndex]?.parts;
       if (parts && parts.length > 0) {
-        const nowMs = Math.round(getPlaybackTimeSec() * 1000);
+        const nowMs = Math.round(getPlaybackTimeSec() * 1000) - syncOffsetMs;
         updateWordSpansImperative(
           parts,
           wordSpanRefs.current,
@@ -621,7 +646,7 @@ export default function BetterLyricsView({
         );
       }
     }
-  }, [activeLineIndex, syncedLines, getPlaybackTimeSec, reducedMotion]);
+  }, [activeLineIndex, syncedLines, getPlaybackTimeSec, reducedMotion, syncOffsetMs]);
 
   // 60fps imperative loop: only triggers React re-render when active line advances, never per frame
   useEffect(() => {
@@ -634,7 +659,7 @@ export default function BetterLyricsView({
     }
 
     const syncAtCurrentTime = () => {
-      const nowMs = Math.round(getPlaybackTimeSec() * 1000);
+      const nowMs = Math.round(getPlaybackTimeSec() * 1000) - syncOffsetMs;
       const nextIdx = findActiveLineIndex(
         syncedLines,
         nowMs,
@@ -678,6 +703,7 @@ export default function BetterLyricsView({
     seekNonce,
     getPlaybackTimeSec,
     reducedMotion,
+    syncOffsetMs,
   ]);
 
   const prevLayoutRef = useRef<{
@@ -798,10 +824,10 @@ export default function BetterLyricsView({
     (startMs?: number | null) => {
       if (typeof startMs === "number") {
         setManualScrollLock(false);
-        onSeek(startMs / 1000);
+        onSeek((startMs + syncOffsetMs) / 1000);
       }
     },
-    [onSeek]
+    [onSeek, syncOffsetMs]
   );
 
   if (loading && !lyrics) {
@@ -837,6 +863,36 @@ export default function BetterLyricsView({
 
   return (
     <div className="relative flex h-full flex-col overflow-hidden">
+      <div className="mb-2 shrink-0 rounded-lg border border-white/10 bg-white/[0.035] px-3 py-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-white/70">
+            {syncMode === "video" ? "Video lyrics sync" : "Song lyrics sync"}
+          </span>
+          <div className="flex items-center gap-1">
+            <button type="button" onClick={() => adjustSyncOffset(-500)} aria-label="Lyrics 0.5 seconds earlier" className="rounded-full p-1.5 text-white/70 hover:bg-white/10 hover:text-white"><Minus className="h-3.5 w-3.5" /></button>
+            <span className="min-w-[4.5rem] text-center text-xs tabular-nums text-white">{syncOffsetMs === 0 ? "0.0 s" : `${syncOffsetMs > 0 ? "+" : "−"}${(Math.abs(syncOffsetMs) / 1000).toFixed(1)} s`}</span>
+            <button type="button" onClick={() => adjustSyncOffset(500)} aria-label="Lyrics 0.5 seconds later" className="rounded-full p-1.5 text-white/70 hover:bg-white/10 hover:text-white"><Plus className="h-3.5 w-3.5" /></button>
+            <button
+              type="button"
+              onClick={() => saveSyncOffset(0)}
+              disabled={syncOffsetMs === 0}
+              className={`ml-1 w-12 text-right text-[11px] text-white/50 hover:text-white ${syncOffsetMs === 0 ? "pointer-events-none opacity-0" : ""}`}
+            >
+              Reset
+            </button>
+          </div>
+        </div>
+        <input
+          type="range"
+          min={-10000}
+          max={10000}
+          step={100}
+          value={syncOffsetMs}
+          onChange={(event) => saveSyncOffset(Number(event.target.value))}
+          aria-label={`${syncMode === "video" ? "Video" : "Song"} lyrics sync offset`}
+          className="mt-1.5 h-1 w-full cursor-pointer accent-white"
+        />
+      </div>
       {/* Top Lyrics Controls: Display Modes & Source Switcher */}
       {(modeOptions.length > 1 || sources.length > 0 || translating) && (
         <div className="relative z-20 flex items-center justify-between gap-2 pb-2 px-1 shrink-0">

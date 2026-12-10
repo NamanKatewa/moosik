@@ -32,7 +32,15 @@ export type CreatePlaylistResponse = components["schemas"]["CreatePlaylistRespon
 export type SpotifyPlaylistItem = components["schemas"]["SpotifyPlaylistItem"];
 export type TransferJobResponse = components["schemas"]["TransferJobResponse"];
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+// Desktop dev uses Next's same-origin API rewrite to avoid Electron CORS issues.
+// Packaged builds call the backend's per-launch loopback port directly.
+const isDesktopDev =
+  typeof window !== "undefined" && window.moosik?.isDesktop && !window.moosik.isPackaged;
+const API_BASE = isDesktopDev
+  ? ""
+  : (typeof window !== "undefined" && window.moosik?.apiBase) ||
+    process.env.NEXT_PUBLIC_API_URL ||
+    "http://127.0.0.1:8000";
 
 const RETRYABLE_HTTP_STATUS = new Set([502, 503, 504]);
 const GET_RETRY_DELAYS_MS = [400, 900, 1600, 2500];
@@ -112,7 +120,12 @@ export async function getTopGenres(timeframe: string = "all", limit: number = 20
   return fetchJson<TopGenreItem[]>(`/api/stats/top-genres?timeframe=${encodeURIComponent(timeframe)}&limit=${limit}`);
 }
 
-export async function getBehaviorStats(timeframe: string = "all", tz: string = "Asia/Kolkata"): Promise<BehaviorResponse> {
+export function getLocalTimezone(): string {
+  if (typeof Intl === "undefined") return "local";
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "local";
+}
+
+export async function getBehaviorStats(timeframe: string = "all", tz: string = getLocalTimezone()): Promise<BehaviorResponse> {
   return fetchJson<BehaviorResponse>(
     `/api/stats/behavior?timeframe=${encodeURIComponent(timeframe)}&tz=${encodeURIComponent(tz)}`
   );
@@ -156,6 +169,44 @@ export async function updateSetting(key: string, value: string): Promise<Setting
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ key, value }),
   });
+}
+
+export interface RuntimeInfo {
+  data_dir: string;
+  db_path: string;
+  db_size_bytes: number;
+  stream_count: number;
+  default_timezone: string;
+  ai: { providers: Record<string, { label: string; default_model: string; default_base_url: string; requires_key: boolean }>; configured: boolean; active_provider?: string | null };
+}
+
+export async function getRuntimeInfo(): Promise<RuntimeInfo> {
+  return fetchJson<RuntimeInfo>("/api/settings/runtime");
+}
+
+export async function testAIConnection(): Promise<{ success: boolean; provider: string }> {
+  return fetchJson("/api/settings/ai-test", { method: "POST" });
+}
+
+export async function downloadDatabaseBackup(): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/settings/backup/export`);
+  if (!res.ok) throw new Error("Could not export database backup.");
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "moosik-backup.db";
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+export async function uploadDatabaseBackup(file: File): Promise<{ message: string }> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(`${API_BASE}/api/settings/backup/import`, { method: "POST", body: form });
+  const payload = await res.json();
+  if (!res.ok) throw new Error(payload.detail || "Could not import database backup.");
+  return payload;
 }
 
 export async function getGenreStatus(): Promise<GenreSyncStatus> {
