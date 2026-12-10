@@ -16,6 +16,7 @@ import {
   getPlayerHome,
   getPlayerLyrics,
   getPlayerStreamUrl,
+  getPlayerVideoUrl,
   getSongRelated,
   getTrackLikeStatus,
   getWatchQueue,
@@ -653,40 +654,70 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
   }, [currentIndex, repeatMode, queue.length, effectiveEngine, setProgressSafe]);
 
-  // Prefetch next 2 queue streams immediately and warm next track lyrics after current track settles
+  // Resolve current audio and the next two queue streams before the browser needs them.
   useEffect(() => {
     if (currentIndex < 0 || queue.length === 0) return;
     const upcoming = queue
-      .slice(currentIndex + 1, currentIndex + 3)
-      .map((t) => t.video_id);
-    if (upcoming.length > 0) {
-      prefetchPlayerStreams(upcoming);
-    }
-    const nextUp = queue[currentIndex + 1];
-    if (!nextUp) return;
+      .slice(currentIndex, currentIndex + 3)
+      .map((t, offset) => offset === 0 && playMode === "video" && activeMusicVideoId
+        ? activeMusicVideoId
+        : t.video_id);
+    prefetchPlayerStreams(upcoming, {
+      videoIds: playMode === "video" && activeMusicVideoId ? [activeMusicVideoId] : [],
+      quality: videoQuality,
+    });
+  }, [currentIndex, queue, playMode, activeMusicVideoId, videoQuality]);
+
+  // Warm the next track's player content while the current track is playing.
+  useEffect(() => {
+    if (currentIndex < 0 || queue.length === 0) return;
+    const nextTrack = queue[currentIndex + 1];
+    if (!nextTrack) return;
     const timer = setTimeout(() => {
-      getPlayerLyrics(nextUp.video_id, {
-        browseId: lyricsBrowseMapRef.current.get(nextUp.video_id) || null,
-        title: nextUp.title,
-        artist: nextUp.artist,
-        durationSeconds: nextUp.duration_seconds,
+      getPlayerLyrics(nextTrack.video_id, {
+        browseId: lyricsBrowseMapRef.current.get(nextTrack.video_id) || null,
+        title: nextTrack.title,
+        artist: nextTrack.artist,
+        durationSeconds: nextTrack.duration_seconds,
       }).catch(() => {});
-      getAnimatedArtwork(nextUp.video_id, {
-        title: nextUp.title,
-        artist: nextUp.artist,
-        album: nextUp.album,
-        durationSeconds: nextUp.duration_seconds,
+      getAnimatedArtwork(nextTrack.video_id, {
+        title: nextTrack.title,
+        artist: nextTrack.artist,
+        album: nextTrack.album,
+        durationSeconds: nextTrack.duration_seconds,
       }).catch(() => {});
-      getMusicVideo(nextUp.video_id, {
-        title: nextUp.title,
-        artist: nextUp.artist,
-        durationSeconds: nextUp.duration_seconds,
+      getMusicVideo(nextTrack.video_id, {
+        title: nextTrack.title,
+        artist: nextTrack.artist,
+        durationSeconds: nextTrack.duration_seconds,
       }).catch(() => {});
     }, 1200);
     return () => clearTimeout(timer);
   }, [currentIndex, queue]);
 
-  // Reset scrobble counter and fetch rich lyrics + animated artwork + official MV when currentTrack changes
+  // In video mode, resolve the next official video's audio and video URLs early.
+  useEffect(() => {
+    if (playMode !== "video" || currentIndex < 0) return;
+    const nextTrack = queue[currentIndex + 1];
+    if (!nextTrack) return;
+    let cancelled = false;
+    getMusicVideo(nextTrack.video_id, {
+      title: nextTrack.title,
+      artist: nextTrack.artist,
+      durationSeconds: nextTrack.duration_seconds,
+    })
+      .then((result) => {
+        if (cancelled || !result.available || !result.music_video_id) return;
+        return prefetchPlayerStreams([result.music_video_id], {
+          videoIds: [result.music_video_id],
+          quality: videoQuality,
+        });
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [currentIndex, queue, playMode, videoQuality]);
+
+  // Reset track-specific display state when the current track changes.
   useEffect(() => {
     if (!currentTrack) {
       setLyrics(null);
@@ -717,67 +748,69 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     const cachedRelated = relatedCacheRef.current.get(currentTrack.video_id) || null;
     setRelated(cachedRelated);
-
-    let cancelled = false;
-    setLoadingLyrics(true);
+    setLoadingLyrics(false);
+    setLyrics(null);
     setAnimatedArtwork(null);
     setMusicVideo(null);
+    setLoadingMusicVideo(false);
+  }, [currentTrack?.video_id, currentIndex, setProgressSafe, setDurationSafe]);
+
+  // Load optional player metadata only while its feature is visible or requested.
+  useEffect(() => {
+    const track = currentTrack;
+    if (!track || lyrics?.video_id === track.video_id) return;
+    let cancelled = false;
+    setLoadingLyrics(true);
+    getPlayerLyrics(track.video_id, {
+      browseId: lyricsBrowseMapRef.current.get(track.video_id) || null,
+      title: track.title,
+      artist: track.artist,
+      durationSeconds: track.duration_seconds,
+    })
+      .then((res) => { if (!cancelled) setLyrics(res); })
+      .catch(() => { if (!cancelled) setLyrics(null); })
+      .finally(() => { if (!cancelled) setLoadingLyrics(false); });
+    return () => { cancelled = true; };
+  }, [currentTrack, lyrics?.video_id]);
+
+  useEffect(() => {
+    const track = currentTrack;
+    if (!track || animatedArtwork) return;
+    let cancelled = false;
+    getAnimatedArtwork(track.video_id, {
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      durationSeconds: track.duration_seconds,
+    })
+      .then((res) => { if (!cancelled) setAnimatedArtwork(res); })
+      .catch(() => { if (!cancelled) setAnimatedArtwork(null); });
+    return () => { cancelled = true; };
+  }, [currentTrack, animatedArtwork]);
+
+  useEffect(() => {
+    const track = currentTrack;
+    if (!track || musicVideo?.video_id === track.video_id) return;
+    let cancelled = false;
     setLoadingMusicVideo(true);
-
-    getPlayerLyrics(currentTrack.video_id, {
-      browseId: lyricsBrowseMapRef.current.get(currentTrack.video_id) || null,
-      title: currentTrack.title,
-      artist: currentTrack.artist,
-      durationSeconds: currentTrack.duration_seconds,
-    })
-      .then((res) => {
-        if (!cancelled) setLyrics(res);
-      })
-      .catch(() => {
-        if (!cancelled) setLyrics(null);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingLyrics(false);
-      });
-
-    getAnimatedArtwork(currentTrack.video_id, {
-      title: currentTrack.title,
-      artist: currentTrack.artist,
-      album: currentTrack.album,
-      durationSeconds: currentTrack.duration_seconds,
-    })
-      .then((res) => {
-        if (!cancelled) setAnimatedArtwork(res);
-      })
-      .catch(() => {
-        if (!cancelled) setAnimatedArtwork(null);
-      });
-
-    getMusicVideo(currentTrack.video_id, {
-      title: currentTrack.title,
-      artist: currentTrack.artist,
-      durationSeconds: currentTrack.duration_seconds,
+    getMusicVideo(track.video_id, {
+      title: track.title,
+      artist: track.artist,
+      durationSeconds: track.duration_seconds,
     })
       .then((res) => {
         if (cancelled) return;
         setMusicVideo(res);
-        if (!res.available) {
-          setPlayModeState((prev) => (prev === "video" ? "song" : prev));
-        }
+        if (!res.available) setPlayModeState((prev) => (prev === "video" ? "song" : prev));
       })
       .catch(() => {
         if (cancelled) return;
-        setMusicVideo({ video_id: currentTrack.video_id, available: false });
+        setMusicVideo({ video_id: track.video_id, available: false });
         setPlayModeState((prev) => (prev === "video" ? "song" : prev));
       })
-      .finally(() => {
-        if (!cancelled) setLoadingMusicVideo(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [currentTrack?.video_id, currentIndex, setProgressSafe, setDurationSafe]);
+      .finally(() => { if (!cancelled) setLoadingMusicVideo(false); });
+    return () => { cancelled = true; };
+  }, [currentTrack, musicVideo?.video_id]);
 
   // Ensure current track's like/dislike status is synced with YTM even for songs past initial liked slice
   useEffect(() => {
@@ -804,10 +837,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
   }, [currentTrack, isYtmAuthed, syncRatingsFromTracks]);
 
-  // Lazy-fetch genuine YouTube Music Related sections when the Related tab is open
+  // Warm genuine YouTube Music Related sections so the Related tab is ready on open.
   useEffect(() => {
     const vid = currentTrack?.video_id;
-    if (!nowPlayingOpen || nowPlayingTab !== "related" || !vid) return;
+    if (!vid) return;
 
     const cached = relatedCacheRef.current.get(vid);
     if (cached) {
@@ -836,7 +869,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [nowPlayingOpen, nowPlayingTab, currentTrack?.video_id]);
+  }, [currentTrack?.video_id]);
 
   // Upgrade low-res or missing cover art (e.g., from local history quick picks) via YTM watch metadata
   useEffect(() => {
@@ -905,6 +938,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (seekTarget !== null && seekTarget > 0) {
           audio.currentTime = seekTarget;
         }
+        if (playMode === "video") {
+          const video = videoRef.current;
+          if (!video || video.readyState < 3) {
+            pausedForVideoRef.current = true;
+            setVideoBuffering(true);
+            setIsBuffering(false);
+            return;
+          }
+        }
+        pausedForVideoRef.current = false;
+        setVideoBuffering(false);
         setIsBuffering(false);
         audio
           .play()
@@ -991,7 +1035,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         cancelled = true;
       };
     }
-  }, [currentTrack?.video_id, currentIndex, effectiveEngine, effectiveAudioVideoId]);
+  }, [currentTrack?.video_id, currentIndex, effectiveEngine, effectiveAudioVideoId, playMode]);
 
   // Poll YouTube embed progress when in embed mode
   useEffect(() => {
@@ -1129,11 +1173,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const syncAudioWithVideoReady = useCallback(() => {
-    setVideoBuffering(false);
-    setVideoError(null);
     const audio = audioRef.current;
     const video = videoRef.current;
     if (!audio || !video) return;
+
+    if (pausedForVideoRef.current && video.readyState < 3) {
+      setVideoBuffering(true);
+      return;
+    }
+    setVideoBuffering(false);
+    setVideoError(null);
 
     if (Math.abs(video.currentTime - audio.currentTime) > 0.25) {
       video.currentTime = audio.currentTime;
@@ -1141,13 +1190,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     if (pausedForVideoRef.current) {
       pausedForVideoRef.current = false;
-      audio
-        .play()
-        .then(() => {
-          setIsPlaying(true);
-          video.play().catch(() => {});
-        })
-        .catch(() => {});
+      video.play()
+        .then(() => audio.play())
+        .then(() => setIsPlaying(true))
+        .catch(() => {
+          pausedForVideoRef.current = true;
+          setVideoBuffering(true);
+        });
     } else if (isPlaying && !audio.paused) {
       video.play().catch(() => {});
     }
@@ -1200,6 +1249,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         video?.pause();
         setIsPlaying(false);
       } else {
+        if (playMode === "video" && (!video || video.readyState < 3)) {
+          pausedForVideoRef.current = true;
+          setVideoBuffering(true);
+          return;
+        }
         ensureAudioAnalyser(audio);
         audio
           .play()
@@ -1791,6 +1845,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       <PlayerProgressContext.Provider value={progressContextValue}>
         {children}
 
+        {currentTrack && activeMusicVideoId && playMode !== "video" && !videoError && (
+          <video
+            key={`preload-${activeMusicVideoId}-${videoQuality}`}
+            src={getPlayerVideoUrl(activeMusicVideoId, videoQuality)}
+            crossOrigin="anonymous"
+            muted
+            playsInline
+            preload="auto"
+            aria-hidden="true"
+            tabIndex={-1}
+            style={{ position: "fixed", left: "-10000px", top: 0, width: 1, height: 1, opacity: 0 }}
+          />
+        )}
+
         {/* Hidden HTML5 audio element for ad-free yt-dlp streaming */}
         <audio
           ref={bindAudioElement}
@@ -1817,7 +1885,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               ensureAudioAnalyser(e.currentTarget);
               setIsBuffering(false);
               setIsPlaying(true);
-              if (playMode === "video" && videoRef.current && videoRef.current.readyState >= 1) {
+              if (playMode === "video" && videoRef.current && videoRef.current.readyState >= 3) {
                 if (Math.abs(videoRef.current.currentTime - e.currentTarget.currentTime) > 0.3) {
                   videoRef.current.currentTime = e.currentTarget.currentTime;
                 }

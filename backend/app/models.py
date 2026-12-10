@@ -864,6 +864,8 @@ class PlayerScrobbleResponse(BaseModel):
 
 class PlayerPrefetchRequest(BaseModel):
     video_ids: List[str] = Field(default_factory=list)
+    video_video_ids: List[str] = Field(default_factory=list)
+    video_quality: int = Field(default=720, ge=144, le=2160)
 
 
 class PlayerLikeRequest(BaseModel):

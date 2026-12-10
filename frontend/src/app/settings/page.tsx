@@ -1,15 +1,18 @@
 "use client";
 
 import { Suspense } from "react";
+import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
-import ConnectionsPanel from "@/components/settings/ConnectionsPanel";
-import StatsPanel from "@/components/settings/StatsPanel";
-import WrappedPanel from "@/components/settings/WrappedPanel";
-import CleanPanel from "@/components/settings/CleanPanel";
-import StudioPanel from "@/components/settings/StudioPanel";
-import SyncPanel from "@/components/settings/SyncPanel";
-import ImportPanel from "@/components/settings/ImportPanel";
-import DesktopSettingsPanel from "@/components/settings/DesktopSettingsPanel";
+
+const PanelLoading = () => <div className="h-48 rounded-xl bg-[#0F0F0F] animate-pulse" />;
+const ConnectionsPanel = dynamic(() => import("@/components/settings/ConnectionsPanel"), { loading: PanelLoading });
+const StatsPanel = dynamic(() => import("@/components/settings/StatsPanel"), { loading: PanelLoading });
+const WrappedPanel = dynamic(() => import("@/components/settings/WrappedPanel"), { loading: PanelLoading });
+const CleanPanel = dynamic(() => import("@/components/settings/CleanPanel"), { loading: PanelLoading });
+const StudioPanel = dynamic(() => import("@/components/settings/StudioPanel"), { loading: PanelLoading });
+const SyncPanel = dynamic(() => import("@/components/settings/SyncPanel"), { loading: PanelLoading });
+const ImportPanel = dynamic(() => import("@/components/settings/ImportPanel"), { loading: PanelLoading });
+const DesktopSettingsPanel = dynamic(() => import("@/components/settings/DesktopSettingsPanel"), { loading: PanelLoading });
 
 const SETTINGS_TABS = [
   { id: "connections", label: "Connections" },

@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Bookmark,
@@ -23,10 +24,11 @@ import {
 import { usePlayer } from "@/components/player/PlayerContext";
 import PlayerBar from "@/components/player/PlayerBar";
 import NowPlayingSheet from "@/components/player/NowPlayingSheet";
-import PlaylistModals from "@/components/ytm/PlaylistModals";
 import OnboardingDialog from "@/components/layout/OnboardingDialog";
 import KawarpBackdrop from "@/components/player/KawarpBackdrop";
 import { getArtworkSrc, getBrowsePlaylist, PlayerTrackItem } from "@/lib/api";
+
+const PlaylistModals = dynamic(() => import("@/components/ytm/PlaylistModals"));
 
 export default function YTMShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -48,6 +50,9 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
     accountPhotoUrl,
     openNewPlaylistModal,
     playList,
+    newPlaylistModalOpen,
+    editPlaylistTarget,
+    saveTrackTarget,
   } = usePlayer();
 
   const [railExpanded, setRailExpanded] = useState(true);
@@ -410,6 +415,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
                         alt={pl.title}
                         className="h-7 w-7 min-h-7 min-w-7 max-h-7 max-w-7 rounded object-cover"
                         loading="lazy"
+                        decoding="async"
                       />
                     ) : (
                       <div className="h-7 w-7 flex items-center justify-center rounded bg-white/5">
@@ -490,7 +496,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
 
       <NowPlayingSheet />
       {desktopUpdate && <div className="fixed bottom-24 right-5 z-[90] max-w-sm rounded-xl border border-white/15 bg-[#151515] p-4 shadow-xl"><p className="text-sm font-medium text-white">moosik {desktopUpdate.version} is available</p><p className="mt-1 text-xs text-[#aaa]">{desktopUpdate.kind} to update.</p><button onClick={() => window.moosik?.openRelease(desktopUpdate.url)} className="mt-3 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-black">Download update</button><button onClick={() => setDesktopUpdate(null)} className="ml-2 rounded-full px-3 py-1.5 text-xs text-[#aaa]">Later</button></div>}
-      <PlaylistModals />
+      {(newPlaylistModalOpen || editPlaylistTarget || saveTrackTarget) && <PlaylistModals />}
       <OnboardingDialog />
       <PlayerBar />
     </div>

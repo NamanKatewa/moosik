@@ -315,16 +315,19 @@ async def close_player_http_client() -> None:
     _STREAM_HTTP_CLIENT = None
 
 
-async def _prefetch_worker(video_ids: List[str]):
-    await asyncio.gather(*(resolve_stream_info(vid) for vid in video_ids[:3]), return_exceptions=True)
+async def _prefetch_worker(video_ids: List[str], video_video_ids: List[str], quality: int):
+    tasks = [resolve_stream_info(vid) for vid in video_ids[:3]]
+    tasks.extend(resolve_video_info(vid, quality=quality) for vid in video_video_ids[:3])
+    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 @router.post("/prefetch")
 async def player_prefetch(req: PlayerPrefetchRequest, background_tasks: BackgroundTasks):
-    clean_ids = [v.strip() for v in req.video_ids if v and v.strip()]
-    if clean_ids:
-        background_tasks.add_task(_prefetch_worker, clean_ids)
-    return {"queued": len(clean_ids[:3])}
+    clean_ids = list(dict.fromkeys(v.strip() for v in req.video_ids if v and v.strip()))
+    clean_video_ids = list(dict.fromkeys(v.strip() for v in req.video_video_ids if v and v.strip()))
+    if clean_ids or clean_video_ids:
+        background_tasks.add_task(_prefetch_worker, clean_ids, clean_video_ids, req.video_quality)
+    return {"queued": min(len(clean_ids), 3) + min(len(clean_video_ids), 3)}
 
 
 async def _proxy_range_stream(
@@ -343,6 +346,11 @@ async def _proxy_range_stream(
     async def open_upstream(force_refresh: bool = False):
         info = await resolver(force_refresh=force_refresh)
         upstream_headers = dict(info.get("headers") or {})
+        # Range offsets and Content-Length must refer to the same uncompressed bytes.
+        for header in list(upstream_headers):
+            if header.lower() == "accept-encoding":
+                del upstream_headers[header]
+        upstream_headers["Accept-Encoding"] = "identity"
         if range_header:
             upstream_headers["Range"] = range_header
 
@@ -385,7 +393,7 @@ async def _proxy_range_stream(
 
     async def stream_body():
         try:
-            async for chunk in upstream_resp.aiter_bytes(chunk_size=131072):
+            async for chunk in upstream_resp.aiter_bytes(chunk_size=65536):
                 yield chunk
         finally:
             await upstream_resp.aclose()

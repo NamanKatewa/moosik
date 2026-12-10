@@ -33,7 +33,8 @@ export default function LibraryPage() {
         setLoading(false);
         if (res.is_authenticated) {
           try {
-            const likedRes = await getLikedSongs(100);
+            // Share the player startup request and show the same liked track window.
+            const likedRes = (await getLikedSongs(500)).slice(0, 100);
             if (!cancelled) setLiked(likedRes);
           } catch {}
         }

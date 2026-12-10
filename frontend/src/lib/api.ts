@@ -1129,6 +1129,7 @@ const _browsePlaylistCache = new Map<string, TimedEntry<YTMPlaylistDetail>>();
 const _browseAlbumCache = new Map<string, TimedEntry<PlayerAlbumDetail>>();
 const _browseArtistCache = new Map<string, TimedEntry<PlayerArtistDetail>>();
 const _relatedCache = new Map<string, TimedEntry<PlayerRelatedResponse>>();
+const _likedSongsCache = new Map<string, TimedEntry<PlayerTrackItem[]>>();
 const _lyricsCache = new Map<string, TimedEntry<PlayerLyricsResponse>>();
 const _animatedArtworkCache = new Map<string, TimedEntry<PlayerAnimatedArtworkResponse>>();
 const _musicVideoCache = new Map<string, TimedEntry<PlayerMusicVideoResponse>>();
@@ -1369,7 +1370,13 @@ export async function getBrowseArtist(channelId: string): Promise<PlayerArtistDe
 }
 
 export async function getLikedSongs(limit: number = 100): Promise<PlayerTrackItem[]> {
-  return fetchJson<PlayerTrackItem[]>(`/api/player/liked?limit=${limit}`);
+  return cachedGet(
+    _likedSongsCache,
+    `liked:${limit}`,
+    30_000,
+    3,
+    () => fetchJson<PlayerTrackItem[]>(`/api/player/liked?limit=${limit}`)
+  );
 }
 
 export async function getTrackLikeStatus(
@@ -1380,13 +1387,21 @@ export async function getTrackLikeStatus(
   );
 }
 
-export async function prefetchPlayerStreams(videoIds: string[]): Promise<void> {
-  if (!videoIds.length) return;
+export async function prefetchPlayerStreams(
+  videoIds: string[],
+  video?: { videoIds?: string[]; quality?: number }
+): Promise<void> {
+  const videoIdsToPrefetch = video?.videoIds || [];
+  if (!videoIds.length && !videoIdsToPrefetch.length) return;
   try {
     await fetchJson("/api/player/prefetch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ video_ids: videoIds }),
+      body: JSON.stringify({
+        video_ids: videoIds,
+        video_video_ids: videoIdsToPrefetch,
+        video_quality: video?.quality || 720,
+      }),
     });
   } catch {
     // Non-critical prefetch
@@ -1417,6 +1432,7 @@ export async function ratePlayerTrack(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ video_id: videoId, rating }),
   });
+  _likedSongsCache.clear();
   _browsePlaylistCache.delete("playlist:LM");
 }
 
