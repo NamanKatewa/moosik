@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import logging
 import os
+import time
 from collections import OrderedDict
 from pathlib import Path
 from typing import Dict, Iterable, Optional, Tuple
@@ -14,28 +15,36 @@ from ..config import ARTWORK_CACHE_DIR
 logger = logging.getLogger("moosik.artwork_cache")
 
 MAX_MEMORY_ITEMS = 256
+MAX_MEMORY_BYTES = 48 * 1024 * 1024  # 48 MB RAM budget
 MAX_DISK_FILES = 2500
 MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB safety cap
+PRUNE_WRITE_INTERVAL = 50
+PRUNE_MIN_SECONDS = 60.0
 
 _EXT_TO_MIME = {
+    ".webp": "image/webp",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
     ".png": "image/png",
-    ".webp": "image/webp",
     ".gif": "image/gif",
 }
 _MIME_TO_EXT = {
+    "image/webp": ".webp",
     "image/jpeg": ".jpg",
     "image/jpg": ".jpg",
     "image/png": ".png",
-    "image/webp": ".webp",
     "image/gif": ".gif",
 }
 
 _MEMORY_CACHE: "OrderedDict[str, Tuple[bytes, str]]" = OrderedDict()
+_MEMORY_BYTES = 0
+_DISK_INDEX: "OrderedDict[str, Tuple[Path, str]]" = OrderedDict()
 _IN_FLIGHT: Dict[str, asyncio.Task[Tuple[bytes, str]]] = {}
 _FETCH_SEMAPHORE: Optional[asyncio.Semaphore] = None
 _HTTP_CLIENT: Optional[httpx.AsyncClient] = None
+_WRITES_SINCE_PRUNE = 0
+_LAST_PRUNE_TS = 0.0
+_PRUNE_IN_FLIGHT = False
 
 
 def is_allowed_artwork_url(url: str) -> bool:
@@ -83,13 +92,28 @@ def _ensure_cache_dir() -> Path:
     return ARTWORK_CACHE_DIR
 
 
+def _remember_disk_entry(key: str, path: Path, mime: str) -> None:
+    _DISK_INDEX[key] = (path, mime)
+    _DISK_INDEX.move_to_end(key)
+    while len(_DISK_INDEX) > MAX_DISK_FILES:
+        _DISK_INDEX.popitem(last=False)
+
+
 def _find_disk_entry(key: str) -> Optional[Tuple[Path, str]]:
+    indexed = _DISK_INDEX.get(key)
+    if indexed is not None:
+        if indexed[0].is_file():
+            _DISK_INDEX.move_to_end(key)
+            return indexed
+        _DISK_INDEX.pop(key, None)
+
     cache_dir = ARTWORK_CACHE_DIR
     if not cache_dir.exists():
         return None
     for ext, mime in _EXT_TO_MIME.items():
         path = cache_dir / f"{key}{ext}"
         if path.is_file():
+            _remember_disk_entry(key, path, mime)
             return path, mime
     return None
 
@@ -104,25 +128,63 @@ def has_cached_artwork(url: str) -> bool:
 
 
 def _put_memory(key: str, data: bytes, mime: str) -> None:
-    if len(data) > 512 * 1024:
+    global _MEMORY_BYTES
+    size = len(data)
+    if size > 1536 * 1024:
         return
+
+    existing = _MEMORY_CACHE.pop(key, None)
+    if existing is not None:
+        _MEMORY_BYTES -= len(existing[0])
+
     _MEMORY_CACHE[key] = (data, mime)
-    _MEMORY_CACHE.move_to_end(key)
-    while len(_MEMORY_CACHE) > MAX_MEMORY_ITEMS:
-        _MEMORY_CACHE.popitem(last=False)
+    _MEMORY_BYTES += size
+    while len(_MEMORY_CACHE) > MAX_MEMORY_ITEMS or _MEMORY_BYTES > MAX_MEMORY_BYTES:
+        _, (evicted_data, _) = _MEMORY_CACHE.popitem(last=False)
+        _MEMORY_BYTES -= len(evicted_data)
 
 
 def _prune_disk_if_needed(cache_dir: Path) -> None:
+    global _PRUNE_IN_FLIGHT
     try:
-        files = [p for p in cache_dir.iterdir() if p.is_file() and not p.name.endswith(".tmp")]
-        if len(files) <= MAX_DISK_FILES:
+        entries = []
+        with os.scandir(cache_dir) as it:
+            for entry in it:
+                if entry.name.endswith(".tmp"):
+                    continue
+                if entry.is_file(follow_symlinks=False):
+                    try:
+                        entries.append((entry.stat(follow_symlinks=False).st_mtime, entry.path))
+                    except OSError:
+                        pass
+        if len(entries) <= MAX_DISK_FILES:
             return
-        files.sort(key=lambda p: p.stat().st_mtime)
-        excess = len(files) - MAX_DISK_FILES + 200
-        for old in files[:excess]:
-            old.unlink(missing_ok=True)
+        entries.sort(key=lambda item: item[0])
+        excess = len(entries) - MAX_DISK_FILES + 200
+        for _, old_path in entries[:excess]:
+            try:
+                os.unlink(old_path)
+            except OSError:
+                pass
     except Exception as e:
         logger.debug(f"Artwork disk prune skipped: {e}")
+    finally:
+        _PRUNE_IN_FLIGHT = False
+
+
+def _maybe_schedule_prune(cache_dir: Path) -> None:
+    global _WRITES_SINCE_PRUNE, _LAST_PRUNE_TS, _PRUNE_IN_FLIGHT
+    _WRITES_SINCE_PRUNE += 1
+    now = time.time()
+    if (
+        not _PRUNE_IN_FLIGHT
+        and _WRITES_SINCE_PRUNE >= PRUNE_WRITE_INTERVAL
+        and (now - _LAST_PRUNE_TS) >= PRUNE_MIN_SECONDS
+    ):
+        _WRITES_SINCE_PRUNE = 0
+        _LAST_PRUNE_TS = now
+        _PRUNE_IN_FLIGHT = True
+        asyncio.create_task(asyncio.to_thread(_prune_disk_if_needed, cache_dir))
 
 
 def _get_http_client() -> httpx.AsyncClient:
@@ -185,7 +247,8 @@ async def _download_and_store(url: str, key: str) -> Tuple[bytes, str]:
                 tmp = cache_dir / f"{key}{ext}.tmp"
                 await asyncio.to_thread(tmp.write_bytes, data)
                 await asyncio.to_thread(os.replace, tmp, target)
-                asyncio.create_task(asyncio.to_thread(_prune_disk_if_needed, cache_dir))
+                _remember_disk_entry(key, target, mime)
+                _maybe_schedule_prune(cache_dir)
 
                 _put_memory(key, data, mime)
                 return data, mime
@@ -210,7 +273,7 @@ async def get_cached_artwork(url: str) -> Tuple[bytes, str]:
         _MEMORY_CACHE.move_to_end(key)
         return mem
 
-    disk = _find_disk_entry(key)
+    disk = await asyncio.to_thread(_find_disk_entry, key)
     if disk is not None:
         path, mime = disk
         data = await asyncio.to_thread(path.read_bytes)

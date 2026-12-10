@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ChevronRight, Music2, Play } from "lucide-react";
+import { ChevronRight, Music2, Play, RotateCw } from "lucide-react";
 import { getArtworkSrc, getPlayerHome, PlayerHomeResponse } from "@/lib/api";
 import { usePlayer } from "@/components/player/PlayerContext";
 import { YTMShelfCard } from "@/components/ytm/YTMItems";
@@ -15,26 +15,104 @@ const QUICK_MOODS = [
   { label: "Commute", query: "feel good driving mix" },
 ];
 
+function hasHomeContent(res: PlayerHomeResponse | null | undefined): boolean {
+  if (!res) return false;
+  return (
+    res.quick_picks.length > 0 ||
+    res.library_playlists.length > 0 ||
+    res.shelves.length > 0
+  );
+}
+
 export default function HomePage() {
   const { playTrack, playList, currentTrack, isPlaying } = usePlayer();
   const [data, setData] = useState<PlayerHomeResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [refreshingPicks, setRefreshingPicks] = useState(false);
   const [activeMood, setActiveMood] = useState("All");
+  const [retryNonce, setRetryNonce] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    getPlayerHome()
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    setLoadError(false);
+
+    const loadFull = async (hadFastContent: boolean) => {
+      try {
+        const full = await getPlayerHome();
+        if (cancelled) return;
+        setData((prev) =>
+          prev && prev.quick_picks.length > 0 && full.quick_picks.length === 0
+            ? { ...full, quick_picks: prev.quick_picks }
+            : full
+        );
+        setLoading(false);
+        setLoadError(false);
+
+        if (!hasHomeContent(full) && !hadFastContent) {
+          retryTimer = setTimeout(() => {
+            if (!cancelled) {
+              getPlayerHome({ forceRefresh: true })
+                .then((later) => {
+                  if (!cancelled && hasHomeContent(later)) {
+                    setData(later);
+                  }
+                })
+                .catch(() => {});
+            }
+          }, 1800);
+        }
+      } catch {
+        if (cancelled) return;
+        setLoading(false);
+        if (!hadFastContent) {
+          setLoadError(true);
+          retryTimer = setTimeout(() => {
+            if (!cancelled) setRetryNonce((n) => n + 1);
+          }, 2500);
+        }
+      }
+    };
+
+    getPlayerHome({ fast: true })
       .then((res) => {
-        if (!cancelled) setData(res);
+        if (cancelled) return;
+        const hasFast = hasHomeContent(res);
+        if (hasFast) {
+          setData(res);
+          setLoading(false);
+        }
+        if (res.shelves.length === 0 || !hasFast) {
+          void loadFull(hasFast);
+        }
       })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+      .catch(() => {
+        if (!cancelled) {
+          void loadFull(false);
+        }
       });
+
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
     };
-  }, []);
+  }, [retryNonce]);
+
+  const handleRefreshQuickPicks = useCallback(async () => {
+    if (refreshingPicks) return;
+    setRefreshingPicks(true);
+    try {
+      const fresh = await getPlayerHome({ forceRefresh: true });
+      setData(fresh);
+      setLoadError(false);
+    } catch {
+      // Ignore transient refresh failure
+    } finally {
+      setRefreshingPicks(false);
+    }
+  }, [refreshingPicks]);
 
   if (loading) {
     return (
@@ -90,6 +168,32 @@ export default function HomePage() {
         )}
       </div>
 
+      {!hasHomeContent(data) && (
+        <div className="rounded-xl bg-[#0F0F0F] border border-white/10 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 className="text-base font-semibold text-white">
+              {loadError ? "Waiting for moosik backend..." : "No home recommendations yet"}
+            </h2>
+            <p className="text-sm text-[#AAAAAA] mt-1">
+              {loadError
+                ? "The local server is still starting up. This page retries automatically."
+                : "Play a track or import history in Settings to populate Quick picks and shelves."}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true);
+              setRetryNonce((n) => n + 1);
+            }}
+            className="inline-flex items-center gap-2 self-start sm:self-auto shrink-0 rounded-full bg-white text-[#030303] px-4 py-2 text-xs font-semibold hover:bg-white/90 transition-colors"
+          >
+            <RotateCw className="h-3.5 w-3.5" />
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Quick Picks (from local moosik listening history) */}
       {data && data.quick_picks.length > 0 && (
         <section className="space-y-4">
@@ -97,12 +201,24 @@ export default function HomePage() {
             <h1 className="text-2xl font-bold tracking-tight text-white">
               Quick picks
             </h1>
-            <button
-              onClick={() => playList(data.quick_picks, 0)}
-              className="rounded-full border border-white/20 hover:bg-white/10 px-4 py-1.5 text-xs font-medium text-white transition-colors"
-            >
-              Play all
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleRefreshQuickPicks}
+                disabled={refreshingPicks}
+                aria-label="Refresh quick picks"
+                title="Refresh quick picks"
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 hover:bg-white/10 px-3 py-1.5 text-xs font-medium text-[#CCCCCC] hover:text-white transition-colors disabled:opacity-50"
+              >
+                <RotateCw className={`h-3.5 w-3.5 ${refreshingPicks ? "animate-spin" : ""}`} />
+                Refresh
+              </button>
+              <button
+                onClick={() => playList(data.quick_picks, 0)}
+                className="rounded-full border border-white/20 hover:bg-white/10 px-4 py-1.5 text-xs font-medium text-white transition-colors"
+              >
+                Play all
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-6 gap-y-1">

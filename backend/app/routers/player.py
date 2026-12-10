@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import (
     PlayerAlbumDetail,
+    PlayerAnimatedArtworkResponse,
     PlayerArtistDetail,
     PlayerExploreResponse,
     PlayerHomeResponse,
@@ -17,6 +18,7 @@ from ..models import (
     PlayerLyricsResponse,
     PlayerLyricsTranslateRequest,
     PlayerLyricsTranslateResponse,
+    PlayerMusicVideoResponse,
     PlayerPrefetchRequest,
     PlayerRelatedResponse,
     PlayerScrobbleRequest,
@@ -27,6 +29,7 @@ from ..models import (
     PlayerWatchResponse,
     YTMPlaylistDetail,
 )
+from ..services.animated_artwork import get_animated_artwork_for_track
 from ..services.artwork_cache import get_cached_artwork, prewarm_artwork_urls
 from ..services.lyrics_service import get_rich_lyrics_for_video, translate_lyrics_lines
 from ..services.ytm_client import YTMService
@@ -39,14 +42,17 @@ from ..services.ytm_player import (
     get_liked_tracks,
     get_mood_playlists,
     get_song_related_sections,
+    get_track_like_status,
     get_watch_queue,
     invalidate_stream_cache,
     invalidate_video_cache,
     record_live_play,
+    resolve_official_music_video,
     resolve_stream_info,
     resolve_track_for_playback,
     resolve_video_info,
     search_music,
+    update_cached_track_rating,
 )
 
 router = APIRouter(prefix="/api/player", tags=["player"])
@@ -71,15 +77,62 @@ async def player_artwork(url: str = Query(..., min_length=8)):
     )
 
 
-@router.get("/home", response_model=PlayerHomeResponse)
-def player_home(background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+@router.get("/animated-artwork/{video_id}", response_model=PlayerAnimatedArtworkResponse)
+async def player_animated_artwork(
+    video_id: str,
+    title: str = Query(..., min_length=1),
+    artist: str = Query(..., min_length=1),
+    album: Optional[str] = Query(None),
+    duration: Optional[int] = Query(None),
+):
+    """Fetch looping animated album artwork (Apple Music) or Spotify Canvas via artwork.boidu.dev."""
     try:
-        home = get_home_feed(db)
+        return await get_animated_artwork_for_track(
+            video_id=video_id,
+            title=title,
+            artist=artist,
+            album=album,
+            duration_seconds=duration,
+        )
+    except Exception as e:
+        logger.debug(f"Animated artwork lookup skipped for {video_id}: {e}")
+        return PlayerAnimatedArtworkResponse(video_id=video_id, source="none")
+
+
+@router.get("/music-video/{video_id}", response_model=PlayerMusicVideoResponse)
+async def player_music_video(
+    video_id: str,
+    title: Optional[str] = Query(None),
+    artist: Optional[str] = Query(None),
+    duration: Optional[int] = Query(None),
+):
+    """Resolve an official MUSIC_VIDEO_TYPE_OMV counterpart for a track, returning available=False when absent."""
+    try:
+        return await resolve_official_music_video(
+            video_id=video_id,
+            title=title,
+            artist=artist,
+            duration_seconds=duration,
+        )
+    except Exception as e:
+        logger.debug(f"Music video lookup skipped for {video_id}: {e}")
+        return PlayerMusicVideoResponse(video_id=video_id, available=False)
+
+
+@router.get("/home", response_model=PlayerHomeResponse)
+def player_home(
+    background_tasks: BackgroundTasks,
+    fast: bool = Query(False),
+    db: Session = Depends(get_db),
+):
+    try:
+        home = get_home_feed(db, fast=fast)
         urls = [t.artwork_url for t in home.quick_picks[:12]]
         urls.extend(p.thumbnail_url for p in home.library_playlists[:12])
         for s in home.shelves[:3]:
             urls.extend(it.artwork_url for it in s.items[:6])
-        background_tasks.add_task(prewarm_artwork_urls, urls, 36)
+        if urls:
+            background_tasks.add_task(prewarm_artwork_urls, urls, 36)
         return home
     except Exception as e:
         logger.error(f"Error building player home feed: {e}")
@@ -225,7 +278,7 @@ def player_artist_detail(channel_id: str):
 
 
 @router.get("/liked", response_model=List[PlayerTrackItem])
-def player_liked_songs(limit: int = Query(100, ge=1, le=500)):
+def player_liked_songs(limit: int = Query(100, ge=1, le=1000)):
     try:
         return get_liked_tracks(limit=limit)
     except Exception as e:
@@ -233,12 +286,37 @@ def player_liked_songs(limit: int = Query(100, ge=1, le=500)):
         raise HTTPException(status_code=401, detail=str(e))
 
 
+@router.get("/rating/{video_id}")
+def player_track_rating(video_id: str):
+    return {"video_id": video_id, "like_status": get_track_like_status(video_id)}
+
+
+_STREAM_HTTP_CLIENT: Optional[httpx.AsyncClient] = None
+
+
+def _get_stream_http_client():
+    """Reuse a keep-alive pool for Google CDN range requests unless httpx.AsyncClient is monkeypatched."""
+    global _STREAM_HTTP_CLIENT
+    if not isinstance(httpx.AsyncClient, type):
+        return httpx.AsyncClient(follow_redirects=True, timeout=httpx.Timeout(20.0, read=60.0)), True
+    if _STREAM_HTTP_CLIENT is None or _STREAM_HTTP_CLIENT.is_closed:
+        _STREAM_HTTP_CLIENT = httpx.AsyncClient(
+            limits=httpx.Limits(max_connections=48, max_keepalive_connections=32),
+            timeout=httpx.Timeout(20.0, connect=6.0, read=60.0),
+            follow_redirects=True,
+        )
+    return _STREAM_HTTP_CLIENT, False
+
+
+async def close_player_http_client() -> None:
+    global _STREAM_HTTP_CLIENT
+    if _STREAM_HTTP_CLIENT is not None and not _STREAM_HTTP_CLIENT.is_closed:
+        await _STREAM_HTTP_CLIENT.aclose()
+    _STREAM_HTTP_CLIENT = None
+
+
 async def _prefetch_worker(video_ids: List[str]):
-    for vid in video_ids[:3]:
-        try:
-            await resolve_stream_info(vid)
-        except Exception as e:
-            logger.debug(f"Prefetch skipped for {vid}: {e}")
+    await asyncio.gather(*(resolve_stream_info(vid) for vid in video_ids[:3]), return_exceptions=True)
 
 
 @router.post("/prefetch")
@@ -268,18 +346,19 @@ async def _proxy_range_stream(
         if range_header:
             upstream_headers["Range"] = range_header
 
-        client = httpx.AsyncClient(follow_redirects=True, timeout=httpx.Timeout(20.0, read=60.0))
+        client, should_close = _get_stream_http_client()
         req = client.build_request("GET", info["url"], headers=upstream_headers)
         resp = await client.send(req, stream=True)
-        return client, resp, info
+        return client, should_close, resp, info
 
     try:
-        client, upstream_resp, info = await open_upstream(force_refresh=False)
+        client, should_close, upstream_resp, info = await open_upstream(force_refresh=False)
         if upstream_resp.status_code in (403, 410):
             await upstream_resp.aclose()
-            await client.aclose()
+            if should_close:
+                await client.aclose()
             invalidator()
-            client, upstream_resp, info = await open_upstream(force_refresh=True)
+            client, should_close, upstream_resp, info = await open_upstream(force_refresh=True)
     except Exception as e:
         logger.error(f"{kind_label} resolution failed for {video_id}: {e}")
         raise HTTPException(status_code=502, detail=f"{kind_label} extraction failed: {e}")
@@ -287,7 +366,8 @@ async def _proxy_range_stream(
     if upstream_resp.status_code >= 400:
         status = upstream_resp.status_code
         await upstream_resp.aclose()
-        await client.aclose()
+        if should_close:
+            await client.aclose()
         raise HTTPException(status_code=502, detail=f"Upstream {kind_label.lower()} error ({status})")
 
     response_headers = {
@@ -305,11 +385,12 @@ async def _proxy_range_stream(
 
     async def stream_body():
         try:
-            async for chunk in upstream_resp.aiter_bytes(chunk_size=65536):
+            async for chunk in upstream_resp.aiter_bytes(chunk_size=131072):
                 yield chunk
         finally:
             await upstream_resp.aclose()
-            await client.aclose()
+            if should_close:
+                await client.aclose()
 
     return StreamingResponse(
         stream_body(),
@@ -372,6 +453,7 @@ def player_like_track(req: PlayerLikeRequest):
         if rating not in ("LIKE", "DISLIKE", "INDIFFERENT"):
             rating = "LIKE"
         YTMService.call_authed(lambda client: client.rate_song(req.video_id, rating))
+        update_cached_track_rating(req.video_id, rating)
         return {"success": True, "video_id": req.video_id, "rating": rating}
     except RuntimeError as e:
         raise HTTPException(status_code=401, detail=str(e))

@@ -35,3 +35,73 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: #474747;
 }
+
+.lyrics-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+.lyrics-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.lyrics-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.lyrics-scroll:hover::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+@keyframes panelEnterFade {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes tabSlideFromRight {
+  from {
+    opacity: 0;
+    transform: translate3d(14px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes tabSlideFromLeft {
+  from {
+    opacity: 0;
+    transform: translate3d(-14px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-panel-enter {
+  animation: panelEnterFade 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-tab-from-right {
+  animation: tabSlideFromRight 250ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-tab-from-left {
+  animation: tabSlideFromLeft 250ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-panel-enter,
+  .animate-tab-from-right,
+  .animate-tab-from-left {
+    animation: none !important;
+  }
+}

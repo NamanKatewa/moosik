@@ -2,7 +2,11 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Kawarp, type KawarpRef } from "@kawarp/react";
-import { ensureAudioAnalyser, sampleAudioBands } from "@/lib/audioAnalyser";
+import {
+  createAudioBandsScratch,
+  ensureAudioAnalyser,
+  sampleAudioBands,
+} from "@/lib/audioAnalyser";
 
 interface KawarpBackdropProps {
   artworkUrl?: string;
@@ -12,6 +16,38 @@ interface KawarpBackdropProps {
   active: boolean;
   isPlaying: boolean;
 }
+
+/**
+ * Tuning knobs for cover art bounce and Kawarp background reactivity.
+ * Keeps both the cover bounce and backdrop shader punchy and dynamic.
+ */
+export const VISUALIZER_TUNING = {
+  /** Cover scale ride on bass (0.024 = +2.4% max). */
+  coverBassScale: 0.024,
+  /** Cover scale punch on detected beat hits (0.088 = +8.8% max bounce). */
+  coverBeatScale: 0.088,
+
+  /** Steady background shader zoom baseline and high-frequency spread. */
+  backdropBaseScale: 1.06,
+  /** Background scale bounce on bass, highs, and beat hits. */
+  backdropBassScale: 0,
+  backdropHighScale: 0.24,
+  backdropBeatScale: 0,
+  /** Resting background swirl speed and reactive speed boosts. */
+  backdropBaseSpeed: 1.2,
+  backdropMidSpeed: 2.6,
+  backdropHighSpeed: 3.4,
+  backdropBeatSpeed: 6.4,
+  /** Background shader warp baseline and reactive boosts. */
+  backdropBaseWarp: 0.52,
+  backdropBassWarp: 0.28,
+  backdropHighWarp: 0.32,
+  backdropBeatWarp: 0.2,
+  /** Background saturation baseline and reactive boosts. */
+  backdropBaseSaturation: 1.45,
+  backdropEnergySaturation: 0.55,
+  backdropHighSaturation: 1.05,
+} as const;
 
 const TINT_DARK: [number, number, number] = [0.03, 0.03, 0.05];
 const VIDEO_OPTIONS = {
@@ -41,10 +77,14 @@ export default function KawarpBackdrop({
   isPlaying,
 }: KawarpBackdropProps) {
   const kawarpRef = useRef<KawarpRef>(null);
-  const pulseLayerRef = useRef<HTMLDivElement>(null);
+  const bandsScratchRef = useRef(createAudioBandsScratch());
   const [webglSupported, setWebglSupported] = useState(false);
   const [shaderErrored, setShaderErrored] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [tabVisible, setTabVisible] = useState(() =>
+    typeof document === "undefined" ? true : !document.hidden
+  );
+  const [mountWebGL, setMountWebGL] = useState(active);
 
   useEffect(() => {
     setWebglSupported(detectWebGLSupport());
@@ -57,69 +97,115 @@ export default function KawarpBackdrop({
   }, []);
 
   useEffect(() => {
-    setShaderErrored(false);
-  }, [artworkUrl]);
+    if (typeof document === "undefined") return;
+    const onVis = () => setTabVisible(!document.hidden);
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+
+  // Delay unmount by 260ms on close so the 200ms slide transition stays smooth while freeing GPU offscreen
+  useEffect(() => {
+    if (active) {
+      setMountWebGL(true);
+      return;
+    }
+    const timer = setTimeout(() => setMountWebGL(false), 260);
+    return () => clearTimeout(timer);
+  }, [active]);
+
+  useEffect(() => {
+    if (active) {
+      setShaderErrored(false);
+    }
+  }, [active, artworkUrl]);
 
   const shouldRenderKawarp =
-    webglSupported && !shaderErrored && Boolean(artworkUrl || videoElement);
-  const shouldAnimate = shouldRenderKawarp && active && isPlaying && !reducedMotion;
+    mountWebGL && webglSupported && !shaderErrored && Boolean(artworkUrl || videoElement);
+  const shouldAnimateKawarp =
+    shouldRenderKawarp && active && isPlaying && tabVisible && !reducedMotion;
+  const shouldBounceCover =
+    active && isPlaying && tabVisible && !reducedMotion && Boolean(artworkStageRef);
+  const shouldRunLoop = shouldAnimateKawarp || shouldBounceCover;
 
   // Bind Web Audio analyser on playback start (user gesture guarantees AudioContext resumes)
   useEffect(() => {
-    if (audioElement && isPlaying) {
+    if (active && audioElement && isPlaying) {
       ensureAudioAnalyser(audioElement);
     }
-  }, [audioElement, isPlaying]);
+  }, [active, audioElement, isPlaying]);
 
   useEffect(() => {
     if (!shouldRenderKawarp) return;
-    if (shouldAnimate) {
+    if (shouldAnimateKawarp) {
       kawarpRef.current?.start();
     } else {
       kawarpRef.current?.stop();
     }
-  }, [shouldRenderKawarp, shouldAnimate]);
+  }, [shouldRenderKawarp, shouldAnimateKawarp]);
 
-  // Real-time 60fps bass-reactive loop modulating Kawarp shaders, beat bloom, and cover bounce
+  // Ensure Kawarp reloads artwork cleanly when switching from Video back to Song mode
+  const prevVideoElRef = useRef<HTMLVideoElement | null>(null);
   useEffect(() => {
-    if (!shouldAnimate) {
-      if (pulseLayerRef.current) {
-        pulseLayerRef.current.style.opacity = "0";
-        pulseLayerRef.current.style.transform = "scale(1)";
-      }
+    const prev = prevVideoElRef.current;
+    prevVideoElRef.current = videoElement;
+    if (prev && !videoElement && artworkUrl && shouldRenderKawarp) {
+      kawarpRef.current
+        ?.loadImage(artworkUrl)
+        .then(() => {
+          if (shouldAnimateKawarp) {
+            kawarpRef.current?.start();
+          } else {
+            kawarpRef.current?.instance?.renderFrame();
+          }
+        })
+        .catch(() => {});
+    }
+  }, [videoElement, artworkUrl, shouldRenderKawarp, shouldAnimateKawarp]);
+
+  // Real-time 60fps loop: cover art takes the beat punch, Kawarp stays calm and atmospheric
+  useEffect(() => {
+    if (!shouldRunLoop) {
       if (artworkStageRef?.current) {
         artworkStageRef.current.style.transform = "scale(1)";
-        artworkStageRef.current.style.boxShadow = "";
       }
       return;
     }
 
     let rafId = 0;
     const step = (now: number) => {
-      const instance = kawarpRef.current?.instance;
-      const bands = sampleAudioBands(audioElement, isPlaying, now);
-      const kick = Math.min(1, bands.bass * 0.65 + bands.beat * 0.75);
+      const bands = sampleAudioBands(audioElement, isPlaying, now, bandsScratchRef.current);
 
-      if (instance) {
-        instance.animationSpeed = 1.2 + bands.mid * 2.8 + bands.beat * 6.8;
-        instance.warpIntensity = 0.52 + bands.bass * 0.42 + bands.beat * 0.28;
-        instance.scale = 1.04 + bands.bass * 0.22 + bands.beat * 0.16;
-        instance.saturation = 1.4 + bands.energy * 0.65 + bands.high * 0.45;
+      if (shouldAnimateKawarp) {
+        const instance = kawarpRef.current?.instance;
+        if (instance) {
+          instance.animationSpeed =
+            VISUALIZER_TUNING.backdropBaseSpeed +
+            bands.mid * VISUALIZER_TUNING.backdropMidSpeed +
+            bands.high * VISUALIZER_TUNING.backdropHighSpeed +
+            bands.beat * VISUALIZER_TUNING.backdropBeatSpeed;
+          instance.warpIntensity =
+            VISUALIZER_TUNING.backdropBaseWarp +
+            bands.bass * VISUALIZER_TUNING.backdropBassWarp +
+            bands.high * VISUALIZER_TUNING.backdropHighWarp +
+            bands.beat * VISUALIZER_TUNING.backdropBeatWarp;
+          instance.scale =
+            VISUALIZER_TUNING.backdropBaseScale +
+            bands.bass * VISUALIZER_TUNING.backdropBassScale +
+            bands.high * VISUALIZER_TUNING.backdropHighScale +
+            bands.beat * VISUALIZER_TUNING.backdropBeatScale;
+          instance.saturation =
+            VISUALIZER_TUNING.backdropBaseSaturation +
+            bands.energy * VISUALIZER_TUNING.backdropEnergySaturation +
+            bands.high * VISUALIZER_TUNING.backdropHighSaturation;
+        }
       }
 
-      if (pulseLayerRef.current) {
-        const pulseScale = 0.94 + kick * 0.28;
-        const pulseOpacity = Math.min(0.58, 0.08 + bands.bass * 0.22 + bands.beat * 0.34);
-        pulseLayerRef.current.style.transform = `scale(${pulseScale.toFixed(3)})`;
-        pulseLayerRef.current.style.opacity = pulseOpacity.toFixed(3);
-      }
-
-      if (artworkStageRef?.current) {
-        const artScale = 1 + bands.bass * 0.038 + bands.beat * 0.068;
-        const glowAlpha = Math.min(0.45, 0.14 + kick * 0.32);
-        const glowSpread = Math.round(28 + kick * 46);
+      if (shouldBounceCover && artworkStageRef?.current) {
+        const artScale =
+          1 +
+          bands.bass * VISUALIZER_TUNING.coverBassScale +
+          bands.beat * VISUALIZER_TUNING.coverBeatScale;
         artworkStageRef.current.style.transform = `scale(${artScale.toFixed(4)})`;
-        artworkStageRef.current.style.boxShadow = `0 22px ${glowSpread}px rgba(0, 0, 0, 0.68), 0 0 ${glowSpread}px rgba(255, 255, 255, ${glowAlpha.toFixed(3)})`;
       }
 
       rafId = requestAnimationFrame(step);
@@ -127,13 +213,15 @@ export default function KawarpBackdrop({
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [shouldAnimate, audioElement, isPlaying, artworkStageRef]);
+  }, [shouldRunLoop, shouldAnimateKawarp, shouldBounceCover, audioElement, isPlaying, artworkStageRef]);
 
   const handleLoad = useCallback(() => {
-    if (!shouldAnimate) {
+    if (shouldAnimateKawarp) {
+      kawarpRef.current?.start();
+    } else {
       kawarpRef.current?.instance?.renderFrame();
     }
-  }, [shouldAnimate]);
+  }, [shouldAnimateKawarp]);
 
   const handleError = useCallback(() => {
     if (!videoElement) {
@@ -159,19 +247,20 @@ export default function KawarpBackdrop({
           video={videoElement}
           videoOptions={VIDEO_OPTIONS}
           autoPlay={false}
-          warpIntensity={0.62}
-          blurPasses={5}
-          animationSpeed={1.25}
+          warpIntensity={VISUALIZER_TUNING.backdropBaseWarp}
+          blurPasses={6}
+          animationSpeed={VISUALIZER_TUNING.backdropBaseSpeed}
           transitionDuration={950}
-          saturation={1.45}
+          saturation={VISUALIZER_TUNING.backdropBaseSaturation}
           tintColor={TINT_DARK}
           tintIntensity={0.08}
-          scale={1.06}
+          scale={VISUALIZER_TUNING.backdropBaseScale}
           onLoad={handleLoad}
           onError={handleError}
           className="h-full w-full"
         />
       ) : (
+        mountWebGL &&
         artworkUrl && (
           <img
             src={artworkUrl}
@@ -181,21 +270,8 @@ export default function KawarpBackdrop({
         )
       )}
 
-      {/* Kick-reactive radial bloom centered behind artwork stage */}
-      <div
-        ref={pulseLayerRef}
-        className="absolute inset-0 transition-none"
-        style={{
-          opacity: 0,
-          background:
-            "radial-gradient(circle at 30% 48%, rgba(255,255,255,0.30) 0%, rgba(255,255,255,0.09) 34%, transparent 68%)",
-          mixBlendMode: "overlay",
-          willChange: "transform, opacity",
-        }}
-      />
-
-      {/* Balanced contrast scrim keeping lyrics crisp while letting bass pulse show through */}
-      <div className="absolute inset-0 bg-gradient-to-b from-[#030303]/30 via-[#030303]/40 to-[#030303]/82" />
+      {/* Balanced contrast scrim keeping lyrics, navbar, and bottom controls crisp */}
+      <div className="absolute inset-0 bg-gradient-to-b from-[#030303]/30 via-[#030303]/25 to-[#030303]/[0.46]" />
     </div>
   );
 }

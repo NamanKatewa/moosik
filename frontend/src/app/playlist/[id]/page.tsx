@@ -149,6 +149,9 @@ export default function PlaylistDetailPage() {
       : undefined,
     artwork_url: t.thumbnail_url,
     is_explicit: t.is_explicit,
+    like_status:
+      (t as { like_status?: string | null }).like_status ??
+      (playlistId === "LM" ? "LIKE" : null),
   }));
 
   return (

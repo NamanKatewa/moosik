@@ -19,13 +19,62 @@ import {
   X,
 } from "lucide-react";
 import { getArtworkSrc } from "@/lib/api";
-import { usePlayer } from "./PlayerContext";
+import { usePlayer, usePlayerProgress } from "./PlayerContext";
 
 function formatSec(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return "0:00";
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
   return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function PlayerSeekBar({
+  onSeek,
+  translucent,
+}: {
+  onSeek: (sec: number) => void;
+  translucent: boolean;
+}) {
+  const { progress, duration } = usePlayerProgress();
+  const pct = duration > 0 ? Math.min(100, (progress / duration) * 100) : 0;
+
+  return (
+    <div className="group absolute -top-[3px] inset-x-0 h-[6px] cursor-pointer flex items-center">
+      <div
+        className={`w-full h-[2px] group-hover:h-[4px] transition-all relative overflow-hidden ${
+          translucent ? "bg-white/25" : "bg-white/15"
+        }`}
+      >
+        <div
+          style={{ width: `${pct}%` }}
+          className="h-full bg-[#FF0000]"
+        />
+      </div>
+      <input
+        type="range"
+        min={0}
+        max={duration || 100}
+        step={0.5}
+        value={progress}
+        onChange={(e) => onSeek(Number(e.target.value))}
+        aria-label="Seek track position"
+        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+      />
+    </div>
+  );
+}
+
+function PlayerTimeDisplay({ translucent }: { translucent: boolean }) {
+  const { progress, duration } = usePlayerProgress();
+  return (
+    <span
+      className={`hidden md:inline-block text-xs tabular-nums ml-1 ${
+        translucent ? "text-white/80" : "text-[#AAAAAA]"
+      }`}
+    >
+      {formatSec(progress)} / {formatSec(duration)}
+    </span>
+  );
 }
 
 export default function PlayerBar() {
@@ -35,15 +84,13 @@ export default function PlayerBar() {
     isBuffering,
     videoBuffering,
     resolvingQuery,
-    progress,
-    duration,
     volume,
     isMuted,
     shuffle,
     repeatMode,
-    playMode,
     nowPlayingOpen,
     likedIds,
+    dislikedIds,
     playbackError,
     togglePlay,
     nextTrack,
@@ -53,9 +100,9 @@ export default function PlayerBar() {
     toggleMute,
     toggleShuffle,
     cycleRepeat,
-    setPlayMode,
     setNowPlayingOpen,
     toggleLike,
+    toggleDislike,
     closePlayer,
   } = usePlayer();
 
@@ -72,30 +119,21 @@ export default function PlayerBar() {
 
   if (!currentTrack) return null;
 
-  const pct = duration > 0 ? Math.min(100, (progress / duration) * 100) : 0;
   const isLiked = likedIds.has(currentTrack.video_id);
+  const isDisliked = dislikedIds.has(currentTrack.video_id);
+  const fullVisualizer = nowPlayingOpen;
+  const subtleText = fullVisualizer ? "text-white/75" : "text-[#AAAAAA]";
 
   return (
-    <div className="fixed bottom-0 inset-x-0 z-50 h-[72px] bg-[#212121] border-t border-white/10 select-none">
+    <div
+      className={`fixed bottom-0 inset-x-0 z-50 h-[72px] select-none transition-colors duration-200 ${
+        fullVisualizer
+          ? "bg-[#030303]/[0.42] backdrop-blur-md border-t border-white/15 shadow-[0_-4px_24px_rgba(0,0,0,0.28)]"
+          : "bg-[#212121] border-t border-white/10"
+      }`}
+    >
       {/* Top-edge full-width seek bar */}
-      <div className="group absolute -top-[3px] inset-x-0 h-[6px] cursor-pointer flex items-center">
-        <div className="w-full h-[2px] group-hover:h-[4px] bg-white/15 transition-all relative overflow-hidden">
-          <div
-            style={{ width: `${pct}%` }}
-            className="h-full bg-[#FF0000]"
-          />
-        </div>
-        <input
-          type="range"
-          min={0}
-          max={duration || 100}
-          step={0.5}
-          value={progress}
-          onChange={(e) => seek(Number(e.target.value))}
-          aria-label="Seek track position"
-          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-        />
-      </div>
+      <PlayerSeekBar onSeek={seek} translucent={fullVisualizer} />
 
       <div className="h-full px-3 sm:px-5 flex items-center justify-between gap-4">
         {/* Left: Transport controls & time */}
@@ -103,7 +141,7 @@ export default function PlayerBar() {
           <button
             onClick={prevTrack}
             aria-label="Previous track"
-            className="p-2 text-white/80 hover:text-white transition-colors"
+            className="p-2 text-white/85 hover:text-white transition-colors"
           >
             <SkipBack className="h-5 w-5 fill-current" />
           </button>
@@ -111,7 +149,7 @@ export default function PlayerBar() {
           <button
             onClick={togglePlay}
             aria-label={isPlaying ? "Pause" : "Play"}
-            className="flex h-10 w-10 items-center justify-center rounded-full text-white hover:bg-white/10 transition-colors"
+            className="flex h-10 w-10 items-center justify-center rounded-full text-white hover:bg-white/15 transition-colors"
           >
             {isBuffering || videoBuffering ? (
               <Loader2 className="h-6 w-6 animate-spin text-white" />
@@ -125,21 +163,19 @@ export default function PlayerBar() {
           <button
             onClick={nextTrack}
             aria-label="Next track"
-            className="p-2 text-white/80 hover:text-white transition-colors"
+            className="p-2 text-white/85 hover:text-white transition-colors"
           >
             <SkipForward className="h-5 w-5 fill-current" />
           </button>
 
-          <span className="hidden md:inline-block text-xs text-[#AAAAAA] tabular-nums ml-1">
-            {formatSec(progress)} / {formatSec(duration)}
-          </span>
+          <PlayerTimeDisplay translucent={fullVisualizer} />
         </div>
 
         {/* Center: Artwork, title, artist, rating */}
         <div className="flex items-center gap-3 min-w-0 max-w-xl flex-1 justify-center">
           <button
             onClick={() => setNowPlayingOpen(!nowPlayingOpen)}
-            className="h-11 w-11 shrink-0 rounded overflow-hidden bg-[#121212]"
+            className="h-11 w-11 shrink-0 rounded overflow-hidden bg-[#121212] ring-1 ring-white/10"
             title="Toggle Now Playing"
           >
             {currentTrack.artwork_url && (
@@ -159,7 +195,7 @@ export default function PlayerBar() {
             >
               {currentTrack.title}
             </button>
-            <div className="flex items-center gap-1.5 text-xs text-[#AAAAAA] truncate">
+            <div className={`flex items-center gap-1.5 text-xs truncate ${subtleText}`}>
               {currentTrack.artist_id ? (
                 <Link
                   href={`/channel/${encodeURIComponent(currentTrack.artist_id)}`}
@@ -191,54 +227,43 @@ export default function PlayerBar() {
             )}
           </div>
 
-          <div className="hidden sm:flex items-center gap-1 shrink-0">
+          <div className="hidden sm:flex items-center gap-0.5 shrink-0">
             <button
               onClick={() => toggleLike(currentTrack.video_id)}
-              aria-label="Like track"
-              className={`p-2 rounded-full hover:bg-white/10 transition-colors ${
-                isLiked ? "text-white" : "text-[#AAAAAA] hover:text-white"
+              aria-label={isLiked ? "Remove like" : "Like track"}
+              aria-pressed={isLiked}
+              title={isLiked ? "Liked" : "Like"}
+              className={`inline-flex h-8 w-8 items-center justify-center transition-all duration-150 active:scale-90 ${
+                isLiked
+                  ? "text-white"
+                  : `${subtleText} hover:text-white`
               }`}
             >
               <ThumbsUp className={`h-4 w-4 ${isLiked ? "fill-current" : ""}`} />
             </button>
             <button
-              onClick={() => {
-                if (isLiked) toggleLike(currentTrack.video_id);
-              }}
-              aria-label="Dislike track"
-              className="p-2 rounded-full text-[#AAAAAA] hover:text-white hover:bg-white/10 transition-colors"
+              onClick={() => toggleDislike(currentTrack.video_id)}
+              aria-label={isDisliked ? "Remove dislike" : "Dislike track"}
+              aria-pressed={isDisliked}
+              title={isDisliked ? "Disliked" : "Dislike"}
+              className={`inline-flex h-8 w-8 items-center justify-center transition-all duration-150 active:scale-90 ${
+                isDisliked
+                  ? "text-white"
+                  : `${subtleText} hover:text-white`
+              }`}
             >
-              <ThumbsDown className="h-4 w-4" />
+              <ThumbsDown className={`h-4 w-4 ${isDisliked ? "fill-current" : ""}`} />
             </button>
           </div>
         </div>
 
-        {/* Right: Song/Video, Volume, Repeat, Shuffle, Expand */}
+        {/* Right: Volume, Repeat, Shuffle, Expand */}
         <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-          <div className="hidden lg:flex items-center rounded-full bg-[#121212] p-0.5 text-[11px] font-medium">
-            <button
-              onClick={() => setPlayMode("song")}
-              className={`px-2.5 py-1 rounded-full transition-colors ${
-                playMode === "song" ? "bg-[#2F2F2F] text-white" : "text-[#AAAAAA] hover:text-white"
-              }`}
-            >
-              Song
-            </button>
-            <button
-              onClick={() => setPlayMode("video")}
-              className={`px-2.5 py-1 rounded-full transition-colors ${
-                playMode === "video" ? "bg-[#2F2F2F] text-white" : "text-[#AAAAAA] hover:text-white"
-              }`}
-            >
-              Video
-            </button>
-          </div>
-
           <div className="hidden md:flex items-center gap-1.5 px-1">
             <button
               onClick={toggleMute}
               aria-label={isMuted ? "Unmute" : "Mute"}
-              className="p-1.5 text-[#AAAAAA] hover:text-white transition-colors"
+              className={`p-1.5 ${subtleText} hover:text-white transition-colors`}
             >
               {isMuted || volume === 0 ? (
                 <VolumeX className="h-4 w-4" />
@@ -261,8 +286,8 @@ export default function PlayerBar() {
           <button
             onClick={cycleRepeat}
             aria-label={`Repeat: ${repeatMode}`}
-            className={`hidden sm:inline-flex p-2 rounded-full hover:bg-white/10 transition-colors ${
-              repeatMode !== "off" ? "text-white" : "text-[#AAAAAA] hover:text-white"
+            className={`hidden sm:inline-flex p-2 rounded-full hover:bg-white/15 transition-colors ${
+              repeatMode !== "off" ? "text-white" : `${subtleText} hover:text-white`
             }`}
             title={`Repeat (${repeatMode})`}
           >
@@ -276,8 +301,8 @@ export default function PlayerBar() {
           <button
             onClick={toggleShuffle}
             aria-label="Toggle shuffle"
-            className={`hidden sm:inline-flex p-2 rounded-full hover:bg-white/10 transition-colors ${
-              shuffle ? "text-white" : "text-[#AAAAAA] hover:text-white"
+            className={`hidden sm:inline-flex p-2 rounded-full hover:bg-white/15 transition-colors ${
+              shuffle ? "text-white" : `${subtleText} hover:text-white`
             }`}
             title="Shuffle"
           >
@@ -287,7 +312,7 @@ export default function PlayerBar() {
           <button
             onClick={() => setNowPlayingOpen(!nowPlayingOpen)}
             aria-label={nowPlayingOpen ? "Collapse Now Playing" : "Expand Now Playing"}
-            className="p-2 rounded-full text-white hover:bg-white/10 transition-colors"
+            className="p-2 rounded-full text-white hover:bg-white/15 transition-colors"
             title={nowPlayingOpen ? "Close player sheet" : "Open Up Next & Lyrics"}
           >
             {nowPlayingOpen ? (
@@ -300,7 +325,7 @@ export default function PlayerBar() {
           <button
             onClick={closePlayer}
             aria-label="Stop and close player"
-            className="p-1.5 rounded-full text-[#AAAAAA] hover:text-white hover:bg-white/10 transition-colors"
+            className={`p-1.5 rounded-full ${subtleText} hover:text-white hover:bg-white/15 transition-colors`}
             title="Stop playback"
           >
             <X className="h-4 w-4" />

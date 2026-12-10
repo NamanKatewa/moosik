@@ -255,6 +255,7 @@ class YTMTrackItem(BaseModel):
     thumbnail_url: Optional[str] = None
     is_explicit: bool = False
     is_available: bool = True
+    like_status: Optional[str] = None
 
 
 class YTMPlaylistDetail(BaseModel):
@@ -685,6 +686,7 @@ class PlayerTrackItem(BaseModel):
     artwork_url: Optional[str] = None
     is_explicit: bool = False
     play_count: Optional[int] = None
+    like_status: Optional[str] = None
     source: str = "ytm"
 
 
@@ -793,6 +795,28 @@ class PlayerLyricsTranslateResponse(BaseModel):
     detected_source_lang: Optional[str] = None
     translations: List[str] = Field(default_factory=list)
     romanizations: List[str] = Field(default_factory=list)
+
+
+class PlayerAnimatedArtworkResponse(BaseModel):
+    video_id: str
+    source: str = "none"  # "apple_music" | "spotify_canvas" | "none"
+    aspect: str = "square"  # "square" | "portrait"
+    video_url: Optional[str] = None
+    fallback_video_url: Optional[str] = None
+    hls_url: Optional[str] = None
+    static_url: Optional[str] = None
+    apple_video_url: Optional[str] = None
+    apple_fallback_url: Optional[str] = None
+    spotify_canvas_url: Optional[str] = None
+
+
+class PlayerMusicVideoResponse(BaseModel):
+    video_id: str
+    available: bool = False
+    music_video_id: Optional[str] = None
+    title: Optional[str] = None
+    artist: Optional[str] = None
+    duration_seconds: Optional[int] = None
 
 
 class PlayerAlbumDetail(BaseModel):

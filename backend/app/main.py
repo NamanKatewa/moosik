@@ -1,16 +1,30 @@
+import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.gzip import GZipMiddleware
 from .database import init_db
 from .routers import auth, ingest, player, playlists, settings, stats, studio, transfer, wrapped
+from .routers.player import close_player_http_client
+from .services.animated_artwork import close_animated_artwork_client
 from .services.artwork_cache import close_artwork_client
+from .services.lyrics_service import close_lyrics_client
+from .services.ytm_player import warm_home_feed_sync
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Initialize SQLite schema, tables and indexes on startup
     init_db()
-    yield
-    await close_artwork_client()
+    warm_task = asyncio.create_task(asyncio.to_thread(warm_home_feed_sync))
+    try:
+        yield
+    finally:
+        if not warm_task.done():
+            warm_task.cancel()
+        await close_animated_artwork_client()
+        await close_artwork_client()
+        await close_lyrics_client()
+        await close_player_http_client()
 
 app = FastAPI(
     title="moosik API",
@@ -32,6 +46,7 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["Content-Range", "Content-Length", "Accept-Ranges"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=4)
 
 # Core Telemetry & Ingestion
 app.include_router(ingest.router)

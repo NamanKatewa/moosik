@@ -1,13 +1,18 @@
 import asyncio
 import datetime
 import logging
+import math
+import random
 import re
 import threading
 import time
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional, Tuple
 
+import httpx
 import yt_dlp
-from sqlalchemy import desc, func
+from sqlalchemy import case, desc, func
 from sqlalchemy.orm import Session
 from ytmusicapi import YTMusic
 
@@ -20,6 +25,7 @@ from ..models import (
     PlayerLyricsResponse,
     PlayerMoodCategory,
     PlayerMoodItem,
+    PlayerMusicVideoResponse,
     PlayerRelatedResponse,
     PlayerRelatedSection,
     PlayerSearchResponse,
@@ -43,24 +49,46 @@ from .ytm_client import YTMService, optimize_thumb_url
 logger = logging.getLogger("moosik.ytm_player")
 
 _PUBLIC_YTM_CLIENT: Optional[YTMusic] = None
+_YTM_EXECUTOR = ThreadPoolExecutor(max_workers=6, thread_name_prefix="moosik-ytm")
 
 # Stream cache: video_id -> dict(url, headers, content_type, content_length, ext, expires_at)
-_STREAM_CACHE: Dict[str, Dict[str, Any]] = {}
+_STREAM_CACHE: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
 _STREAM_LOCKS: Dict[str, asyncio.Lock] = {}
-_VIDEO_CACHE: Dict[Tuple[str, int], Dict[str, Any]] = {}
+_VIDEO_CACHE: "OrderedDict[Tuple[str, int], Dict[str, Any]]" = OrderedDict()
 _VIDEO_LOCKS: Dict[Tuple[str, int], asyncio.Lock] = {}
+_MV_CACHE: "OrderedDict[str, Tuple[float, PlayerMusicVideoResponse]]" = OrderedDict()
+_MV_LOCKS: Dict[str, asyncio.Lock] = {}
 STREAM_CACHE_TTL_SECONDS = 5400  # 90 minutes
+MV_HIT_TTL_SECONDS = 6 * 3600
+MV_MISS_TTL_SECONDS = 30 * 60
+MAX_STREAM_CACHE_ITEMS = 256
 
 # Short-lived feed and browse caches to keep navigation snappy
 _FEED_LOCK = threading.RLock()
 _EXPLORE_CACHE: Optional[Tuple[float, str, PlayerExploreResponse]] = None
 _HOME_SHELVES_CACHE: Optional[Tuple[float, int, str, List[PlayerShelf]]] = None
-_PLAYLIST_CACHE: Dict[Tuple[str, int, int], Tuple[float, YTMPlaylistDetail]] = {}
-_ALBUM_CACHE: Dict[str, Tuple[float, PlayerAlbumDetail]] = {}
-_ARTIST_CACHE: Dict[str, Tuple[float, PlayerArtistDetail]] = {}
-_RELATED_CACHE: Dict[str, Tuple[float, PlayerRelatedResponse]] = {}
+_HOME_WARM_IN_FLIGHT = False
+_QUICK_PICKS_POOL_CACHE: Dict[int, Tuple[float, List[Tuple[PlayerTrackItem, float]]]] = {}
+_PLAYLIST_CACHE: "OrderedDict[Tuple[str, int, int], Tuple[float, YTMPlaylistDetail]]" = OrderedDict()
+_ALBUM_CACHE: "OrderedDict[str, Tuple[float, PlayerAlbumDetail]]" = OrderedDict()
+_ARTIST_CACHE: "OrderedDict[str, Tuple[float, PlayerArtistDetail]]" = OrderedDict()
+_RELATED_CACHE: "OrderedDict[str, Tuple[float, PlayerRelatedResponse]]" = OrderedDict()
+_SEARCH_CACHE: "OrderedDict[Tuple[str, str, int], Tuple[float, PlayerSearchResponse]]" = OrderedDict()
+_RATING_CACHE: "OrderedDict[Tuple[str, int], Tuple[float, Optional[str]]]" = OrderedDict()
 FEED_CACHE_TTL_SECONDS = 900  # 15 minutes
+QUICK_PICKS_CACHE_TTL_SECONDS = 300  # 5 minutes
 BROWSE_CACHE_TTL_SECONDS = 300  # 5 minutes
+RATING_CACHE_TTL_SECONDS = 300  # 5 minutes
+SEARCH_CACHE_TTL_SECONDS = 60  # 1 minute
+MAX_BROWSE_CACHE_ITEMS = 128
+MAX_SEARCH_CACHE_ITEMS = 48
+
+
+def _lru_put(cache: OrderedDict, key: Any, value: Any, max_items: int) -> None:
+    cache[key] = value
+    cache.move_to_end(key)
+    while len(cache) > max_items:
+        cache.popitem(last=False)
 
 
 def _get_ytm(require_auth: bool = False) -> YTMusic:
@@ -112,6 +140,15 @@ def _extract_artists(item: Dict[str, Any]) -> Tuple[str, Optional[str]]:
     return "Unknown Artist", None
 
 
+def _extract_like_status(raw: Dict[str, Any]) -> Optional[str]:
+    status = raw.get("likeStatus")
+    if isinstance(status, str):
+        norm = status.strip().upper()
+        if norm in ("LIKE", "DISLIKE", "INDIFFERENT"):
+            return norm
+    return None
+
+
 def _normalize_track(raw: Dict[str, Any], fallback_artwork: Optional[str] = None) -> Optional[PlayerTrackItem]:
     vid = raw.get("videoId")
     if not vid:
@@ -148,6 +185,7 @@ def _normalize_track(raw: Dict[str, Any], fallback_artwork: Optional[str] = None
         duration_text=dur_text,
         artwork_url=artwork,
         is_explicit=bool(raw.get("isExplicit", False)),
+        like_status=_extract_like_status(raw),
         source="ytm",
     )
 
@@ -213,8 +251,17 @@ def _normalize_shelf_item(raw: Dict[str, Any]) -> Optional[PlayerShelfItem]:
     )
 
 
-def get_quick_picks_from_db(db: Session, limit: int = 18) -> List[PlayerTrackItem]:
-    """Build instant Quick Picks from the user's local moosik.db listening history."""
+def invalidate_quick_picks_cache() -> None:
+    with _FEED_LOCK:
+        _QUICK_PICKS_POOL_CACHE.clear()
+
+
+def _build_quick_picks_pool(db: Session, pool_size: int = 96) -> List[Tuple[PlayerTrackItem, float]]:
+    now_dt = datetime.datetime.utcnow()
+    recent_cutoff = now_dt - datetime.timedelta(days=60)
+    recent_expr = func.sum(case((Stream.played_at >= recent_cutoff, 1), else_=0))
+    blend_score = func.count(Stream.id) + recent_expr * 2
+
     rows = (
         db.query(
             Stream.track_clean,
@@ -222,18 +269,26 @@ def get_quick_picks_from_db(db: Session, limit: int = 18) -> List[PlayerTrackIte
             func.max(Stream.video_id).label("vid"),
             func.max(Stream.duration_ms).label("dur_ms"),
             func.count(Stream.id).label("plays"),
+            recent_expr.label("recent_plays"),
+            func.max(Stream.played_at).label("last_played"),
         )
         .filter(Stream.is_qualified_play == True)
         .group_by(Stream.artist_clean, Stream.track_clean)
-        .order_by(desc("plays"))
-        .limit(limit * 3)
+        .order_by(desc(blend_score))
+        .limit(110)
         .all()
     )
+    if not rows:
+        return []
 
-    meta_map = {m.id: m for m in db.query(TrackMetadata).all()}
-    picks: List[PlayerTrackItem] = []
+    meta_keys = list({make_track_meta_key(artist, track) for track, artist, *_ in rows})
+    meta_map = {
+        m.id: m
+        for m in db.query(TrackMetadata).filter(TrackMetadata.id.in_(meta_keys)).all()
+    }
 
-    for track, artist, stream_vid, dur_ms, plays in rows:
+    pool: List[Tuple[PlayerTrackItem, float]] = []
+    for track, artist, stream_vid, dur_ms, plays, recent_plays, last_played in rows:
         meta = meta_map.get(make_track_meta_key(artist, track))
         vid = stream_vid or (meta.ytm_video_id if meta else None)
         if not vid:
@@ -241,42 +296,225 @@ def get_quick_picks_from_db(db: Session, limit: int = 18) -> List[PlayerTrackIte
         raw_artwork = meta.artwork_url if meta and meta.artwork_url else None
         artwork = optimize_thumb_url(raw_artwork, size=160) or f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"
         dur_sec = int(dur_ms / 1000) if dur_ms else None
-        picks.append(
-            PlayerTrackItem(
-                video_id=vid,
-                title=track,
-                artist=artist,
-                album=meta.album_name if meta else None,
-                duration_seconds=dur_sec,
-                duration_text=f"{dur_sec // 60}:{dur_sec % 60:02d}" if dur_sec else None,
-                artwork_url=artwork,
-                play_count=int(plays),
-                source="history",
-            )
+
+        total_plays = max(1, int(plays or 0))
+        recent_count = max(0, int(recent_plays or 0))
+        recency_boost = 0.0
+        if isinstance(last_played, datetime.datetime):
+            days_ago = max(0.0, (now_dt - last_played).total_seconds() / 86400.0)
+            recency_boost = max(0.0, 1.5 - (days_ago / 30.0))
+
+        weight = math.sqrt(total_plays) * (1.0 + recent_count * 0.45 + recency_boost)
+        item = PlayerTrackItem(
+            video_id=vid,
+            title=track,
+            artist=artist,
+            album=meta.album_name if meta else None,
+            duration_seconds=dur_sec,
+            duration_text=f"{dur_sec // 60}:{dur_sec % 60:02d}" if dur_sec else None,
+            artwork_url=artwork,
+            play_count=total_plays,
+            source="history",
         )
-        if len(picks) >= limit:
-            break
+        pool.append((item, max(0.1, weight)))
 
-    return picks
+    pool.sort(key=lambda pair: pair[1], reverse=True)
+    return pool[:pool_size]
 
 
-def get_home_feed(db: Session) -> PlayerHomeResponse:
+def _sample_quick_picks(pool: List[Tuple[PlayerTrackItem, float]], limit: int) -> List[PlayerTrackItem]:
+    if len(pool) <= limit:
+        if len(pool) <= 2:
+            return [item for item, _ in pool]
+        weighted = sorted(
+            pool,
+            key=lambda pair: random.random() ** (1.0 / max(0.25, pair[1])),
+            reverse=True,
+        )
+        return [item for item, _ in weighted[:limit]]
+
+    remaining = list(pool)
+    selected: List[PlayerTrackItem] = []
+    artist_counts: Dict[str, int] = {}
+
+    while remaining and len(selected) < limit:
+        weights: List[float] = []
+        for item, base_w in remaining:
+            artist_key = (item.artist or "").strip().lower()
+            seen = artist_counts.get(artist_key, 0)
+            diversity = 1.0 if seen == 0 else (0.35 if seen == 1 else 0.1)
+            weights.append(max(0.05, base_w * diversity))
+        chosen = random.choices(range(len(remaining)), weights=weights, k=1)[0]
+        item, _ = remaining.pop(chosen)
+        selected.append(item)
+        artist_key = (item.artist or "").strip().lower()
+        artist_counts[artist_key] = artist_counts.get(artist_key, 0) + 1
+
+    return selected
+
+
+def get_quick_picks_from_db(db: Session, limit: int = 18) -> List[PlayerTrackItem]:
+    """Build varied Quick Picks from a cached candidate pool of heavy rotation and recent tracks."""
+    bind = db.get_bind()
+    pool_key = id(bind) if bind is not None else 0
+    now = time.time()
+
+    pool: Optional[List[Tuple[PlayerTrackItem, float]]] = None
+    with _FEED_LOCK:
+        cached = _QUICK_PICKS_POOL_CACHE.get(pool_key)
+        if cached and (now - cached[0]) < QUICK_PICKS_CACHE_TTL_SECONDS:
+            pool = cached[1]
+
+    if pool is None:
+        pool = _build_quick_picks_pool(db)
+        if pool:
+            with _FEED_LOCK:
+                _QUICK_PICKS_POOL_CACHE[pool_key] = (time.time(), pool)
+
+    if not pool:
+        return []
+    return _sample_quick_picks(pool, limit)
+
+
+def _fetch_home_shelves_sync() -> List[PlayerShelf]:
+    ytm = _get_ytm(require_auth=False)
+    shelves: List[PlayerShelf] = []
+    try:
+        raw_home = ytm.get_home(limit=4)
+        for s in raw_home:
+            title = s.get("title")
+            contents = s.get("contents") or []
+            if not title or not contents:
+                continue
+            items: List[PlayerShelfItem] = []
+            for c in contents:
+                norm = _normalize_shelf_item(c)
+                if norm:
+                    items.append(norm)
+            if items:
+                shelves.append(PlayerShelf(title=title, items=items))
+    except Exception as e:
+        logger.warning(f"ytm.get_home failed: {e}")
+    return shelves
+
+
+_HOME_WARM_EVENT: Optional[threading.Event] = None
+
+
+def warm_home_feed_sync() -> None:
+    global _HOME_SHELVES_CACHE, _HOME_WARM_IN_FLIGHT, _HOME_WARM_EVENT
+    with _FEED_LOCK:
+        if _HOME_WARM_IN_FLIGHT:
+            return
+        _HOME_WARM_IN_FLIGHT = True
+        warm_event = threading.Event()
+        _HOME_WARM_EVENT = warm_event
+    try:
+        auth_status = YTMService.get_auth_status()
+        is_auth = auth_status.is_authenticated
+        auth_tag = auth_status.account_name or ("auth" if is_auth else "anon")
+        gen = YTMService._generation
+
+        has_shelves = False
+        with _FEED_LOCK:
+            now = time.time()
+            has_shelves = bool(
+                _HOME_SHELVES_CACHE
+                and (now - _HOME_SHELVES_CACHE[0]) < FEED_CACHE_TTL_SECONDS
+                and _HOME_SHELVES_CACHE[1] == gen
+                and _HOME_SHELVES_CACHE[2] == auth_tag
+            )
+
+        need_playlists = is_auth and YTMService.get_cached_library_playlists(50) is None
+        playlists_future = (
+            _YTM_EXECUTOR.submit(YTMService.get_library_playlists, 50)
+            if need_playlists
+            else None
+        )
+        shelves_future = (
+            _YTM_EXECUTOR.submit(_fetch_home_shelves_sync)
+            if not has_shelves
+            else None
+        )
+
+        if playlists_future is not None:
+            try:
+                playlists_future.result()
+            except Exception as e:
+                logger.debug(f"Background playlists warmup failed: {e}")
+
+        if shelves_future is not None:
+            shelves = shelves_future.result()
+            if shelves:
+                with _FEED_LOCK:
+                    _HOME_SHELVES_CACHE = (time.time(), gen, auth_tag, shelves)
+    except Exception as e:
+        logger.debug(f"Background home warmup failed: {e}")
+    finally:
+        warm_event.set()
+        with _FEED_LOCK:
+            _HOME_WARM_IN_FLIGHT = False
+            if _HOME_WARM_EVENT is warm_event:
+                _HOME_WARM_EVENT = None
+
+
+def get_home_feed(db: Session, fast: bool = False) -> PlayerHomeResponse:
     global _HOME_SHELVES_CACHE
+    quick_picks = get_quick_picks_from_db(db, limit=16)
+
+    if fast:
+        cached_auth = YTMService.get_cached_auth_status()
+        if cached_auth is None:
+            _YTM_EXECUTOR.submit(warm_home_feed_sync)
+            return PlayerHomeResponse(
+                is_authenticated=False,
+                account_name=None,
+                quick_picks=quick_picks,
+                library_playlists=[],
+                shelves=[],
+            )
+
+        is_auth = cached_auth.is_authenticated
+        auth_tag = cached_auth.account_name or ("auth" if is_auth else "anon")
+        gen = YTMService._generation
+
+        cached_shelves: Optional[List[PlayerShelf]] = None
+        with _FEED_LOCK:
+            now = time.time()
+            if (
+                _HOME_SHELVES_CACHE
+                and (now - _HOME_SHELVES_CACHE[0]) < FEED_CACHE_TTL_SECONDS
+                and _HOME_SHELVES_CACHE[1] == gen
+                and _HOME_SHELVES_CACHE[2] == auth_tag
+            ):
+                cached_shelves = _HOME_SHELVES_CACHE[3]
+
+        cached_playlists = (
+            (YTMService.get_cached_library_playlists(50) or []) if is_auth else []
+        )
+        missing_playlists = is_auth and YTMService.get_cached_library_playlists(50) is None
+        if cached_shelves is None or missing_playlists:
+            _YTM_EXECUTOR.submit(warm_home_feed_sync)
+
+        return PlayerHomeResponse(
+            is_authenticated=is_auth,
+            account_name=cached_auth.account_name,
+            quick_picks=quick_picks,
+            library_playlists=cached_playlists,
+            shelves=cached_shelves or [],
+        )
+
+    with _FEED_LOCK:
+        warm_event = _HOME_WARM_EVENT if _HOME_WARM_IN_FLIGHT else None
+    if warm_event is not None:
+        warm_event.wait(timeout=15.0)
+
     auth_status = YTMService.get_auth_status()
     is_auth = auth_status.is_authenticated
     auth_tag = auth_status.account_name or ("auth" if is_auth else "anon")
     gen = YTMService._generation
 
-    quick_picks = get_quick_picks_from_db(db, limit=16)
-
-    library_playlists: List[YTMPlaylistSummary] = []
-    if is_auth:
-        try:
-            library_playlists = YTMService.get_library_playlists(limit=50)
-        except Exception as e:
-            logger.warning(f"Failed to fetch library playlists for home: {e}")
-
-    shelves: List[PlayerShelf] = []
+    cached_shelves = None
     with _FEED_LOCK:
         now = time.time()
         if (
@@ -285,27 +523,32 @@ def get_home_feed(db: Session) -> PlayerHomeResponse:
             and _HOME_SHELVES_CACHE[1] == gen
             and _HOME_SHELVES_CACHE[2] == auth_tag
         ):
-            shelves = _HOME_SHELVES_CACHE[3]
-        else:
-            ytm = _get_ytm(require_auth=False)
-            try:
-                raw_home = ytm.get_home(limit=6)
-                for s in raw_home:
-                    title = s.get("title")
-                    contents = s.get("contents") or []
-                    if not title or not contents:
-                        continue
-                    items: List[PlayerShelfItem] = []
-                    for c in contents:
-                        norm = _normalize_shelf_item(c)
-                        if norm:
-                            items.append(norm)
-                    if items:
-                        shelves.append(PlayerShelf(title=title, items=items))
-            except Exception as e:
-                logger.warning(f"ytm.get_home failed: {e}")
+            cached_shelves = _HOME_SHELVES_CACHE[3]
 
-            if shelves:
+    playlists_future = (
+        _YTM_EXECUTOR.submit(YTMService.get_library_playlists, 50)
+        if is_auth
+        else None
+    )
+    shelves_future = (
+        _YTM_EXECUTOR.submit(_fetch_home_shelves_sync)
+        if cached_shelves is None
+        else None
+    )
+
+    library_playlists: List[YTMPlaylistSummary] = []
+    if playlists_future is not None:
+        try:
+            library_playlists = playlists_future.result()
+        except Exception as e:
+            logger.warning(f"Failed to fetch library playlists for home: {e}")
+
+    if cached_shelves is not None:
+        shelves = cached_shelves
+    else:
+        shelves = shelves_future.result() if shelves_future is not None else []
+        if shelves:
+            with _FEED_LOCK:
                 _HOME_SHELVES_CACHE = (time.time(), gen, auth_tag, shelves)
 
     return PlayerHomeResponse(
@@ -317,43 +560,31 @@ def get_home_feed(db: Session) -> PlayerHomeResponse:
     )
 
 
-def get_explore_feed(country: str = "IN") -> PlayerExploreResponse:
-    global _EXPLORE_CACHE
-    with _FEED_LOCK:
-        now = time.time()
-        if _EXPLORE_CACHE and (now - _EXPLORE_CACHE[0]) < FEED_CACHE_TTL_SECONDS and _EXPLORE_CACHE[1] == country:
-            return _EXPLORE_CACHE[2]
-
+def _fetch_explore_charts_sync(country: str) -> Tuple[List[PlayerTrackItem], List[PlayerTrackItem], List[PlayerShelfItem]]:
     ytm = _get_ytm(require_auth=False)
     top_songs: List[PlayerTrackItem] = []
     top_videos: List[PlayerTrackItem] = []
     top_artists: List[PlayerShelfItem] = []
-    moods: List[PlayerMoodCategory] = []
-
     try:
         charts = ytm.get_charts(country=country)
-        # Charts songs/videos/artists vary slightly across ytmusicapi versions
         videos_list = charts.get("videos")
         if isinstance(videos_list, dict):
             videos_list = videos_list.get("items", [])
         if isinstance(videos_list, list):
             for entry in videos_list[:20]:
-                # Some chart entries are playlist links, others are video tracks
                 if entry.get("videoId"):
                     t = _normalize_track(entry)
                     if t:
                         top_videos.append(t)
-                elif entry.get("playlistId"):
-                    # Fetch first chart playlist's tracks as top songs if needed
-                    if not top_songs:
-                        try:
-                            pl = ytm.get_playlist(entry["playlistId"], limit=25)
-                            for pt in pl.get("tracks", [])[:20]:
-                                t = _normalize_track(pt)
-                                if t:
-                                    top_songs.append(t)
-                        except Exception:
-                            pass
+                elif entry.get("playlistId") and not top_songs:
+                    try:
+                        pl = ytm.get_playlist(entry["playlistId"], limit=25)
+                        for pt in pl.get("tracks", [])[:20]:
+                            t = _normalize_track(pt)
+                            if t:
+                                top_songs.append(t)
+                    except Exception:
+                        pass
 
         songs_list = charts.get("songs")
         if isinstance(songs_list, dict):
@@ -374,7 +605,12 @@ def get_explore_feed(country: str = "IN") -> PlayerExploreResponse:
                     top_artists.append(norm)
     except Exception as e:
         logger.warning(f"Failed to load YTM charts: {e}")
+    return top_songs, top_videos, top_artists
 
+
+def _fetch_explore_moods_sync() -> List[PlayerMoodCategory]:
+    ytm = _get_ytm(require_auth=False)
+    moods: List[PlayerMoodCategory] = []
     try:
         raw_moods = ytm.get_mood_categories()
         if isinstance(raw_moods, dict):
@@ -390,6 +626,20 @@ def get_explore_feed(country: str = "IN") -> PlayerExploreResponse:
                     moods.append(PlayerMoodCategory(category=cat, items=mood_items))
     except Exception as e:
         logger.warning(f"Failed to load mood categories: {e}")
+    return moods
+
+
+def get_explore_feed(country: str = "IN") -> PlayerExploreResponse:
+    global _EXPLORE_CACHE
+    with _FEED_LOCK:
+        now = time.time()
+        if _EXPLORE_CACHE and (now - _EXPLORE_CACHE[0]) < FEED_CACHE_TTL_SECONDS and _EXPLORE_CACHE[1] == country:
+            return _EXPLORE_CACHE[2]
+
+    charts_future = _YTM_EXECUTOR.submit(_fetch_explore_charts_sync, country)
+    moods_future = _YTM_EXECUTOR.submit(_fetch_explore_moods_sync)
+    top_songs, top_videos, top_artists = charts_future.result()
+    moods = moods_future.result()
 
     resp = PlayerExploreResponse(
         top_songs=top_songs,
@@ -414,6 +664,13 @@ def get_mood_playlists(params: str) -> List[PlayerShelfItem]:
 
 
 def search_music(query: str, filter_type: str = "all", limit: int = 20) -> PlayerSearchResponse:
+    cache_key = (query.lower(), filter_type, limit)
+    with _FEED_LOCK:
+        cached = _SEARCH_CACHE.get(cache_key)
+        if cached and (time.time() - cached[0]) < SEARCH_CACHE_TTL_SECONDS:
+            _SEARCH_CACHE.move_to_end(cache_key)
+            return cached[1]
+
     ytm = _get_ytm(require_auth=False)
     songs: List[PlayerTrackItem] = []
     videos: List[PlayerTrackItem] = []
@@ -481,7 +738,7 @@ def search_music(query: str, filter_type: str = "all", limit: int = 20) -> Playe
             if s:
                 artists.append(s)
 
-    return PlayerSearchResponse(
+    resp = PlayerSearchResponse(
         query=query,
         filter=filter_type,
         songs=songs,
@@ -490,6 +747,9 @@ def search_music(query: str, filter_type: str = "all", limit: int = 20) -> Playe
         playlists=playlists,
         artists=artists,
     )
+    with _FEED_LOCK:
+        _lru_put(_SEARCH_CACHE, cache_key, (time.time(), resp), MAX_SEARCH_CACHE_ITEMS)
+    return resp
 
 
 def resolve_track_for_playback(db: Session, artist: str, track: str) -> Optional[PlayerTrackItem]:
@@ -569,12 +829,18 @@ def resolve_track_for_playback(db: Session, artist: str, track: str) -> Optional
 
 def get_watch_queue(video_id: str, limit: int = 25) -> PlayerWatchResponse:
     ytm = _get_ytm(require_auth=False)
+    is_authed = YTMService.get_client() is not None
+    gen = YTMService._generation
     wp = ytm.get_watch_playlist(videoId=video_id, limit=limit)
     tracks: List[PlayerTrackItem] = []
+    now = time.time()
     for raw_t in wp.get("tracks", []):
         norm = _normalize_track(raw_t)
         if norm:
             tracks.append(norm)
+            if is_authed and norm.like_status:
+                with _FEED_LOCK:
+                    _lru_put(_RATING_CACHE, (norm.video_id, gen), (now, norm.like_status), 512)
     return PlayerWatchResponse(
         video_id=video_id,
         tracks=tracks,
@@ -586,6 +852,7 @@ def get_song_related_sections(video_id: str) -> PlayerRelatedResponse:
     with _FEED_LOCK:
         cached = _RELATED_CACHE.get(video_id)
         if cached and (time.time() - cached[0]) < FEED_CACHE_TTL_SECONDS:
+            _RELATED_CACHE.move_to_end(video_id)
             return cached[1]
 
     ytm = _get_ytm(require_auth=False)
@@ -594,7 +861,7 @@ def get_song_related_sections(video_id: str) -> PlayerRelatedResponse:
     if not related_browse_id:
         resp = PlayerRelatedResponse(video_id=video_id, sections=[])
         with _FEED_LOCK:
-            _RELATED_CACHE[video_id] = (time.time(), resp)
+            _lru_put(_RELATED_CACHE, video_id, (time.time(), resp), MAX_BROWSE_CACHE_ITEMS)
         return resp
 
     raw_sections = ytm.get_song_related(related_browse_id) or []
@@ -644,7 +911,7 @@ def get_song_related_sections(video_id: str) -> PlayerRelatedResponse:
 
     resp = PlayerRelatedResponse(video_id=video_id, sections=sections)
     with _FEED_LOCK:
-        _RELATED_CACHE[video_id] = (time.time(), resp)
+        _lru_put(_RELATED_CACHE, video_id, (time.time(), resp), MAX_BROWSE_CACHE_ITEMS)
     return resp
 
 
@@ -708,6 +975,7 @@ def get_browse_playlist(playlist_id: str, limit: int = 200) -> YTMPlaylistDetail
     with _FEED_LOCK:
         cached = _PLAYLIST_CACHE.get(cache_key)
         if cached and (time.time() - cached[0]) < BROWSE_CACHE_TTL_SECONDS:
+            _PLAYLIST_CACHE.move_to_end(cache_key)
             return cached[1]
 
     ytm = _get_ytm(require_auth=False)
@@ -723,6 +991,7 @@ def get_browse_playlist(playlist_id: str, limit: int = 200) -> YTMPlaylistDetail
         album_obj = t.get("album")
         album_name = album_obj.get("name") if isinstance(album_obj, dict) else None
         dur_sec = t.get("duration_seconds") or _parse_duration_text(t.get("duration"))
+        like_status = _extract_like_status(t) or ("LIKE" if playlist_id == "LM" else None)
         tracks.append(
             YTMTrackItem(
                 video_id=vid,
@@ -735,6 +1004,7 @@ def get_browse_playlist(playlist_id: str, limit: int = 200) -> YTMPlaylistDetail
                 or f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
                 is_explicit=bool(t.get("isExplicit", False)),
                 is_available=bool(t.get("isAvailable", True)),
+                like_status=like_status,
             )
         )
 
@@ -748,7 +1018,7 @@ def get_browse_playlist(playlist_id: str, limit: int = 200) -> YTMPlaylistDetail
         tracks=tracks,
     )
     with _FEED_LOCK:
-        _PLAYLIST_CACHE[cache_key] = (time.time(), detail)
+        _lru_put(_PLAYLIST_CACHE, cache_key, (time.time(), detail), MAX_BROWSE_CACHE_ITEMS)
     return detail
 
 
@@ -756,6 +1026,7 @@ def get_browse_album(browse_id: str) -> PlayerAlbumDetail:
     with _FEED_LOCK:
         cached = _ALBUM_CACHE.get(browse_id)
         if cached and (time.time() - cached[0]) < FEED_CACHE_TTL_SECONDS:
+            _ALBUM_CACHE.move_to_end(browse_id)
             return cached[1]
 
     ytm = _get_ytm(require_auth=False)
@@ -786,7 +1057,7 @@ def get_browse_album(browse_id: str) -> PlayerAlbumDetail:
         tracks=tracks,
     )
     with _FEED_LOCK:
-        _ALBUM_CACHE[browse_id] = (time.time(), detail)
+        _lru_put(_ALBUM_CACHE, browse_id, (time.time(), detail), MAX_BROWSE_CACHE_ITEMS)
     return detail
 
 
@@ -794,6 +1065,7 @@ def get_browse_artist(channel_id: str) -> PlayerArtistDetail:
     with _FEED_LOCK:
         cached = _ARTIST_CACHE.get(channel_id)
         if cached and (time.time() - cached[0]) < FEED_CACHE_TTL_SECONDS:
+            _ARTIST_CACHE.move_to_end(channel_id)
             return cached[1]
 
     ytm = _get_ytm(require_auth=False)
@@ -841,18 +1113,57 @@ def get_browse_artist(channel_id: str) -> PlayerArtistDetail:
         related=related,
     )
     with _FEED_LOCK:
-        _ARTIST_CACHE[channel_id] = (time.time(), detail)
+        _lru_put(_ARTIST_CACHE, channel_id, (time.time(), detail), MAX_BROWSE_CACHE_ITEMS)
     return detail
 
 
 def get_liked_tracks(limit: int = 100) -> List[PlayerTrackItem]:
     raw = YTMService.call_authed(lambda ytm: ytm.get_liked_songs(limit=limit))
     tracks: List[PlayerTrackItem] = []
+    gen = YTMService._generation
+    now = time.time()
     for t in raw.get("tracks", []):
         norm = _normalize_track(t)
         if norm:
+            if not norm.like_status:
+                norm.like_status = "LIKE"
             tracks.append(norm)
+            with _FEED_LOCK:
+                _lru_put(_RATING_CACHE, (norm.video_id, gen), (now, norm.like_status), 512)
     return tracks
+
+
+def get_track_like_status(video_id: str) -> Optional[str]:
+    if not video_id or YTMService.get_client() is None:
+        return None
+    gen = YTMService._generation
+    cache_key = (video_id, gen)
+    with _FEED_LOCK:
+        cached = _RATING_CACHE.get(cache_key)
+        if cached and (time.time() - cached[0]) < RATING_CACHE_TTL_SECONDS:
+            _RATING_CACHE.move_to_end(cache_key)
+            return cached[1]
+    try:
+        wp = YTMService.call_authed(lambda ytm: ytm.get_watch_playlist(videoId=video_id, limit=1))
+        tracks = wp.get("tracks", []) if isinstance(wp, dict) else []
+        match = next((t for t in tracks if t.get("videoId") == video_id), None)
+        if match is None and tracks:
+            match = tracks[0]
+        status = _extract_like_status(match) if isinstance(match, dict) else None
+        with _FEED_LOCK:
+            _lru_put(_RATING_CACHE, cache_key, (time.time(), status), 512)
+        return status
+    except Exception:
+        return None
+
+
+def update_cached_track_rating(video_id: str, rating: str) -> None:
+    gen = YTMService._generation
+    with _FEED_LOCK:
+        _lru_put(_RATING_CACHE, (video_id, gen), (time.time(), rating), 512)
+        lm_keys = [k for k in list(_PLAYLIST_CACHE.keys()) if k[0] == "LM"]
+        for k in lm_keys:
+            _PLAYLIST_CACHE.pop(k, None)
 
 
 def _extract_ytdlp_stream_sync(video_id: str) -> Dict[str, Any]:
@@ -862,6 +1173,7 @@ def _extract_ytdlp_stream_sync(video_id: str) -> Dict[str, Any]:
         "no_warnings": True,
         "noplaylist": True,
         "extract_flat": False,
+        "socket_timeout": 10,
     }
     url = f"https://music.youtube.com/watch?v={video_id}"
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -887,6 +1199,7 @@ async def resolve_stream_info(video_id: str, force_refresh: bool = False) -> Dic
     if not force_refresh:
         cached = _STREAM_CACHE.get(video_id)
         if cached and cached["expires_at"] > now:
+            _STREAM_CACHE.move_to_end(video_id)
             return cached
 
     lock = _STREAM_LOCKS.setdefault(video_id, asyncio.Lock())
@@ -894,9 +1207,10 @@ async def resolve_stream_info(video_id: str, force_refresh: bool = False) -> Dic
         if not force_refresh:
             cached = _STREAM_CACHE.get(video_id)
             if cached and cached["expires_at"] > time.time():
+                _STREAM_CACHE.move_to_end(video_id)
                 return cached
         info = await asyncio.to_thread(_extract_ytdlp_stream_sync, video_id)
-        _STREAM_CACHE[video_id] = info
+        _lru_put(_STREAM_CACHE, video_id, info, MAX_STREAM_CACHE_ITEMS)
         return info
 
 
@@ -926,6 +1240,7 @@ def _extract_ytdlp_video_sync(video_id: str, quality: int = 720) -> Dict[str, An
         "no_warnings": True,
         "noplaylist": True,
         "extract_flat": False,
+        "socket_timeout": 10,
     }
     url = f"https://www.youtube.com/watch?v={video_id}"
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -968,16 +1283,21 @@ def _extract_ytdlp_video_sync(video_id: str, quality: int = 720) -> Dict[str, An
                 key = (video_id, int(fh))
                 if key not in _VIDEO_CACHE:
                     flen = f.get("filesize") or f.get("filesize_approx")
-                    _VIDEO_CACHE[key] = {
-                        "url": furl,
-                        "headers": f.get("http_headers") or base_headers,
-                        "content_type": "video/mp4",
-                        "content_length": int(flen) if flen else None,
-                        "ext": "mp4",
-                        "height": int(fh),
-                        "available_qualities": avail_heights,
-                        "expires_at": expires_at,
-                    }
+                    _lru_put(
+                        _VIDEO_CACHE,
+                        key,
+                        {
+                            "url": furl,
+                            "headers": f.get("http_headers") or base_headers,
+                            "content_type": "video/mp4",
+                            "content_length": int(flen) if flen else None,
+                            "ext": "mp4",
+                            "height": int(fh),
+                            "available_qualities": avail_heights,
+                            "expires_at": expires_at,
+                        },
+                        MAX_STREAM_CACHE_ITEMS,
+                    )
 
         return {
             "url": stream_url,
@@ -1000,6 +1320,7 @@ async def resolve_video_info(
     if not force_refresh:
         cached = _VIDEO_CACHE.get(key)
         if cached and cached["expires_at"] > now:
+            _VIDEO_CACHE.move_to_end(key)
             return cached
 
     lock = _VIDEO_LOCKS.setdefault(key, asyncio.Lock())
@@ -1007,9 +1328,10 @@ async def resolve_video_info(
         if not force_refresh:
             cached = _VIDEO_CACHE.get(key)
             if cached and cached["expires_at"] > time.time():
+                _VIDEO_CACHE.move_to_end(key)
                 return cached
         info = await asyncio.to_thread(_extract_ytdlp_video_sync, video_id, q)
-        _VIDEO_CACHE[key] = info
+        _lru_put(_VIDEO_CACHE, key, info, MAX_STREAM_CACHE_ITEMS)
         return info
 
 
@@ -1019,6 +1341,346 @@ def invalidate_video_cache(video_id: str, quality: Optional[int] = None):
     else:
         for k in [k for k in _VIDEO_CACHE if k[0] == video_id]:
             _VIDEO_CACHE.pop(k, None)
+
+
+_MV_PRIMARY_ARTIST_SPLIT_RE = re.compile(
+    r"\s*(?:,|&|\bx\b|\bfeat\.?\b|\bft\.?\b|\band\b)\s*", re.IGNORECASE
+)
+_MV_TITLE_NOISE_RE = re.compile(
+    r"\s*[\(\[](?:feat\.?|ft\.?|with|official\s*audio|audio|explicit|clean|remaster(?:ed)?|deluxe)[^\)\]]*[\)\]]",
+    re.IGNORECASE,
+)
+_MV_DISQUALIFY_TERM_RE = re.compile(
+    r"\b(?:lyric|lyrics|letra|tradu[çc][ãa]o|legendado|sub\s*espa[ñn]ol|official\s*audio|audio\s*only|audio|"
+    r"slowed|reverb|sped\s*up|nightcore|remix|instrumental|karaoke|mashup|reaction|cover|acoustic|piano|"
+    r"8d|16d|short\s*film|teaser|trailer|behind\s*the\s*scenes|live\s+at|live\s+on|live\s+from|live\s+in|"
+    r"tiny\s*desk|concert|tour|visualizer)\b",
+    re.IGNORECASE,
+)
+_MV_OFFICIAL_BOOST_RE = re.compile(
+    r"(?:official\s*(?:music\s*)?video|\[\s*music\s*video\s*\]|\(\s*music\s*video\s*\))",
+    re.IGNORECASE,
+)
+_MV_TRUSTED_LABEL_RE = re.compile(
+    r"(?:vevo|t-series|zee\s*music|sony\s*music|yrf|yash\s*raj|saregama|tips\s*official|coke\s*studio|"
+    r"speed\s*records|white\s*hill|jass\s*records|geet\s*mp3|atlantic|republic|interscope|columbia|warner)",
+    re.IGNORECASE,
+)
+
+
+def _norm_mv_text(text: Optional[str]) -> str:
+    if not text:
+        return ""
+    cleaned = re.sub(r"[^\w\s]", " ", text.lower())
+    return " ".join(cleaned.split())
+
+
+def _parse_mv_views(views_raw: Any) -> float:
+    if isinstance(views_raw, (int, float)):
+        return float(views_raw)
+    if not isinstance(views_raw, str):
+        return 0.0
+    m = re.search(r"([\d.]+)\s*([kmb])?", views_raw.strip(), re.IGNORECASE)
+    if not m:
+        return 0.0
+    val = float(m.group(1))
+    suffix = (m.group(2) or "").lower()
+    if suffix == "b":
+        return val * 1_000_000_000
+    if suffix == "m":
+        return val * 1_000_000
+    if suffix == "k":
+        return val * 1_000
+    return val
+
+
+def _has_disqualifying_mv_term(cand_title: str, track_title_lower: str) -> bool:
+    for m in _MV_DISQUALIFY_TERM_RE.finditer(cand_title):
+        term = m.group(0).lower().strip()
+        if term not in track_title_lower:
+            return True
+    return False
+
+
+def _mv_title_matches(clean_title: str, cand_title: str) -> bool:
+    base_words = [w for w in _norm_mv_text(clean_title).split() if len(w) > 1 or w.isdigit()]
+    if not base_words:
+        base_words = _norm_mv_text(clean_title).split()
+    if not base_words:
+        return False
+    cand_norm = _norm_mv_text(cand_title)
+    cand_words = set(cand_norm.split())
+    matched = sum(1 for w in base_words if w in cand_words)
+    return matched == len(base_words) or (len(base_words) >= 3 and matched >= len(base_words) - 1)
+
+
+def _mv_artist_matches(
+    primary_artist: str,
+    ytm_artists: List[str],
+    song_author: Optional[str],
+    oembed_author: Optional[str],
+    oembed_title: Optional[str],
+) -> Tuple[bool, int]:
+    norm_primary = _norm_mv_text(primary_artist).replace(" ", "")
+    if not norm_primary or norm_primary == "unknownartist":
+        return False, 0
+
+    all_authors = [*ytm_artists]
+    if song_author:
+        all_authors.append(song_author)
+    if oembed_author:
+        all_authors.append(oembed_author)
+
+    for auth in all_authors:
+        na = _norm_mv_text(auth).replace(" ", "").replace("vevo", "").replace("topic", "")
+        if not na:
+            continue
+        if norm_primary in na or na in norm_primary:
+            bonus = 15 if (oembed_author and "vevo" in oembed_author.lower()) or _norm_mv_text(auth) == _norm_mv_text(primary_artist) else 8
+            return True, bonus
+
+    # Trusted label / Coke Studio / film channels when title or YTM artist credits match
+    if oembed_author and _MV_TRUSTED_LABEL_RE.search(oembed_author):
+        if norm_primary in _norm_mv_text(oembed_title or "").replace(" ", ""):
+            return True, 10
+        for ya in ytm_artists:
+            na = _norm_mv_text(ya).replace(" ", "")
+            if na and (norm_primary in na or na in norm_primary):
+                return True, 10
+
+    return False, 0
+
+
+async def _fetch_youtube_oembed(client: httpx.AsyncClient, video_id: str) -> Dict[str, Any]:
+    try:
+        resp = await client.get(
+            "https://www.youtube.com/oembed",
+            params={"url": f"https://www.youtube.com/watch?v={video_id}", "format": "json"},
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def _fetch_song_details_sync(video_id: str) -> Dict[str, Any]:
+    try:
+        ytm = _get_ytm(require_auth=False)
+        data = ytm.get_song(video_id)
+        if isinstance(data, dict):
+            return data.get("videoDetails") or {}
+    except Exception:
+        pass
+    return {}
+
+
+def _search_mv_candidates_sync(primary_artist: str, clean_title: str) -> List[Dict[str, Any]]:
+    ytm = _get_ytm(require_auth=False)
+    queries = [
+        (f"{primary_artist} {clean_title} Official Video", "videos", 6),
+        (f"{primary_artist} {clean_title}", "videos", 6),
+    ]
+
+    def _run_q(args: Tuple[str, str, int]) -> List[Dict[str, Any]]:
+        q, filt, lim = args
+        try:
+            return ytm.search(q, filter=filt, limit=lim) or []
+        except Exception:
+            return []
+
+    batches = list(_YTM_EXECUTOR.map(_run_q, queries))
+    seen: set[str] = set()
+    candidates: List[Dict[str, Any]] = []
+    for raw in batches:
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            vid = item.get("videoId")
+            if vid and vid not in seen:
+                seen.add(vid)
+                candidates.append(item)
+    return candidates
+
+
+async def resolve_official_music_video(
+    video_id: str,
+    title: Optional[str] = None,
+    artist: Optional[str] = None,
+    duration_seconds: Optional[int] = None,
+) -> PlayerMusicVideoResponse:
+    now = time.time()
+    cached = _MV_CACHE.get(video_id)
+    if cached is not None:
+        ts, payload = cached
+        ttl = MV_HIT_TTL_SECONDS if payload.available else MV_MISS_TTL_SECONDS
+        if (now - ts) < ttl:
+            _MV_CACHE.move_to_end(video_id)
+            return payload
+
+    lock = _MV_LOCKS.setdefault(video_id, asyncio.Lock())
+    async with lock:
+        cached = _MV_CACHE.get(video_id)
+        if cached is not None:
+            ts, payload = cached
+            ttl = MV_HIT_TTL_SECONDS if payload.available else MV_MISS_TTL_SECONDS
+            if (time.time() - ts) < ttl:
+                _MV_CACHE.move_to_end(video_id)
+                return payload
+
+        base_details = await asyncio.to_thread(_fetch_song_details_sync, video_id)
+        base_mvt = base_details.get("musicVideoType")
+        eff_title = title or base_details.get("title") or ""
+        eff_artist = artist or base_details.get("author") or ""
+        eff_dur = duration_seconds
+        if not eff_dur and base_details.get("lengthSeconds"):
+            try:
+                eff_dur = int(base_details["lengthSeconds"])
+            except (TypeError, ValueError):
+                eff_dur = None
+
+        clean_title = _MV_TITLE_NOISE_RE.sub("", clean_track_title(eff_title) or eff_title).strip()
+        track_title_lower = clean_title.lower()
+        cleaned_artist = clean_artist_name(eff_artist)
+        artist_parts = [p.strip() for p in _MV_PRIMARY_ARTIST_SPLIT_RE.split(cleaned_artist) if p.strip()]
+        primary_artist = artist_parts[0] if artist_parts else cleaned_artist
+
+        async with httpx.AsyncClient(timeout=httpx.Timeout(4.0, connect=2.5), follow_redirects=True) as client:
+            # If the playing track itself is already an OMV video (e.g., played from Videos search), verify via oEmbed
+            if base_mvt == "MUSIC_VIDEO_TYPE_OMV":
+                oe = await _fetch_youtube_oembed(client, video_id)
+                oe_title = oe.get("title") or eff_title
+                if not _has_disqualifying_mv_term(oe_title, track_title_lower):
+                    res = PlayerMusicVideoResponse(
+                        video_id=video_id,
+                        available=True,
+                        music_video_id=video_id,
+                        title=oe_title,
+                        artist=oe.get("author_name") or eff_artist,
+                        duration_seconds=eff_dur,
+                    )
+                    _lru_put(_MV_CACHE, video_id, (time.time(), res), MAX_STREAM_CACHE_ITEMS)
+                    return res
+
+            if not clean_title or not primary_artist or primary_artist.lower() == "unknown artist":
+                res = PlayerMusicVideoResponse(video_id=video_id, available=False)
+                _lru_put(_MV_CACHE, video_id, (time.time(), res), MAX_STREAM_CACHE_ITEMS)
+                return res
+
+            raw_candidates = await asyncio.to_thread(_search_mv_candidates_sync, primary_artist, clean_title)
+
+            # Fast pre-filter before calling get_song/oembed
+            shortlist: List[Dict[str, Any]] = []
+            for item in raw_candidates:
+                cand_vid = item.get("videoId")
+                cand_title = item.get("title") or ""
+                if not cand_vid or cand_vid == video_id:
+                    continue
+                if _has_disqualifying_mv_term(cand_title, track_title_lower):
+                    continue
+                if not _mv_title_matches(clean_title, cand_title):
+                    continue
+                cand_artists = [
+                    a.get("name", "")
+                    for a in (item.get("artists") or [])
+                    if isinstance(a, dict) and a.get("name")
+                ]
+                if cand_artists:
+                    norm_p = _norm_mv_text(primary_artist).replace(" ", "")
+                    artist_hit = any(
+                        norm_p in _norm_mv_text(ca).replace(" ", "")
+                        or _norm_mv_text(ca).replace(" ", "") in norm_p
+                        for ca in cand_artists
+                    )
+                    if not artist_hit:
+                        continue
+                shortlist.append(item)
+
+            shortlist.sort(
+                key=lambda it: (
+                    1 if _MV_OFFICIAL_BOOST_RE.search(it.get("title") or "") else 0,
+                    _parse_mv_views(it.get("views")),
+                ),
+                reverse=True,
+            )
+            shortlist = shortlist[:4]
+
+            if not shortlist:
+                res = PlayerMusicVideoResponse(video_id=video_id, available=False)
+                _lru_put(_MV_CACHE, video_id, (time.time(), res), MAX_STREAM_CACHE_ITEMS)
+                return res
+
+            details_tasks = [asyncio.to_thread(_fetch_song_details_sync, c["videoId"]) for c in shortlist]
+            oembed_tasks = [_fetch_youtube_oembed(client, c["videoId"]) for c in shortlist]
+            details_list = await asyncio.gather(*details_tasks, return_exceptions=True)
+            oembed_list = await asyncio.gather(*oembed_tasks, return_exceptions=True)
+
+        best_score = -1.0
+        best_res: Optional[PlayerMusicVideoResponse] = None
+
+        for item, det, oe in zip(shortlist, details_list, oembed_list):
+            if not isinstance(det, dict) or not isinstance(oe, dict):
+                continue
+            cand_vid = item["videoId"]
+            if det.get("musicVideoType") != "MUSIC_VIDEO_TYPE_OMV":
+                continue
+
+            oe_title = oe.get("title") or item.get("title") or ""
+            oe_author = oe.get("author_name")
+            if _has_disqualifying_mv_term(oe_title, track_title_lower):
+                continue
+            if not _mv_title_matches(clean_title, oe_title) and not _mv_title_matches(clean_title, item.get("title") or ""):
+                continue
+
+            cand_dur: Optional[int] = None
+            if det.get("lengthSeconds"):
+                try:
+                    cand_dur = int(det["lengthSeconds"])
+                except (TypeError, ValueError):
+                    cand_dur = None
+            if cand_dur is None and item.get("duration"):
+                cand_dur = _parse_duration_text(item.get("duration"))
+
+            if eff_dur and eff_dur > 0 and cand_dur and cand_dur > 0:
+                min_dur = max(45, int(eff_dur * 0.65))
+                max_dur = min(600, max(int(eff_dur * 2.25), eff_dur + 120))
+                if cand_dur < min_dur or cand_dur > max_dur:
+                    continue
+
+            cand_artists = [
+                a.get("name", "")
+                for a in (item.get("artists") or [])
+                if isinstance(a, dict) and a.get("name")
+            ]
+            ok_artist, artist_bonus = _mv_artist_matches(
+                primary_artist, cand_artists, det.get("author"), oe_author, oe_title
+            )
+            if not ok_artist:
+                continue
+
+            views = _parse_mv_views(det.get("viewCount") or item.get("views"))
+            score = float(artist_bonus)
+            if _MV_OFFICIAL_BOOST_RE.search(oe_title):
+                score += 50.0
+            if views > 0:
+                score += min(35.0, math.log10(max(views, 10.0)) * 3.5)
+
+            if score > best_score:
+                best_score = score
+                best_res = PlayerMusicVideoResponse(
+                    video_id=video_id,
+                    available=True,
+                    music_video_id=cand_vid,
+                    title=oe_title,
+                    artist=oe_author or det.get("author") or primary_artist,
+                    duration_seconds=cand_dur,
+                )
+
+        final_res = best_res or PlayerMusicVideoResponse(video_id=video_id, available=False)
+        _lru_put(_MV_CACHE, video_id, (time.time(), final_res), MAX_STREAM_CACHE_ITEMS)
+        return final_res
 
 
 def record_live_play(
@@ -1076,4 +1738,5 @@ def record_live_play(
     db.commit()
     invalidate_stats_cache()
     invalidate_wrapped_cache()
+    invalidate_quick_picks_cache()
     return True, f"Logged '{track_clean}' to moosik.db"

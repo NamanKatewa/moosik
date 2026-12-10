@@ -34,26 +34,64 @@ export type TransferJobResponse = components["schemas"]["TransferJobResponse"];
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
+const RETRYABLE_HTTP_STATUS = new Set([502, 503, 504]);
+const GET_RETRY_DELAYS_MS = [400, 900, 1600, 2500];
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableNetworkError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  if (err.name === "AbortError") return false;
+  return err.name === "TypeError" || /failed to fetch|networkerror|load failed/i.test(err.message);
+}
+
 async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
   const fullUrl = url.startsWith("http") ? url : `${API_BASE}${url}`;
-  const res = await fetch(fullUrl, {
-    ...options,
-    headers: {
-      Accept: "application/json",
-      ...options?.headers,
-    },
-  });
-  if (!res.ok) {
-    let errorDetail = res.statusText;
+  const method = (options?.method || "GET").toUpperCase();
+  const canRetry = method === "GET" && !options?.signal?.aborted;
+  const maxAttempts = canRetry ? 1 + GET_RETRY_DELAYS_MS.length : 1;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    let res: Response;
     try {
-      const err = await res.json();
-      errorDetail = err.detail || errorDetail;
-    } catch {
-      // Ignore
+      res = await fetch(fullUrl, {
+        ...options,
+        headers: {
+          Accept: "application/json",
+          ...options?.headers,
+        },
+      });
+    } catch (err) {
+      if (canRetry && attempt < maxAttempts - 1 && isRetryableNetworkError(err)) {
+        await sleepMs(GET_RETRY_DELAYS_MS[attempt]);
+        if (options?.signal?.aborted) throw err;
+        continue;
+      }
+      throw err;
     }
-    throw new Error(errorDetail);
+
+    if (!res.ok) {
+      if (canRetry && attempt < maxAttempts - 1 && RETRYABLE_HTTP_STATUS.has(res.status)) {
+        await sleepMs(GET_RETRY_DELAYS_MS[attempt]);
+        if (options?.signal?.aborted) throw new Error(res.statusText);
+        continue;
+      }
+      let errorDetail = res.statusText;
+      try {
+        const err = await res.json();
+        errorDetail = err.detail || errorDetail;
+      } catch {
+        // Ignore
+      }
+      throw new Error(errorDetail);
+    }
+
+    return res.json();
   }
-  return res.json();
+
+  throw new Error("Request failed after retries");
 }
 
 // --- Analytics Endpoints ---
@@ -684,6 +722,7 @@ export interface PlayerTrackItem {
   artwork_url?: string | null;
   is_explicit?: boolean;
   play_count?: number | null;
+  like_status?: "LIKE" | "DISLIKE" | "INDIFFERENT" | string | null;
   source?: string;
 }
 
@@ -801,6 +840,28 @@ export interface PlayerLyricsTranslateResponse {
   detected_source_lang?: string | null;
   translations: string[];
   romanizations: string[];
+}
+
+export interface PlayerAnimatedArtworkResponse {
+  video_id: string;
+  source: "apple_music" | "spotify_canvas" | "none" | string;
+  aspect: "square" | "portrait" | string;
+  video_url?: string | null;
+  fallback_video_url?: string | null;
+  hls_url?: string | null;
+  static_url?: string | null;
+  apple_video_url?: string | null;
+  apple_fallback_url?: string | null;
+  spotify_canvas_url?: string | null;
+}
+
+export interface PlayerMusicVideoResponse {
+  video_id: string;
+  available: boolean;
+  music_video_id?: string | null;
+  title?: string | null;
+  artist?: string | null;
+  duration_seconds?: number | null;
 }
 
 export interface PlayerAlbumDetail {
@@ -928,26 +989,114 @@ export function getArtworkSrc(
   return normalized;
 }
 
+interface TimedEntry<T> {
+  ts: number;
+  data: T;
+}
+
+const _inflightGets = new Map<string, Promise<unknown>>();
+
+function lruGet<T>(map: Map<string, TimedEntry<T>>, key: string, ttlMs: number): T | null {
+  const entry = map.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.ts >= ttlMs) {
+    map.delete(key);
+    return null;
+  }
+  // Refresh insertion order for LRU behavior
+  map.delete(key);
+  map.set(key, entry);
+  return entry.data;
+}
+
+function lruSet<T>(map: Map<string, TimedEntry<T>>, key: string, data: T, maxSize: number): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, { ts: Date.now(), data });
+  while (map.size > maxSize) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+async function cachedGet<T>(
+  cache: Map<string, TimedEntry<T>>,
+  cacheKey: string,
+  ttlMs: number,
+  maxSize: number,
+  fetcher: () => Promise<T>,
+  forceRefresh: boolean = false
+): Promise<T> {
+  if (!forceRefresh) {
+    const hit = lruGet(cache, cacheKey, ttlMs);
+    if (hit !== null) return hit;
+    const inflight = _inflightGets.get(cacheKey) as Promise<T> | undefined;
+    if (inflight) return inflight;
+  }
+
+  const req = fetcher()
+    .then((data) => {
+      lruSet(cache, cacheKey, data, maxSize);
+      return data;
+    })
+    .finally(() => {
+      _inflightGets.delete(cacheKey);
+    });
+  _inflightGets.set(cacheKey, req);
+  return req;
+}
+
 let _homePromise: Promise<PlayerHomeResponse> | null = null;
 let _homeCache: { ts: number; data: PlayerHomeResponse } | null = null;
 const HOME_CLIENT_CACHE_MS = 60_000;
 
+const _exploreCache = new Map<string, TimedEntry<PlayerExploreResponse>>();
+const _moodCache = new Map<string, TimedEntry<PlayerShelfItem[]>>();
+const _browsePlaylistCache = new Map<string, TimedEntry<YTMPlaylistDetail>>();
+const _browseAlbumCache = new Map<string, TimedEntry<PlayerAlbumDetail>>();
+const _browseArtistCache = new Map<string, TimedEntry<PlayerArtistDetail>>();
+const _relatedCache = new Map<string, TimedEntry<PlayerRelatedResponse>>();
+const _lyricsCache = new Map<string, TimedEntry<PlayerLyricsResponse>>();
+const _animatedArtworkCache = new Map<string, TimedEntry<PlayerAnimatedArtworkResponse>>();
+const _musicVideoCache = new Map<string, TimedEntry<PlayerMusicVideoResponse>>();
+
 export function invalidatePlayerHomeCache(): void {
   _homeCache = null;
   _homePromise = null;
+  _browsePlaylistCache.clear();
 }
 
-export async function getPlayerHome(forceRefresh: boolean = false): Promise<PlayerHomeResponse> {
+export async function getPlayerHome(
+  opts?: boolean | { forceRefresh?: boolean; fast?: boolean }
+): Promise<PlayerHomeResponse> {
+  const forceRefresh = typeof opts === "boolean" ? opts : Boolean(opts?.forceRefresh);
+  const fast = typeof opts === "object" && opts !== null ? Boolean(opts.fast) : false;
+
   const now = Date.now();
   if (!forceRefresh && _homeCache && now - _homeCache.ts < HOME_CLIENT_CACHE_MS) {
     return _homeCache.data;
   }
+
+  if (fast && !forceRefresh) {
+    const fastData = await fetchJson<PlayerHomeResponse>("/api/player/home?fast=1");
+    if (fastData.shelves.length > 0) {
+      _homeCache = { ts: Date.now(), data: fastData };
+    }
+    return fastData;
+  }
+
   if (!forceRefresh && _homePromise) {
     return _homePromise;
   }
   _homePromise = fetchJson<PlayerHomeResponse>("/api/player/home")
     .then((data) => {
-      _homeCache = { ts: Date.now(), data };
+      if (
+        data.shelves.length > 0 ||
+        data.quick_picks.length > 0 ||
+        data.library_playlists.length > 0
+      ) {
+        _homeCache = { ts: Date.now(), data };
+      }
       return data;
     })
     .finally(() => {
@@ -957,11 +1106,23 @@ export async function getPlayerHome(forceRefresh: boolean = false): Promise<Play
 }
 
 export async function getPlayerExplore(country: string = "IN"): Promise<PlayerExploreResponse> {
-  return fetchJson<PlayerExploreResponse>(`/api/player/explore?country=${encodeURIComponent(country)}`);
+  return cachedGet(
+    _exploreCache,
+    `explore:${country}`,
+    300_000,
+    12,
+    () => fetchJson<PlayerExploreResponse>(`/api/player/explore?country=${encodeURIComponent(country)}`)
+  );
 }
 
 export async function getMoodPlaylists(params: string): Promise<PlayerShelfItem[]> {
-  return fetchJson<PlayerShelfItem[]>(`/api/player/mood/${encodeURIComponent(params)}`);
+  return cachedGet(
+    _moodCache,
+    `mood:${params}`,
+    300_000,
+    32,
+    () => fetchJson<PlayerShelfItem[]>(`/api/player/mood/${encodeURIComponent(params)}`)
+  );
 }
 
 export async function searchPlayer(q: string, filter: string = "all", limit: number = 20): Promise<PlayerSearchResponse> {
@@ -981,7 +1142,13 @@ export async function getWatchQueue(videoId: string, limit: number = 25): Promis
 }
 
 export async function getSongRelated(videoId: string): Promise<PlayerRelatedResponse> {
-  return fetchJson<PlayerRelatedResponse>(`/api/player/related/${encodeURIComponent(videoId)}`);
+  return cachedGet(
+    _relatedCache,
+    `related:${videoId}`,
+    300_000,
+    48,
+    () => fetchJson<PlayerRelatedResponse>(`/api/player/related/${encodeURIComponent(videoId)}`)
+  );
 }
 
 export async function getPlayerLyrics(
@@ -998,6 +1165,7 @@ export async function getPlayerLyrics(
       }
 ): Promise<PlayerLyricsResponse> {
   const params = new URLSearchParams();
+  let sourceKey = "";
   if (typeof opts === "string") {
     if (opts) params.set("browse_id", opts);
   } else if (opts) {
@@ -1007,10 +1175,76 @@ export async function getPlayerLyrics(
     if (opts.durationSeconds && opts.durationSeconds > 0) {
       params.set("duration", String(Math.round(opts.durationSeconds)));
     }
-    if (opts.source) params.set("source", opts.source);
+    if (opts.source) {
+      params.set("source", opts.source);
+      sourceKey = opts.source;
+    }
   }
   const qs = params.toString() ? `?${params.toString()}` : "";
-  return fetchJson<PlayerLyricsResponse>(`/api/player/lyrics/${encodeURIComponent(videoId)}${qs}`);
+  const cacheKey = `lyrics:${videoId}|${sourceKey}`;
+  return cachedGet(
+    _lyricsCache,
+    cacheKey,
+    300_000,
+    64,
+    () => fetchJson<PlayerLyricsResponse>(`/api/player/lyrics/${encodeURIComponent(videoId)}${qs}`)
+  );
+}
+
+export async function getAnimatedArtwork(
+  videoId: string,
+  opts: {
+    title: string;
+    artist: string;
+    album?: string | null;
+    durationSeconds?: number | null;
+  }
+): Promise<PlayerAnimatedArtworkResponse> {
+  const params = new URLSearchParams();
+  params.set("title", opts.title);
+  params.set("artist", opts.artist);
+  if (opts.album) params.set("album", opts.album);
+  if (opts.durationSeconds && opts.durationSeconds > 0) {
+    params.set("duration", String(Math.round(opts.durationSeconds)));
+  }
+  const qs = params.toString();
+  const cacheKey = `anim:${videoId}|${opts.title.toLowerCase()}|${opts.artist.toLowerCase()}`;
+  return cachedGet(
+    _animatedArtworkCache,
+    cacheKey,
+    3_600_000,
+    96,
+    () =>
+      fetchJson<PlayerAnimatedArtworkResponse>(
+        `/api/player/animated-artwork/${encodeURIComponent(videoId)}?${qs}`
+      )
+  );
+}
+
+export async function getMusicVideo(
+  videoId: string,
+  opts?: {
+    title?: string | null;
+    artist?: string | null;
+    durationSeconds?: number | null;
+  }
+): Promise<PlayerMusicVideoResponse> {
+  const params = new URLSearchParams();
+  if (opts?.title) params.set("title", opts.title);
+  if (opts?.artist) params.set("artist", opts.artist);
+  if (opts?.durationSeconds && opts.durationSeconds > 0) {
+    params.set("duration", String(Math.round(opts.durationSeconds)));
+  }
+  const qs = params.toString();
+  const suffix = qs ? `?${qs}` : "";
+  const cacheKey = `mv:${videoId}`;
+  return cachedGet(
+    _musicVideoCache,
+    cacheKey,
+    3_600_000,
+    96,
+    () => fetchJson<PlayerMusicVideoResponse>(`/api/player/music-video/${encodeURIComponent(videoId)}${suffix}`)
+  );
 }
 
 export async function translatePlayerLyrics(payload: {
@@ -1032,19 +1266,45 @@ export async function translatePlayerLyrics(payload: {
 }
 
 export async function getBrowsePlaylist(playlistId: string): Promise<YTMPlaylistDetail> {
-  return fetchJson<YTMPlaylistDetail>(`/api/player/playlist/${encodeURIComponent(playlistId)}`);
+  return cachedGet(
+    _browsePlaylistCache,
+    `playlist:${playlistId}`,
+    120_000,
+    32,
+    () => fetchJson<YTMPlaylistDetail>(`/api/player/playlist/${encodeURIComponent(playlistId)}`)
+  );
 }
 
 export async function getBrowseAlbum(browseId: string): Promise<PlayerAlbumDetail> {
-  return fetchJson<PlayerAlbumDetail>(`/api/player/album/${encodeURIComponent(browseId)}`);
+  return cachedGet(
+    _browseAlbumCache,
+    `album:${browseId}`,
+    300_000,
+    48,
+    () => fetchJson<PlayerAlbumDetail>(`/api/player/album/${encodeURIComponent(browseId)}`)
+  );
 }
 
 export async function getBrowseArtist(channelId: string): Promise<PlayerArtistDetail> {
-  return fetchJson<PlayerArtistDetail>(`/api/player/artist/${encodeURIComponent(channelId)}`);
+  return cachedGet(
+    _browseArtistCache,
+    `artist:${channelId}`,
+    300_000,
+    48,
+    () => fetchJson<PlayerArtistDetail>(`/api/player/artist/${encodeURIComponent(channelId)}`)
+  );
 }
 
 export async function getLikedSongs(limit: number = 100): Promise<PlayerTrackItem[]> {
   return fetchJson<PlayerTrackItem[]>(`/api/player/liked?limit=${limit}`);
+}
+
+export async function getTrackLikeStatus(
+  videoId: string
+): Promise<{ video_id: string; like_status: string | null }> {
+  return fetchJson<{ video_id: string; like_status: string | null }>(
+    `/api/player/rating/${encodeURIComponent(videoId)}`
+  );
 }
 
 export async function prefetchPlayerStreams(videoIds: string[]): Promise<void> {
@@ -1075,11 +1335,15 @@ export async function scrobblePlayerTrack(payload: {
   });
 }
 
-export async function ratePlayerTrack(videoId: string, rating: "LIKE" | "DISLIKE" | "INDIFFERENT"): Promise<void> {
+export async function ratePlayerTrack(
+  videoId: string,
+  rating: "LIKE" | "DISLIKE" | "INDIFFERENT"
+): Promise<void> {
   await fetchJson("/api/player/like", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ video_id: videoId, rating }),
   });
+  _browsePlaylistCache.delete("playlist:LM");
 }
 

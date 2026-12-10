@@ -18,7 +18,7 @@ const FILTERS = [
 function SearchResultsInner() {
   const searchParams = useSearchParams();
   const query = searchParams?.get("q")?.trim() || "";
-  const { playList } = usePlayer();
+  const { playTrack } = usePlayer();
 
   const [filter, setFilter] = useState("all");
   const [results, setResults] = useState<PlayerSearchResponse | null>(null);
@@ -86,7 +86,7 @@ function SearchResultsInner() {
                   <YTMTrackRow
                     key={`song-${t.video_id}-${idx}`}
                     track={t}
-                    onPlay={() => playList(results.songs, idx)}
+                    onPlay={() => playTrack(t)}
                   />
                 ))}
               </div>
@@ -101,7 +101,7 @@ function SearchResultsInner() {
                   <YTMTrackRow
                     key={`vid-${t.video_id}-${idx}`}
                     track={t}
-                    onPlay={() => playList(results.videos, idx)}
+                    onPlay={() => playTrack(t)}
                   />
                 ))}
               </div>

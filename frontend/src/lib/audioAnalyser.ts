@@ -1,3 +1,31 @@
+/**
+ * Tuning knobs for Web Audio beat detection and band smoothing.
+ * Adjust these to control how selectively beats trigger without shrinking the bounce size.
+ */
+export const AUDIO_REACTIVE_CONFIG = {
+  /** FFT size (power of 2). 1024 gives ~43-47 Hz per bin at 44.1/48 kHz. */
+  fftSize: 1024,
+  /** Analyser internal smoothing (0 = raw/fast, 1 = sluggish). */
+  analyserSmoothing: 0.12,
+  /** Noise floor in dB for the frequency analyser. */
+  minDecibels: -84,
+  /** Loud ceiling in dB. Near 0 keeps loud tracks from clipping to 255. */
+  maxDecibels: -2,
+
+  /** Minimum frame-to-frame jump in bass needed before counting a hit (0..1). */
+  fluxThreshold: 0.022,
+  /** Bass must exceed its recent average by this ratio (1.14 = +14% louder than average). */
+  kickRatioThreshold: 1.14,
+  /** Deadzone gate (0..1) on onset strength. Weak ripples stay 0; hits above this fire at full strength. */
+  onsetGate: 0.22,
+  /** Curve exponent above the gate (<1 boosts medium kicks, >1 keeps only the hardest slams near 1.0). */
+  onsetCurve: 0.85,
+  /** Minimum ms between separate beat triggers (150 ms filters >400 BPM double-triggers). */
+  beatCooldownMs: 150,
+  /** Per-frame beat decay multiplier (lower = snappier return to rest, higher = slower float). */
+  beatDecay: 0.78,
+} as const;
+
 export interface AudioBands {
   /** Normalized sub-bass / kick energy (0..1) */
   bass: number;
@@ -18,22 +46,66 @@ interface AnalyserEntry {
   analyser: AnalyserNode;
   freqData: Uint8Array<ArrayBuffer>;
   avgBass: number;
+  prevRawBass: number;
+  bassPeak: number;
+  highPeak: number;
   runningPeak: number;
   smoothBass: number;
   smoothMid: number;
   smoothHigh: number;
   smoothBeat: number;
+  lastBeatAtMs: number;
+  lastResumeAttemptMs: number;
+  gestureHooked: boolean;
 }
 
 const analyserMap = new WeakMap<HTMLAudioElement, AnalyserEntry>();
 const failedElements = new WeakSet<HTMLAudioElement>();
+let lastAudioRef: HTMLAudioElement | null = null;
+let lastEntryRef: AnalyserEntry | null = null;
+
+export function createAudioBandsScratch(): AudioBands {
+  return { bass: 0, mid: 0, high: 0, energy: 0, beat: 0, live: false };
+}
+
+function getCachedEntry(audio: HTMLAudioElement | null): AnalyserEntry | undefined {
+  if (!audio) return undefined;
+  if (audio === lastAudioRef && lastEntryRef) {
+    return lastEntryRef;
+  }
+  const entry = analyserMap.get(audio);
+  if (entry) {
+    lastAudioRef = audio;
+    lastEntryRef = entry;
+  }
+  return entry;
+}
+
+function registerGestureUnlock(entry: AnalyserEntry): void {
+  if (entry.gestureHooked || typeof window === "undefined") return;
+  entry.gestureHooked = true;
+
+  const unlock = () => {
+    if (entry.ctx.state === "suspended") {
+      entry.ctx.resume().catch(() => {});
+    }
+    if (entry.ctx.state === "running") {
+      window.removeEventListener("pointerdown", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
+      entry.gestureHooked = false;
+    }
+  };
+
+  window.addEventListener("pointerdown", unlock, { capture: true, passive: true });
+  window.addEventListener("keydown", unlock, { capture: true, passive: true });
+}
 
 export function ensureAudioAnalyser(audio: HTMLAudioElement | null): AnalyserEntry | null {
   if (typeof window === "undefined" || !audio || failedElements.has(audio)) {
     return null;
   }
 
-  let entry = analyserMap.get(audio);
+  let entry = getCachedEntry(audio);
   if (!entry) {
     const AudioCtx =
       window.AudioContext ||
@@ -44,10 +116,10 @@ export function ensureAudioAnalyser(audio: HTMLAudioElement | null): AnalyserEnt
       const ctx = new AudioCtx();
       const source = ctx.createMediaElementSource(audio);
       const analyser = ctx.createAnalyser();
-      analyser.fftSize = 512;
-      analyser.smoothingTimeConstant = 0.52;
-      analyser.minDecibels = -86;
-      analyser.maxDecibels = -16;
+      analyser.fftSize = AUDIO_REACTIVE_CONFIG.fftSize;
+      analyser.smoothingTimeConstant = AUDIO_REACTIVE_CONFIG.analyserSmoothing;
+      analyser.minDecibels = AUDIO_REACTIVE_CONFIG.minDecibels;
+      analyser.maxDecibels = AUDIO_REACTIVE_CONFIG.maxDecibels;
 
       source.connect(analyser);
       analyser.connect(ctx.destination);
@@ -57,14 +129,22 @@ export function ensureAudioAnalyser(audio: HTMLAudioElement | null): AnalyserEnt
         ctx,
         analyser,
         freqData: new Uint8Array(buffer),
-        avgBass: 0.14,
-        runningPeak: 0.3,
+        avgBass: 0.16,
+        prevRawBass: 0,
+        bassPeak: 0.28,
+        highPeak: 0.14,
+        runningPeak: 0.28,
         smoothBass: 0,
         smoothMid: 0,
         smoothHigh: 0,
         smoothBeat: 0,
+        lastBeatAtMs: -Infinity,
+        lastResumeAttemptMs: 0,
+        gestureHooked: false,
       };
       analyserMap.set(audio, entry);
+      lastAudioRef = audio;
+      lastEntryRef = entry;
     } catch {
       failedElements.add(audio);
       return null;
@@ -72,7 +152,12 @@ export function ensureAudioAnalyser(audio: HTMLAudioElement | null): AnalyserEnt
   }
 
   if (entry.ctx.state === "suspended") {
-    entry.ctx.resume().catch(() => {});
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (now - entry.lastResumeAttemptMs >= 400) {
+      entry.lastResumeAttemptMs = now;
+      entry.ctx.resume().catch(() => {});
+    }
+    registerGestureUnlock(entry);
   }
 
   return entry;
@@ -89,78 +174,143 @@ function bandAverage(data: Uint8Array, startBin: number, endBin: number): number
   return sum / ((to - from) * 255);
 }
 
+function writeBands(
+  out: AudioBands | undefined,
+  bass: number,
+  mid: number,
+  high: number,
+  energy: number,
+  beat: number,
+  live: boolean
+): AudioBands {
+  if (out) {
+    out.bass = bass;
+    out.mid = mid;
+    out.high = high;
+    out.energy = energy;
+    out.beat = beat;
+    out.live = live;
+    return out;
+  }
+  return { bass, mid, high, energy, beat, live };
+}
+
 export function sampleAudioBands(
   audio: HTMLAudioElement | null,
   isPlaying: boolean,
-  timeMs: number
+  timeMs: number,
+  out?: AudioBands
 ): AudioBands {
   if (!isPlaying) {
-    const entry = audio ? analyserMap.get(audio) : undefined;
+    const entry = getCachedEntry(audio);
     if (entry) {
       entry.smoothBass *= 0.84;
       entry.smoothMid *= 0.86;
       entry.smoothHigh *= 0.86;
-      entry.smoothBeat *= 0.78;
-      return {
-        bass: entry.smoothBass,
-        mid: entry.smoothMid,
-        high: entry.smoothHigh,
-        energy: (entry.smoothBass + entry.smoothMid) * 0.5,
-        beat: entry.smoothBeat,
-        live: true,
-      };
+      entry.smoothBeat *= AUDIO_REACTIVE_CONFIG.beatDecay;
+      return writeBands(
+        out,
+        entry.smoothBass,
+        entry.smoothMid,
+        entry.smoothHigh,
+        (entry.smoothBass + entry.smoothMid) * 0.5,
+        entry.smoothBeat,
+        true
+      );
     }
-    return { bass: 0, mid: 0, high: 0, energy: 0, beat: 0, live: false };
+    return writeBands(out, 0, 0, 0, 0, 0, false);
   }
 
-  const entry = ensureAudioAnalyser(audio);
+  const cached = getCachedEntry(audio);
+  const entry = cached && cached.ctx.state === "running" ? cached : ensureAudioAnalyser(audio);
   if (entry && entry.ctx.state === "running") {
     entry.analyser.getByteFrequencyData(entry.freqData);
 
-    // At 44.1/48kHz with fftSize=512 (256 bins), each bin is ~86-94 Hz.
-    // Bins 0..3: sub-bass & kick (0..260Hz); bins 3..16: low-mid & snare; bins 16..56: vocals & air
-    const rawBass =
-      Math.max(entry.freqData[0], entry.freqData[1], (entry.freqData[2] || 0) * 0.9) / 255;
-    const rawMid = bandAverage(entry.freqData, 3, 16);
-    const rawHigh = bandAverage(entry.freqData, 16, 56);
-    const rawTotal = rawBass * 0.58 + rawMid * 0.28 + rawHigh * 0.14;
+    // At 44.1/48kHz with fftSize=1024 (512 bins), each bin is ~43-47 Hz.
+    // Skip DC bin 0; bins 1..3 (~45-140 Hz) carry kick punch without snare/chord bleed.
+    const d1 = entry.freqData[1] || 0;
+    const d2 = entry.freqData[2] || 0;
+    const d3 = entry.freqData[3] || 0;
+    const kickPeak = Math.max(d1, d2, d3 * 0.88) / 255;
+    const kickAvg = (d1 + d2 + d3 * 0.85) / (2.85 * 255);
+    const rawBass = kickPeak * 0.68 + kickAvg * 0.32;
+    const rawMid = bandAverage(entry.freqData, 5, 24);
+    const rawHigh =
+      bandAverage(entry.freqData, 24, 96) * 0.65 +
+      bandAverage(entry.freqData, 96, 220) * 0.35;
+    const rawTotal = rawBass * 0.52 + rawMid * 0.28 + rawHigh * 0.2;
 
-    if (rawTotal > 0.006) {
-      // Adaptive AGC peak so quiet verses and heavy drops both punch visibly
-      entry.runningPeak = Math.max(rawTotal, entry.runningPeak * 0.995, 0.22);
+    if (rawTotal > 0.005) {
+      entry.bassPeak = Math.max(rawBass, entry.bassPeak * 0.996, 0.24);
+      entry.highPeak = Math.max(rawHigh, entry.highPeak * 0.996, 0.1);
+      entry.runningPeak = Math.max(rawTotal, entry.runningPeak * 0.995, 0.2);
+
+      const normBass = Math.min(1, Math.pow(rawBass / entry.bassPeak, 1.15));
       const scale = 1 / entry.runningPeak;
-
-      const normBass = Math.min(1, Math.pow(rawBass * scale, 0.92));
       const normMid = Math.min(1, rawMid * scale * 1.18);
-      const normHigh = Math.min(1, rawHigh * scale * 1.38);
+      const normHigh = Math.min(1, Math.pow(rawHigh / entry.highPeak, 1.05));
 
-      entry.avgBass = entry.avgBass * 0.86 + normBass * 0.14;
-      const delta = Math.max(0, (normBass - entry.avgBass * 1.03) * 3.4);
-      const onset = Math.min(1, Math.pow(delta, 0.78));
+      // Gated transient onset: require both a sharp frame-to-frame jump and a clear spike above recent avg
+      const flux = Math.max(0, rawBass - entry.prevRawBass);
+      const avgFloor = Math.max(0.08, entry.avgBass);
+      const lift = Math.max(0, rawBass - entry.avgBass);
+      const ratio = rawBass / avgFloor;
+      entry.prevRawBass = rawBass;
+      entry.avgBass = entry.avgBass * 0.9 + rawBass * 0.1;
 
-      // Snappy kick attack + bouncy decay
+      let onset = 0;
+      if (
+        flux >= AUDIO_REACTIVE_CONFIG.fluxThreshold &&
+        ratio >= AUDIO_REACTIVE_CONFIG.kickRatioThreshold
+      ) {
+        const rawScore = Math.min(
+          1,
+          (flux * 3.6 + lift * 1.4) / Math.max(0.22, entry.bassPeak)
+        );
+        if (rawScore > AUDIO_REACTIVE_CONFIG.onsetGate) {
+          onset = Math.min(1, Math.pow(rawScore * 1.18, AUDIO_REACTIVE_CONFIG.onsetCurve));
+        }
+      }
+
+      // Cooldown prevents rolling basslines from re-triggering every frame while letting a single kick reach peak
+      let triggeredOnset = 0;
+      if (onset > 0) {
+        const sinceLastBeat = timeMs - entry.lastBeatAtMs;
+        if (sinceLastBeat >= AUDIO_REACTIVE_CONFIG.beatCooldownMs) {
+          entry.lastBeatAtMs = timeMs;
+          triggeredOnset = onset;
+        } else if (sinceLastBeat <= 48 && onset > entry.smoothBeat) {
+          triggeredOnset = onset;
+        }
+      }
+
+      // Fast kick attack + crisp decay between beats; smooth bloom on highs
       entry.smoothBass =
         normBass > entry.smoothBass
-          ? entry.smoothBass * 0.28 + normBass * 0.72
-          : entry.smoothBass * 0.8 + normBass * 0.2;
+          ? entry.smoothBass * 0.18 + normBass * 0.82
+          : entry.smoothBass * 0.72 + normBass * 0.28;
       entry.smoothMid =
         normMid > entry.smoothMid
-          ? entry.smoothMid * 0.42 + normMid * 0.58
-          : entry.smoothMid * 0.84 + normMid * 0.16;
+          ? entry.smoothMid * 0.38 + normMid * 0.62
+          : entry.smoothMid * 0.82 + normMid * 0.18;
       entry.smoothHigh =
         normHigh > entry.smoothHigh
-          ? entry.smoothHigh * 0.48 + normHigh * 0.52
+          ? entry.smoothHigh * 0.36 + normHigh * 0.64
           : entry.smoothHigh * 0.84 + normHigh * 0.16;
-      entry.smoothBeat = Math.max(onset, entry.smoothBeat * 0.8);
+      entry.smoothBeat = Math.max(
+        triggeredOnset,
+        entry.smoothBeat * AUDIO_REACTIVE_CONFIG.beatDecay
+      );
 
-      return {
-        bass: entry.smoothBass,
-        mid: entry.smoothMid,
-        high: entry.smoothHigh,
-        energy: Math.min(1, entry.smoothBass * 0.58 + entry.smoothMid * 0.28 + entry.smoothHigh * 0.14),
-        beat: entry.smoothBeat,
-        live: true,
-      };
+      return writeBands(
+        out,
+        entry.smoothBass,
+        entry.smoothMid,
+        entry.smoothHigh,
+        Math.min(1, entry.smoothBass * 0.52 + entry.smoothMid * 0.28 + entry.smoothHigh * 0.2),
+        entry.smoothBeat,
+        true
+      );
     }
   }
 
@@ -169,12 +319,14 @@ export function sampleAudioBands(
   const pulse = Math.pow(Math.max(0, Math.sin(t * Math.PI * 1.9)), 8);
   const waveA = 0.22 + 0.35 * pulse;
   const waveB = 0.24 + 0.16 * Math.sin(t * 3.1 + 0.8);
-  return {
-    bass: waveA,
-    mid: waveB,
-    high: 0.2 + 0.12 * Math.cos(t * 1.9),
-    energy: (waveA + waveB) * 0.5,
-    beat: pulse * 0.65,
-    live: false,
-  };
+  const waveHigh = 0.28 + 0.32 * (0.5 + 0.5 * Math.cos(t * 2.1));
+  return writeBands(
+    out,
+    waveA,
+    waveB,
+    waveHigh,
+    (waveA + waveB + waveHigh) / 3,
+    pulse * 0.65,
+    false
+  );
 }

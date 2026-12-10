@@ -74,6 +74,7 @@ class YTMService:
     _auth_type: Optional[str] = None
     _generation: int = 0
     _cache_lock = threading.RLock()
+    _read_lock = threading.RLock()
     _auth_status_cache: Optional[Tuple[float, YTMAuthStatus]] = None
     _library_playlists_cache: Dict[int, Tuple[float, List[YTMPlaylistSummary]]] = {}
 
@@ -167,9 +168,10 @@ class YTMService:
     @classmethod
     def invalidate_caches(cls):
         with cls._cache_lock:
-            cls._auth_status_cache = None
-            cls._library_playlists_cache.clear()
-            cls._generation += 1
+            with cls._read_lock:
+                cls._auth_status_cache = None
+                cls._library_playlists_cache.clear()
+                cls._generation += 1
 
     @classmethod
     def reset(cls):
@@ -404,8 +406,17 @@ class YTMService:
             ) from e
 
     @classmethod
+    def get_cached_auth_status(cls) -> Optional[YTMAuthStatus]:
+        with cls._read_lock:
+            if cls._auth_status_cache:
+                ts, cached = cls._auth_status_cache
+                if (time.time() - ts) < CACHE_TTL_SECONDS:
+                    return cached
+        return None
+
+    @classmethod
     def get_auth_status(cls, force_refresh: bool = False) -> YTMAuthStatus:
-        with cls._cache_lock:
+        with cls._read_lock:
             if not force_refresh and cls._auth_status_cache:
                 ts, cached = cls._auth_status_cache
                 if (time.time() - ts) < CACHE_TTL_SECONDS:
@@ -417,7 +428,7 @@ class YTMService:
             if YTM_AUTH_FILE.exists():
                 error_msg = "Google OAuth token could not be loaded. Reconnect Google OAuth in Settings."
             status = YTMAuthStatus(is_authenticated=False, error=error_msg)
-            with cls._cache_lock:
+            with cls._read_lock:
                 cls._auth_status_cache = (time.time(), status)
             return status
 
@@ -430,13 +441,13 @@ class YTMService:
                 account_name=account_name,
                 channel_id=channel_id,
             )
-            with cls._cache_lock:
+            with cls._read_lock:
                 cls._auth_status_cache = (time.time(), status)
             return status
         except Exception as e:
             logger.warning(f"YTM session check failed ({auth_type}): {e}")
             if auth_type == "browser" and cls._try_auto_resync():
-                with cls._cache_lock:
+                with cls._read_lock:
                     if cls._auth_status_cache:
                         return cls._auth_status_cache[1]
 
@@ -451,7 +462,7 @@ class YTMService:
                 auth_type=auth_type,
                 error=hint,
             )
-            with cls._cache_lock:
+            with cls._read_lock:
                 cls._auth_status_cache = (time.time(), status)
             return status
 
@@ -519,8 +530,16 @@ class YTMService:
         cls.reset()
 
     @classmethod
+    def get_cached_library_playlists(cls, limit: int = 100) -> Optional[List[YTMPlaylistSummary]]:
+        with cls._read_lock:
+            entry = cls._library_playlists_cache.get(limit)
+            if entry and (time.time() - entry[0]) < CACHE_TTL_SECONDS:
+                return entry[1]
+        return None
+
+    @classmethod
     def get_library_playlists(cls, limit: int = 100, force_refresh: bool = False) -> List[YTMPlaylistSummary]:
-        with cls._cache_lock:
+        with cls._read_lock:
             if not force_refresh and limit in cls._library_playlists_cache:
                 ts, cached = cls._library_playlists_cache[limit]
                 if (time.time() - ts) < CACHE_TTL_SECONDS:
@@ -559,7 +578,7 @@ class YTMService:
                     thumbnail_url=thumb_url,
                 )
             )
-        with cls._cache_lock:
+        with cls._read_lock:
             cls._library_playlists_cache[limit] = (time.time(), results)
         return results
 

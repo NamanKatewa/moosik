@@ -12,27 +12,39 @@ import { usePlayer } from "@/components/player/PlayerContext";
 import { YTMShelfCard, YTMTrackRow } from "@/components/ytm/YTMItems";
 
 export default function ExplorePage() {
-  const { playList } = usePlayer();
+  const { playList, playTrack } = usePlayer();
   const [data, setData] = useState<PlayerExploreResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
   const [selectedMood, setSelectedMood] = useState<string | null>(null);
   const [moodPlaylists, setMoodPlaylists] = useState<PlayerShelfItem[]>([]);
   const [loadingMood, setLoadingMood] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    setLoadError(false);
+
     getPlayerExplore("IN")
       .then((res) => {
-        if (!cancelled) setData(res);
+        if (cancelled) return;
+        setData(res);
+        setLoading(false);
       })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+      .catch(() => {
+        if (cancelled) return;
+        setLoadError(true);
+        setLoading(false);
+        retryTimer = setTimeout(() => {
+          if (!cancelled) setRetryNonce((n) => n + 1);
+        }, 2500);
       });
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
     };
-  }, []);
+  }, [retryNonce]);
 
   const handleOpenMood = async (title: string, params: string) => {
     setSelectedMood(title);
@@ -73,6 +85,27 @@ export default function ExplorePage() {
           </span>
         </div>
       </div>
+
+      {loadError && !data && (
+        <div className="rounded-xl bg-[#0F0F0F] border border-white/10 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 className="text-base font-semibold text-white">Waiting for moosik backend...</h2>
+            <p className="text-sm text-[#AAAAAA] mt-1">
+              The local server is still starting up. Retrying automatically.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true);
+              setRetryNonce((n) => n + 1);
+            }}
+            className="self-start sm:self-auto shrink-0 rounded-full bg-white text-[#030303] px-4 py-2 text-xs font-semibold hover:bg-white/90 transition-colors"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Selected Mood Playlists Drawer */}
       {selectedMood && (
@@ -123,7 +156,7 @@ export default function ExplorePage() {
                 key={`${t.video_id}-${idx}`}
                 track={t}
                 index={idx}
-                onPlay={() => playList(data.top_songs, idx)}
+                onPlay={() => playTrack(t)}
               />
             ))}
           </div>

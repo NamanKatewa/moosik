@@ -41,21 +41,9 @@ moosik is a local music analytics, playlist management, and AI companion platfor
 
 ## How to Run
 
-### Option 1: Single Click Launcher (Recommended)
-Double-click `D:\tools\moosik\start.bat` to launch both backend and frontend servers simultaneously.
+Run `.\start.bat` from the repository root (`D:\tools\moosik`), or double-click `start.bat`:
 
-### Option 2: Separate Terminals
-
-**Terminal 1 (Backend)**:
-```powershell
-cd D:\tools\moosik\backend
-.\run_backend.bat
-```
-Backend runs at `http://127.0.0.1:8000` (docs at `http://127.0.0.1:8000/docs`).
-
-**Terminal 2 (Frontend)**:
-```powershell
-cd D:\tools\moosik\frontend
-npm run dev
-```
-Frontend runs at `http://localhost:3000`.
+- `.\start.bat` (or `.\start.bat dev`): Starts FastAPI (`http://127.0.0.1:8000`, hot reload) and Next.js (`http://localhost:3000`, fast refresh) together in one terminal. Press `Ctrl+C` to stop both cleanly.
+- `.\start.bat start`: Runs production mode (`next start` + `uvicorn` without reload).
+- `.\start.bat test`: Runs backend unit tests and the frontend TypeScript check.
+- `.\start.bat stop`: Stops any leftover processes on ports `8000` and `3000`.

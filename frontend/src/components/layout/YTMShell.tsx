@@ -91,15 +91,45 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   };
 
   const hasBottomBar = Boolean(currentTrack || resolvingQuery);
+  const fullVisualizer = nowPlayingOpen && Boolean(currentTrack);
+
+  useEffect(() => {
+    if (!fullVisualizer) return;
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    html.style.overflow = "hidden";
+    body.style.overflow = "hidden";
+    return () => {
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+    };
+  }, [fullVisualizer]);
 
   return (
     <div className="min-h-screen bg-[#030303] text-[#F1F1F1]">
       {/* Fixed YTM Top Bar */}
-      <header className="fixed top-0 inset-x-0 z-50 h-16 bg-[#030303]/95 backdrop-blur-md border-b border-white/[0.08] px-3 sm:px-4 flex items-center justify-between gap-3">
+      <header
+        className={`fixed top-0 inset-x-0 z-50 h-16 backdrop-blur-md border-b px-3 sm:px-4 flex items-center justify-between gap-3 transition-colors duration-200 ${
+          fullVisualizer
+            ? "bg-[#030303]/40 border-white/[0.12] shadow-[0_4px_24px_rgba(0,0,0,0.28)]"
+            : "bg-[#030303]/95 border-white/[0.08]"
+        }`}
+      >
         {/* Left: Menu + Brand */}
         <div className="flex items-center gap-3 shrink-0">
           <button
             onClick={() => {
+              if (nowPlayingOpen) {
+                setNowPlayingOpen(false);
+                if (window.innerWidth < 768) {
+                  setMobileMenuOpen(true);
+                } else {
+                  setRailExpanded(true);
+                }
+                return;
+              }
               if (window.innerWidth < 768) {
                 setMobileMenuOpen((v) => !v);
               } else {
@@ -134,22 +164,34 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
           onSubmit={handleSearchSubmit}
           className="flex-1 max-w-xl mx-auto"
         >
-          <div className="flex items-center h-10 rounded-lg bg-[#1A1A1A] border border-white/10 focus-within:bg-[#030303] focus-within:border-white/30 px-3 transition-colors">
-            <Search className="h-4 w-4 text-[#AAAAAA] shrink-0 mr-2.5" />
+          <div
+            className={`flex items-center h-10 rounded-lg border px-3 transition-colors ${
+              fullVisualizer
+                ? "bg-black/35 border-white/15 focus-within:bg-black/60 focus-within:border-white/35"
+                : "bg-[#1A1A1A] border-white/10 focus-within:bg-[#030303] focus-within:border-white/30"
+            }`}
+          >
+            <Search
+              className={`h-4 w-4 shrink-0 mr-2.5 ${
+                fullVisualizer ? "text-white/75" : "text-[#AAAAAA]"
+              }`}
+            />
             <input
               ref={searchInputRef}
               type="text"
               value={searchValue}
               onChange={(e) => setSearchValue(e.target.value)}
               placeholder="Search songs, albums, artists, playlists"
-              className="w-full bg-transparent text-sm text-white placeholder-[#AAAAAA] focus:outline-none"
+              className={`w-full bg-transparent text-sm text-white focus:outline-none ${
+                fullVisualizer ? "placeholder-white/60" : "placeholder-[#AAAAAA]"
+              }`}
             />
             {searchValue && (
               <button
                 type="button"
                 onClick={() => setSearchValue("")}
                 aria-label="Clear search"
-                className="p-1 text-[#AAAAAA] hover:text-white"
+                className="p-1 text-white/70 hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -172,7 +214,11 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
               href="/settings?tab=connections"
               onClick={() => setNowPlayingOpen(false)}
               title={`Connected: ${accountName || "YouTube Music"}`}
-              className="hidden sm:inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#272727] text-xs font-semibold text-white hover:bg-[#3A3A3A] transition-colors"
+              className={`hidden sm:inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold text-white transition-colors ${
+                fullVisualizer
+                  ? "bg-white/20 hover:bg-white/30"
+                  : "bg-[#272727] hover:bg-[#3A3A3A]"
+              }`}
             >
               {(accountName || "M").slice(0, 1).toUpperCase()}
             </Link>
@@ -186,6 +232,8 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
             className={`p-2 rounded-full transition-colors ${
               pathname?.startsWith("/settings") && !nowPlayingOpen
                 ? "bg-white/15 text-white"
+                : fullVisualizer
+                ? "text-white/80 hover:text-white hover:bg-white/15"
                 : "text-[#AAAAAA] hover:text-white hover:bg-white/10"
             }`}
           >

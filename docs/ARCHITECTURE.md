@@ -87,7 +87,6 @@ D:\Tools\moosik\
 │   │       ├── stats.py         # /api/stats
 │   │       └── settings.py      # /api/settings
 │   ├── cli.py                   # CLI importer for large dumps
-│   ├── run_backend.bat          # Startup script for backend
 │   └── requirements.txt
 ├── frontend\
 │   ├── src\
@@ -106,11 +105,12 @@ D:\Tools\moosik\
 │   │   │   └── utils.ts         # Formatting & styling helpers
 │   │   └── types\
 │   │       └── api.ts           # Generated via openapi-typescript
-│   ├── run_frontend.bat         # Startup script for frontend
 │   ├── package.json
 │   ├── tailwind.config.js
 │   └── tsconfig.json
-├── start.bat                    # One-click Windows launch script
+├── scripts\
+│   └── run.mjs                  # Unified dev/start/test/stop runner
+├── start.bat                    # Single repo entry point
 └── docs\
     └── ARCHITECTURE.md
 ```

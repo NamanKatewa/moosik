@@ -10,12 +10,18 @@ import React, {
   useState,
 } from "react";
 import {
+  getAnimatedArtwork,
+  getLikedSongs,
+  getMusicVideo,
   getPlayerHome,
   getPlayerLyrics,
   getPlayerStreamUrl,
   getSongRelated,
+  getTrackLikeStatus,
   getWatchQueue,
+  PlayerAnimatedArtworkResponse,
   PlayerLyricsResponse,
+  PlayerMusicVideoResponse,
   PlayerRelatedResponse,
   PlayerTrackItem,
   prefetchPlayerStreams,
@@ -55,8 +61,7 @@ interface PlayerContextValue {
   videoError: string | null;
   videoQuality: VideoQuality;
   resolvingQuery: string | null;
-  progress: number;
-  duration: number;
+  seekNonce: number;
   volume: number;
   isMuted: boolean;
   shuffle: boolean;
@@ -68,10 +73,14 @@ interface PlayerContextValue {
   nowPlayingTab: NowPlayingTab;
   lyrics: PlayerLyricsResponse | null;
   loadingLyrics: boolean;
+  animatedArtwork: PlayerAnimatedArtworkResponse | null;
+  musicVideo: PlayerMusicVideoResponse | null;
+  loadingMusicVideo: boolean;
   related: PlayerRelatedResponse | null;
   loadingRelated: boolean;
   playbackError: string | null;
   likedIds: Set<string>;
+  dislikedIds: Set<string>;
   libraryPlaylists: YTMPlaylistSummary[];
   isYtmAuthed: boolean;
   accountName: string | null;
@@ -117,16 +126,27 @@ interface PlayerContextValue {
   setVideoError: (err: string | null) => void;
   syncAudioWithVideoReady: () => void;
   pauseAudioForVideoBuffer: () => void;
+  recoverAudioFromVideoError: (message: string) => void;
   getPlaybackTimeSec: () => number;
   switchLyricsSource: (sourceKey: string) => Promise<void>;
   setAutoRadio: (val: boolean) => void;
   setNowPlayingOpen: (open: boolean) => void;
   setNowPlayingTab: (tab: NowPlayingTab) => void;
   toggleLike: (videoId: string) => Promise<void>;
+  toggleDislike: (videoId: string) => Promise<void>;
   closePlayer: () => void;
 }
 
+export interface PlayerProgressContextValue {
+  progress: number;
+  duration: number;
+}
+
 const PlayerContext = createContext<PlayerContextValue | null>(null);
+const PlayerProgressContext = createContext<PlayerProgressContextValue>({
+  progress: 0,
+  duration: 0,
+});
 
 export function usePlayer() {
   const ctx = useContext(PlayerContext);
@@ -134,6 +154,10 @@ export function usePlayer() {
     throw new Error("usePlayer must be used inside PlayerProvider");
   }
   return ctx;
+}
+
+export function usePlayerProgress() {
+  return useContext(PlayerProgressContext);
 }
 
 function loadYouTubeIframeApi(): Promise<void> {
@@ -215,6 +239,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [resolvingQuery, setResolvingQuery] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [seekNonce, setSeekNonce] = useState(0);
+  const progressRef = useRef(0);
+  const durationRef = useRef(0);
+  const setProgressSafe = useCallback((val: number) => {
+    progressRef.current = val;
+    setProgress(val);
+  }, []);
+  const setDurationSafe = useCallback((val: number) => {
+    durationRef.current = val;
+    setDuration(val);
+  }, []);
   const [volume, setVolumeState] = useState(0.85);
   const [isMuted, setIsMuted] = useState(false);
   const [shuffle, setShuffle] = useState(false);
@@ -225,15 +260,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [videoError, setVideoError] = useState<string | null>(null);
   const [embedFallbackForVideo, setEmbedFallbackForVideo] = useState<string | null>(null);
   const [autoRadio, setAutoRadio] = useState(true);
-  const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  const [nowPlayingOpen, setNowPlayingOpenState] = useState(false);
   const [nowPlayingTab, setNowPlayingTab] = useState<NowPlayingTab>("upnext");
   const [lyrics, setLyrics] = useState<PlayerLyricsResponse | null>(null);
   const [loadingLyrics, setLoadingLyrics] = useState(false);
+  const [animatedArtwork, setAnimatedArtwork] = useState<PlayerAnimatedArtworkResponse | null>(null);
+  const [musicVideo, setMusicVideo] = useState<PlayerMusicVideoResponse | null>(null);
+  const [loadingMusicVideo, setLoadingMusicVideo] = useState(false);
   const [related, setRelated] = useState<PlayerRelatedResponse | null>(null);
   const [loadingRelated, setLoadingRelated] = useState(false);
   const relatedCacheRef = useRef<Map<string, PlayerRelatedResponse>>(new Map());
+  const lyricsBrowseMapRef = useRef<Map<string, string>>(new Map());
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
+  const [dislikedIds, setDislikedIds] = useState<Set<string>>(new Set());
+  const ratedKnownRef = useRef<Map<string, "LIKE" | "DISLIKE" | "INDIFFERENT">>(new Map());
+  const userToggledRatingsRef = useRef<Set<string>>(new Set());
 
   const [libraryPlaylists, setLibraryPlaylists] = useState<YTMPlaylistSummary[]>([]);
   const [isYtmAuthed, setIsYtmAuthed] = useState(false);
@@ -307,6 +349,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setVideoElement(el);
   }, []);
   const pausedForVideoRef = useRef(false);
+  const lastVideoResyncAtRef = useRef(0);
+  const setNowPlayingOpen = useCallback((open: boolean) => {
+    if (open) {
+      ensureAudioAnalyser(audioRef.current);
+    }
+    setNowPlayingOpenState(open);
+  }, []);
   const ytHostRef = useRef<HTMLDivElement>(null);
   const ytPlayerRef = useRef<any>(null);
   const ytReadyRef = useRef(false);
@@ -329,29 +378,151 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return "stream";
   }, [currentTrack, embedFallbackForVideo]);
 
+  const activeMusicVideoId =
+    musicVideo?.available && musicVideo.music_video_id ? musicVideo.music_video_id : null;
+
+  const effectiveAudioVideoId = currentTrack
+    ? playMode === "video" && activeMusicVideoId
+      ? activeMusicVideoId
+      : currentTrack.video_id
+    : null;
+
+  const syncRatingsFromTracks = useCallback(
+    (tracks: PlayerTrackItem[], opts?: { skipUserToggled?: boolean }) => {
+      const additionsLike: string[] = [];
+      const removalsLike: string[] = [];
+      const additionsDislike: string[] = [];
+      const removalsDislike: string[] = [];
+
+      for (const t of tracks) {
+        const vid = t.video_id;
+        const raw = typeof t.like_status === "string" ? t.like_status.toUpperCase() : "";
+        if (!vid || (raw !== "LIKE" && raw !== "DISLIKE" && raw !== "INDIFFERENT")) {
+          continue;
+        }
+        if (opts?.skipUserToggled && userToggledRatingsRef.current.has(vid)) {
+          continue;
+        }
+        const status = raw as "LIKE" | "DISLIKE" | "INDIFFERENT";
+        ratedKnownRef.current.set(vid, status);
+        if (status === "LIKE") {
+          additionsLike.push(vid);
+          removalsDislike.push(vid);
+        } else if (status === "DISLIKE") {
+          additionsDislike.push(vid);
+          removalsLike.push(vid);
+        } else {
+          removalsLike.push(vid);
+          removalsDislike.push(vid);
+        }
+      }
+
+      if (additionsLike.length > 0 || removalsLike.length > 0) {
+        setLikedIds((prev) => {
+          let changed = false;
+          for (const id of additionsLike) {
+            if (!prev.has(id)) {
+              changed = true;
+              break;
+            }
+          }
+          if (!changed) {
+            for (const id of removalsLike) {
+              if (prev.has(id)) {
+                changed = true;
+                break;
+              }
+            }
+          }
+          if (!changed) return prev;
+          const next = new Set(prev);
+          for (const id of additionsLike) next.add(id);
+          for (const id of removalsLike) next.delete(id);
+          return next;
+        });
+      }
+
+      if (additionsDislike.length > 0 || removalsDislike.length > 0) {
+        setDislikedIds((prev) => {
+          let changed = false;
+          for (const id of additionsDislike) {
+            if (!prev.has(id)) {
+              changed = true;
+              break;
+            }
+          }
+          if (!changed) {
+            for (const id of removalsDislike) {
+              if (prev.has(id)) {
+                changed = true;
+                break;
+              }
+            }
+          }
+          if (!changed) return prev;
+          const next = new Set(prev);
+          for (const id of additionsDislike) next.add(id);
+          for (const id of removalsDislike) next.delete(id);
+          return next;
+        });
+      }
+    },
+    []
+  );
+
+  const syncLikedLibrary = useCallback(async () => {
+    try {
+      const liked = await getLikedSongs(500);
+      syncRatingsFromTracks(
+        liked.map((t) => ({ ...t, like_status: t.like_status || "LIKE" })),
+        { skipUserToggled: true }
+      );
+    } catch {
+      // Non-critical if user has no liked songs yet or session expired
+    }
+  }, [syncRatingsFromTracks]);
+
   const refreshSidebarLibrary = useCallback(async () => {
     try {
       const home = await getPlayerHome(true);
       setIsYtmAuthed(home.is_authenticated);
       setAccountName(home.account_name || null);
       setLibraryPlaylists(home.library_playlists || []);
+      if (home.is_authenticated) {
+        void syncLikedLibrary();
+      }
     } catch {
       // Backend might be booting
     }
-  }, []);
+  }, [syncLikedLibrary]);
 
   useEffect(() => {
     let cancelled = false;
-    getPlayerHome()
-      .then((home) => {
-        if (cancelled) return;
-        setIsYtmAuthed(home.is_authenticated);
-        setAccountName(home.account_name || null);
-        setLibraryPlaylists(home.library_playlists || []);
-      })
-      .catch(() => {
-        // Backend might be booting
-      });
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempts = 0;
+
+    const loadHomeState = () => {
+      getPlayerHome()
+        .then((home) => {
+          if (cancelled) return;
+          setIsYtmAuthed(home.is_authenticated);
+          setAccountName(home.account_name || null);
+          setLibraryPlaylists(home.library_playlists || []);
+          if (home.is_authenticated) {
+            void syncLikedLibrary();
+          }
+        })
+        .catch(() => {
+          if (cancelled) return;
+          if (attempts < 4) {
+            attempts += 1;
+            retryTimer = setTimeout(loadHomeState, 2000);
+          }
+        });
+    };
+
+    loadHomeState();
+
     try {
       const savedVol = localStorage.getItem("moosik_player_vol");
       if (savedVol !== null) {
@@ -372,8 +543,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
     };
-  }, []);
+  }, [syncLikedLibrary]);
 
   // Keep audio volume synced
   useEffect(() => {
@@ -411,7 +583,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         ytPlayerRef.current.seekTo(0, true);
         ytPlayerRef.current.playVideo();
       }
-      setProgress(0);
+      setProgressSafe(0);
+      setSeekNonce((n) => n + 1);
       activeSecondsRef.current = 0;
       playInstanceRef.current += 1;
       scrobbledKeyRef.current = null;
@@ -448,14 +621,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     } else {
       setIsPlaying(false);
     }
-  }, [queue, currentIndex, repeatMode, shuffle, autoRadio, currentTrack, effectiveEngine, playMode]);
+  }, [queue, currentIndex, repeatMode, shuffle, autoRadio, currentTrack, effectiveEngine, playMode, setProgressSafe]);
 
   useEffect(() => {
     nextTrackRef.current = nextTrack;
   }, [nextTrack]);
 
   const prevTrack = useCallback(() => {
-    if (progress > 4) {
+    if (progressRef.current > 4) {
       if (effectiveEngine === "stream" && audioRef.current) {
         audioRef.current.currentTime = 0;
         if (videoRef.current && videoRef.current.readyState >= 1) {
@@ -464,7 +637,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       } else if (ytPlayerRef.current && ytReadyRef.current) {
         ytPlayerRef.current.seekTo(0, true);
       }
-      setProgress(0);
+      setProgressSafe(0);
+      setSeekNonce((n) => n + 1);
       return;
     }
     if (currentIndex > 0) {
@@ -472,9 +646,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     } else if (repeatMode === "all" && queue.length > 0) {
       setCurrentIndex(queue.length - 1);
     }
-  }, [progress, currentIndex, repeatMode, queue.length, effectiveEngine]);
+  }, [currentIndex, repeatMode, queue.length, effectiveEngine, setProgressSafe]);
 
-  // Prefetch next 2 queue tracks whenever index changes
+  // Prefetch next 2 queue streams immediately and warm next track lyrics after current track settles
   useEffect(() => {
     if (currentIndex < 0 || queue.length === 0) return;
     const upcoming = queue
@@ -483,16 +657,42 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (upcoming.length > 0) {
       prefetchPlayerStreams(upcoming);
     }
+    const nextUp = queue[currentIndex + 1];
+    if (!nextUp) return;
+    const timer = setTimeout(() => {
+      getPlayerLyrics(nextUp.video_id, {
+        browseId: lyricsBrowseMapRef.current.get(nextUp.video_id) || null,
+        title: nextUp.title,
+        artist: nextUp.artist,
+        durationSeconds: nextUp.duration_seconds,
+      }).catch(() => {});
+      getAnimatedArtwork(nextUp.video_id, {
+        title: nextUp.title,
+        artist: nextUp.artist,
+        album: nextUp.album,
+        durationSeconds: nextUp.duration_seconds,
+      }).catch(() => {});
+      getMusicVideo(nextUp.video_id, {
+        title: nextUp.title,
+        artist: nextUp.artist,
+        durationSeconds: nextUp.duration_seconds,
+      }).catch(() => {});
+    }, 1200);
+    return () => clearTimeout(timer);
   }, [currentIndex, queue]);
 
-  // Reset scrobble counter and fetch rich lyrics when currentTrack changes
+  // Reset scrobble counter and fetch rich lyrics + animated artwork + official MV when currentTrack changes
   useEffect(() => {
     if (!currentTrack) {
       setLyrics(null);
+      setAnimatedArtwork(null);
+      setMusicVideo(null);
+      setLoadingMusicVideo(false);
       setRelated(null);
       setLoadingRelated(false);
-      setProgress(0);
-      setDuration(0);
+      setProgressSafe(0);
+      setDurationSafe(0);
+      setSeekNonce((n) => n + 1);
       setVideoError(null);
       setVideoBuffering(false);
       pausedForVideoRef.current = false;
@@ -506,15 +706,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setVideoError(null);
     setVideoBuffering(false);
     pausedForVideoRef.current = false;
-    setProgress(0);
-    setDuration(currentTrack.duration_seconds || 0);
+    setProgressSafe(0);
+    setDurationSafe(currentTrack.duration_seconds || 0);
+    setSeekNonce((n) => n + 1);
 
     const cachedRelated = relatedCacheRef.current.get(currentTrack.video_id) || null;
     setRelated(cachedRelated);
 
     let cancelled = false;
     setLoadingLyrics(true);
+    setAnimatedArtwork(null);
+    setMusicVideo(null);
+    setLoadingMusicVideo(true);
+
     getPlayerLyrics(currentTrack.video_id, {
+      browseId: lyricsBrowseMapRef.current.get(currentTrack.video_id) || null,
       title: currentTrack.title,
       artist: currentTrack.artist,
       durationSeconds: currentTrack.duration_seconds,
@@ -529,10 +735,69 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (!cancelled) setLoadingLyrics(false);
       });
 
+    getAnimatedArtwork(currentTrack.video_id, {
+      title: currentTrack.title,
+      artist: currentTrack.artist,
+      album: currentTrack.album,
+      durationSeconds: currentTrack.duration_seconds,
+    })
+      .then((res) => {
+        if (!cancelled) setAnimatedArtwork(res);
+      })
+      .catch(() => {
+        if (!cancelled) setAnimatedArtwork(null);
+      });
+
+    getMusicVideo(currentTrack.video_id, {
+      title: currentTrack.title,
+      artist: currentTrack.artist,
+      durationSeconds: currentTrack.duration_seconds,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        setMusicVideo(res);
+        if (!res.available) {
+          setPlayModeState((prev) => (prev === "video" ? "song" : prev));
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setMusicVideo({ video_id: currentTrack.video_id, available: false });
+        setPlayModeState((prev) => (prev === "video" ? "song" : prev));
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingMusicVideo(false);
+      });
+
     return () => {
       cancelled = true;
     };
-  }, [currentTrack?.video_id, currentIndex]);
+  }, [currentTrack?.video_id, currentIndex, setProgressSafe, setDurationSafe]);
+
+  // Ensure current track's like/dislike status is synced with YTM even for songs past initial liked slice
+  useEffect(() => {
+    const vid = currentTrack?.video_id;
+    if (!vid) return;
+    if (currentTrack.like_status) {
+      syncRatingsFromTracks([currentTrack], { skipUserToggled: true });
+    }
+    if (!isYtmAuthed || ratedKnownRef.current.has(vid)) return;
+
+    let cancelled = false;
+    getTrackLikeStatus(vid)
+      .then((res) => {
+        if (cancelled || !res.like_status) return;
+        syncRatingsFromTracks(
+          [{ ...currentTrack, video_id: res.video_id || vid, like_status: res.like_status }],
+          { skipUserToggled: true }
+        );
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack, isYtmAuthed, syncRatingsFromTracks]);
 
   // Lazy-fetch genuine YouTube Music Related sections when the Related tab is open
   useEffect(() => {
@@ -579,6 +844,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     getWatchQueue(vid, 2)
       .then((wp) => {
         if (cancelled) return;
+        if (wp.lyrics_browse_id) {
+          lyricsBrowseMapRef.current.set(vid, wp.lyrics_browse_id);
+        }
         const canonical = wp.tracks.find((t) => t.video_id === vid);
         if (!canonical) return;
         setQueue((prev) =>
@@ -621,7 +889,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const audio = audioRef.current;
       if (!audio) return;
 
-      const streamUrl = getPlayerStreamUrl(currentTrack.video_id);
+      const mediaVideoId = effectiveAudioVideoId || currentTrack.video_id;
+      const streamUrl = getPlayerStreamUrl(mediaVideoId);
       setIsBuffering(true);
       audio.src = streamUrl;
       audio.volume = isMuted ? 0 : volume;
@@ -644,6 +913,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       };
     } else {
       // Embed mode (Video toggle or fallback)
+      const mediaVideoId = effectiveAudioVideoId || currentTrack.video_id;
       if (audioRef.current) {
         audioRef.current.pause();
       }
@@ -656,7 +926,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (!ytPlayerRef.current) {
           ytReadyRef.current = false;
           ytPlayerRef.current = new window.YT.Player(ytHostRef.current, {
-            videoId: currentTrack.video_id,
+            videoId: mediaVideoId,
             width: "100%",
             height: "100%",
             playerVars: {
@@ -684,7 +954,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                   setIsPlaying(true);
                   setIsBuffering(false);
                   const d = ev.target.getDuration();
-                  if (d > 0) setDuration(d);
+                  if (d > 0) setDurationSafe(d);
                 } else if (state === window.YT.PlayerState.PAUSED) {
                   setIsPlaying(false);
                 } else if (state === window.YT.PlayerState.BUFFERING) {
@@ -702,7 +972,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         } else if (ytReadyRef.current) {
           try {
             ytPlayerRef.current.loadVideoById({
-              videoId: currentTrack.video_id,
+              videoId: mediaVideoId,
               startSeconds: seekTarget || 0,
             });
             setIsPlaying(true);
@@ -716,7 +986,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         cancelled = true;
       };
     }
-  }, [currentTrack?.video_id, currentIndex, effectiveEngine]);
+  }, [currentTrack?.video_id, currentIndex, effectiveEngine, effectiveAudioVideoId]);
 
   // Poll YouTube embed progress when in embed mode
   useEffect(() => {
@@ -726,13 +996,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         try {
           const cur = ytPlayerRef.current.getCurrentTime();
           const dur = ytPlayerRef.current.getDuration();
-          if (typeof cur === "number") setProgress(cur);
-          if (typeof dur === "number" && dur > 0) setDuration(dur);
+          if (typeof cur === "number") setProgressSafe(cur);
+          if (typeof dur === "number" && dur > 0) setDurationSafe(dur);
         } catch {}
       }
     }, 500);
     return () => clearInterval(id);
-  }, [effectiveEngine, isPlaying]);
+  }, [effectiveEngine, isPlaying, setProgressSafe, setDurationSafe]);
 
   // Active listen-time counter -> scrobble to moosik.db after 30s real playback
   useEffect(() => {
@@ -743,7 +1013,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       activeSecondsRef.current += 1;
       if (activeSecondsRef.current >= 30 && scrobbledKeyRef.current !== key) {
         scrobbledKeyRef.current = key;
-        const durMs = Math.round((duration || currentTrack.duration_seconds || 210) * 1000);
+        const durMs = Math.round((durationRef.current || currentTrack.duration_seconds || 210) * 1000);
         scrobblePlayerTrack({
           video_id: currentTrack.video_id,
           title: currentTrack.title,
@@ -756,7 +1026,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [currentTrack, isPlaying, isBuffering, duration]);
+  }, [currentTrack, isPlaying, isBuffering]);
 
   // MediaSession OS controls
   useEffect(() => {
@@ -799,7 +1069,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   // Keep muted <video> element aligned with master <audio> element during Video mode
   useEffect(() => {
-    if (effectiveEngine !== "stream" || playMode !== "video") {
+    if (effectiveEngine !== "stream" || playMode !== "video" || !activeMusicVideoId) {
       if (pausedForVideoRef.current) {
         pausedForVideoRef.current = false;
         setVideoBuffering(false);
@@ -818,7 +1088,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
       if (!audio.paused && !pausedForVideoRef.current) {
         const drift = Math.abs(video.currentTime - audio.currentTime);
-        if (drift > 0.35) {
+        const nowMs = Date.now();
+        if (drift > 0.6 && video.readyState >= 3 && nowMs - lastVideoResyncAtRef.current > 1200) {
+          lastVideoResyncAtRef.current = nowMs;
           video.currentTime = audio.currentTime;
         }
         if (video.paused && !videoBuffering) {
@@ -830,17 +1102,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }, 350);
 
     return () => clearInterval(syncInterval);
-  }, [effectiveEngine, playMode, videoError, videoBuffering]);
+  }, [effectiveEngine, playMode, activeMusicVideoId, videoError, videoBuffering]);
 
   const pauseAudioForVideoBuffer = useCallback(() => {
-    if (effectiveEngine !== "stream" || playMode !== "video") return;
+    if (effectiveEngine !== "stream" || playMode !== "video" || !activeMusicVideoId) return;
     setVideoBuffering(true);
     const audio = audioRef.current;
     if (audio && !audio.paused) {
       pausedForVideoRef.current = true;
       audio.pause();
     }
-  }, [effectiveEngine, playMode]);
+  }, [effectiveEngine, playMode, activeMusicVideoId]);
+
+  const recoverAudioFromVideoError = useCallback((message: string) => {
+    setVideoError(message);
+    setVideoBuffering(false);
+    if (pausedForVideoRef.current) {
+      pausedForVideoRef.current = false;
+      audioRef.current?.play().catch(() => {});
+    }
+  }, []);
 
   const syncAudioWithVideoReady = useCallback(() => {
     setVideoBuffering(false);
@@ -877,8 +1158,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (typeof t === "number") return t;
       } catch {}
     }
-    return progress;
-  }, [effectiveEngine, progress]);
+    return progressRef.current;
+  }, [effectiveEngine]);
 
   const switchLyricsSource = useCallback(
     async (sourceKey: string) => {
@@ -886,6 +1167,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setLoadingLyrics(true);
       try {
         const res = await getPlayerLyrics(currentTrack.video_id, {
+          browseId: lyricsBrowseMapRef.current.get(currentTrack.video_id) || null,
           title: currentTrack.title,
           artist: currentTrack.artist,
           durationSeconds: currentTrack.duration_seconds,
@@ -940,8 +1222,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const seek = useCallback(
     (seconds: number) => {
-      const clamped = Math.max(0, Math.min(seconds, duration || seconds));
-      setProgress(clamped);
+      const dur = durationRef.current;
+      const clamped = Math.max(0, Math.min(seconds, dur || seconds));
+      setProgressSafe(clamped);
+      setSeekNonce((n) => n + 1);
       if (effectiveEngine === "stream" && audioRef.current) {
         audioRef.current.currentTime = clamped;
         if (videoRef.current && videoRef.current.readyState >= 1) {
@@ -951,7 +1235,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         ytPlayerRef.current.seekTo(clamped, true);
       }
     },
-    [duration, effectiveEngine]
+    [effectiveEngine, setProgressSafe]
   );
 
   const setVolume = useCallback((vol: number) => {
@@ -978,13 +1262,50 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const setPlayMode = useCallback(
     (mode: PlayEngineMode) => {
       if (mode === playMode) return;
+      if (mode === "video" && (!musicVideo?.available || !musicVideo.music_video_id)) {
+        return;
+      }
+
+      if (currentTrack) {
+        const currentAudioId =
+          playMode === "video" && activeMusicVideoId ? activeMusicVideoId : currentTrack.video_id;
+        const nextAudioId =
+          mode === "video" && activeMusicVideoId ? activeMusicVideoId : currentTrack.video_id;
+        if (currentAudioId !== nextAudioId) {
+          const songDur = currentTrack.duration_seconds || durationRef.current || 0;
+          const mvDur = musicVideo?.duration_seconds || 0;
+          if (songDur > 0 && mvDur > 0 && Math.abs(songDur - mvDur) <= 4) {
+            pendingSeekRef.current = progressRef.current;
+          } else {
+            pendingSeekRef.current = 0;
+            setProgressSafe(0);
+            setSeekNonce((n) => n + 1);
+          }
+        }
+      }
+
       setVideoError(null);
+      setVideoBuffering(false);
       setPlayModeState(mode);
+      ensureAudioAnalyser(audioRef.current);
       if (mode === "video") {
         setNowPlayingOpen(true);
+      } else {
+        pausedForVideoRef.current = false;
+        if (isPlaying && audioRef.current && audioRef.current.paused) {
+          audioRef.current.play().catch(() => {});
+        }
       }
     },
-    [playMode]
+    [
+      playMode,
+      musicVideo,
+      currentTrack,
+      activeMusicVideoId,
+      isPlaying,
+      setNowPlayingOpen,
+      setProgressSafe,
+    ]
   );
 
   const setVideoQuality = useCallback((q: VideoQuality) => {
@@ -997,13 +1318,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const playTrack = useCallback(
     async (track: PlayerTrackItem, opts?: { startRadio?: boolean }) => {
+      ensureAudioAnalyser(audioRef.current);
       setEmbedFallbackForVideo(null);
+      syncRatingsFromTracks([track], { skipUserToggled: true });
       setQueue([track]);
       setCurrentIndex(0);
 
       if (opts?.startRadio !== false && autoRadio) {
         getWatchQueue(track.video_id, 24)
           .then((wp) => {
+            if (wp.lyrics_browse_id) {
+              lyricsBrowseMapRef.current.set(track.video_id, wp.lyrics_browse_id);
+            }
+            syncRatingsFromTracks(wp.tracks, { skipUserToggled: true });
             const canonical = wp.tracks.find((t) => t.video_id === track.video_id);
             const extras = wp.tracks.filter((t) => t.video_id !== track.video_id);
             setQueue((prev) => {
@@ -1021,11 +1348,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           .catch(() => {});
       }
     },
-    [autoRadio]
+    [autoRadio, syncRatingsFromTracks]
   );
 
   const playTrackByQuery = useCallback(
     async (artist: string, track: string, artworkUrl?: string | null) => {
+      ensureAudioAnalyser(audioRef.current);
       const label = `${artist} - ${track}`;
       setResolvingQuery(label);
       setPlaybackError(null);
@@ -1044,30 +1372,40 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [playTrack]
   );
 
-  const playList = useCallback((tracks: PlayerTrackItem[], startIndex: number = 0, shuffleStart: boolean = false) => {
-    if (!tracks.length) return;
-    setEmbedFallbackForVideo(null);
-    setQueue(tracks);
-    if (shuffleStart) {
-      setShuffle(true);
-      setCurrentIndex(Math.floor(Math.random() * tracks.length));
-    } else {
-      setCurrentIndex(Math.max(0, Math.min(startIndex, tracks.length - 1)));
-    }
-  }, []);
-
-  const addToQueue = useCallback((track: PlayerTrackItem) => {
-    setQueue((prev) => {
-      if (prev.length === 0) {
-        setCurrentIndex(0);
-        return [track];
+  const playList = useCallback(
+    (tracks: PlayerTrackItem[], startIndex: number = 0, shuffleStart: boolean = false) => {
+      if (!tracks.length) return;
+      ensureAudioAnalyser(audioRef.current);
+      setEmbedFallbackForVideo(null);
+      syncRatingsFromTracks(tracks, { skipUserToggled: true });
+      setQueue(tracks);
+      if (shuffleStart) {
+        setShuffle(true);
+        setCurrentIndex(Math.floor(Math.random() * tracks.length));
+      } else {
+        setCurrentIndex(Math.max(0, Math.min(startIndex, tracks.length - 1)));
       }
-      return [...prev, track];
-    });
-  }, []);
+    },
+    [syncRatingsFromTracks]
+  );
+
+  const addToQueue = useCallback(
+    (track: PlayerTrackItem) => {
+      syncRatingsFromTracks([track], { skipUserToggled: true });
+      setQueue((prev) => {
+        if (prev.length === 0) {
+          setCurrentIndex(0);
+          return [track];
+        }
+        return [...prev, track];
+      });
+    },
+    [syncRatingsFromTracks]
+  );
 
   const playNextInQueue = useCallback(
     (track: PlayerTrackItem) => {
+      syncRatingsFromTracks([track], { skipUserToggled: true });
       setQueue((prev) => {
         if (prev.length === 0 || currentIndex < 0) {
           setCurrentIndex(0);
@@ -1078,7 +1416,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         return next;
       });
     },
-    [currentIndex]
+    [currentIndex, syncRatingsFromTracks]
   );
 
   const removeFromQueue = useCallback(
@@ -1111,6 +1449,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const jumpToIndex = useCallback(
     (index: number) => {
       if (index >= 0 && index < queue.length) {
+        ensureAudioAnalyser(audioRef.current);
         setEmbedFallbackForVideo(null);
         setCurrentIndex(index);
       }
@@ -1118,36 +1457,92 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [queue.length]
   );
 
-  const startRadioForTrack = useCallback(async (track: PlayerTrackItem) => {
-    setEmbedFallbackForVideo(null);
-    setQueue([track]);
-    setCurrentIndex(0);
-    try {
-      const wp = await getWatchQueue(track.video_id, 25);
-      const canonical = wp.tracks.find((t) => t.video_id === track.video_id);
-      const extras = wp.tracks.filter((t) => t.video_id !== track.video_id);
-      setQueue((prev) => {
-        if (prev[0]?.video_id !== track.video_id) return prev;
-        const upgradedHead = mergeCanonicalTrack(prev[0], canonical);
-        return [upgradedHead, ...extras];
+  const startRadioForTrack = useCallback(
+    async (track: PlayerTrackItem) => {
+      ensureAudioAnalyser(audioRef.current);
+      setEmbedFallbackForVideo(null);
+      syncRatingsFromTracks([track], { skipUserToggled: true });
+      setQueue([track]);
+      setCurrentIndex(0);
+      try {
+        const wp = await getWatchQueue(track.video_id, 25);
+        if (wp.lyrics_browse_id) {
+          lyricsBrowseMapRef.current.set(track.video_id, wp.lyrics_browse_id);
+        }
+        syncRatingsFromTracks(wp.tracks, { skipUserToggled: true });
+        const canonical = wp.tracks.find((t) => t.video_id === track.video_id);
+        const extras = wp.tracks.filter((t) => t.video_id !== track.video_id);
+        setQueue((prev) => {
+          if (prev[0]?.video_id !== track.video_id) return prev;
+          const upgradedHead = mergeCanonicalTrack(prev[0], canonical);
+          return [upgradedHead, ...extras];
+        });
+      } catch {}
+    },
+    [syncRatingsFromTracks]
+  );
+
+  const applyExplicitRating = useCallback(
+    async (videoId: string, nextStatus: "LIKE" | "DISLIKE" | "INDIFFERENT") => {
+      const prevStatus: "LIKE" | "DISLIKE" | "INDIFFERENT" = likedIds.has(videoId)
+        ? "LIKE"
+        : dislikedIds.has(videoId)
+        ? "DISLIKE"
+        : "INDIFFERENT";
+
+      userToggledRatingsRef.current.add(videoId);
+      ratedKnownRef.current.set(videoId, nextStatus);
+
+      setLikedIds((prev) => {
+        const next = new Set(prev);
+        if (nextStatus === "LIKE") next.add(videoId);
+        else next.delete(videoId);
+        return next;
       });
-    } catch {}
-  }, []);
+      setDislikedIds((prev) => {
+        const next = new Set(prev);
+        if (nextStatus === "DISLIKE") next.add(videoId);
+        else next.delete(videoId);
+        return next;
+      });
+
+      if (isYtmAuthed) {
+        try {
+          await ratePlayerTrack(videoId, nextStatus);
+        } catch {
+          ratedKnownRef.current.set(videoId, prevStatus);
+          setLikedIds((prev) => {
+            const next = new Set(prev);
+            if (prevStatus === "LIKE") next.add(videoId);
+            else next.delete(videoId);
+            return next;
+          });
+          setDislikedIds((prev) => {
+            const next = new Set(prev);
+            if (prevStatus === "DISLIKE") next.add(videoId);
+            else next.delete(videoId);
+            return next;
+          });
+        }
+      }
+    },
+    [likedIds, dislikedIds, isYtmAuthed]
+  );
 
   const toggleLike = useCallback(
     async (videoId: string) => {
-      const nextLiked = new Set(likedIds);
-      const willLike = !nextLiked.has(videoId);
-      if (willLike) nextLiked.add(videoId);
-      else nextLiked.delete(videoId);
-      setLikedIds(nextLiked);
-      if (isYtmAuthed) {
-        try {
-          await ratePlayerTrack(videoId, willLike ? "LIKE" : "INDIFFERENT");
-        } catch {}
-      }
+      const nextStatus = likedIds.has(videoId) ? "INDIFFERENT" : "LIKE";
+      await applyExplicitRating(videoId, nextStatus);
     },
-    [likedIds, isYtmAuthed]
+    [likedIds, applyExplicitRating]
+  );
+
+  const toggleDislike = useCallback(
+    async (videoId: string) => {
+      const nextStatus = dislikedIds.has(videoId) ? "INDIFFERENT" : "DISLIKE";
+      await applyExplicitRating(videoId, nextStatus);
+    },
+    [dislikedIds, applyExplicitRating]
   );
 
   const closePlayer = useCallback(() => {
@@ -1169,7 +1564,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setIsPlaying(false);
     setQueue([]);
     setCurrentIndex(-1);
-  }, []);
+  }, [setNowPlayingOpen]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -1206,141 +1601,235 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     togglePlay,
     toggleMute,
     nowPlayingOpen,
+    setNowPlayingOpen,
     newPlaylistModalOpen,
     editPlaylistTarget,
     saveTrackTarget,
   ]);
 
-  return (
-    <PlayerContext.Provider
-      value={{
-        queue,
-        currentIndex,
-        currentTrack,
-        isPlaying,
-        isBuffering,
-        videoBuffering,
-        videoError,
-        videoQuality,
-        resolvingQuery,
-        progress,
-        duration,
-        volume,
-        isMuted,
-        shuffle,
-        repeatMode,
-        playMode,
-        effectiveEngine,
-        autoRadio,
-        nowPlayingOpen,
-        nowPlayingTab,
-        lyrics,
-        loadingLyrics,
-        related,
-        loadingRelated,
-        playbackError,
-        likedIds,
-        libraryPlaylists,
-        isYtmAuthed,
-        accountName,
-        ytHostRef,
-        audioElement,
-        videoRef,
-        videoElement,
-        bindVideoElement,
-        newPlaylistModalOpen,
-        editPlaylistTarget,
-        saveTrackTarget,
-        seedTrackForNewPlaylist,
-        playlistMutationVersion,
-        openNewPlaylistModal,
-        openEditPlaylistModal,
-        openSaveToPlaylistModal,
-        closePlaylistModals,
-        optimisticAddLibraryPlaylist,
-        optimisticUpdateLibraryPlaylist,
-        optimisticRemoveLibraryPlaylist,
-        bumpPlaylistMutationVersion,
-        refreshSidebarLibrary,
-        playTrack,
-        playTrackByQuery,
-        playList,
-        addToQueue,
-        playNextInQueue,
-        removeFromQueue,
-        clearQueue,
-        jumpToIndex,
-        startRadioForTrack,
-        togglePlay,
-        nextTrack,
-        prevTrack,
-        seek,
-        setVolume,
-        toggleMute,
-        toggleShuffle,
-        cycleRepeat,
-        setPlayMode,
-        setVideoQuality,
-        setVideoBuffering,
-        setVideoError,
-        syncAudioWithVideoReady,
-        pauseAudioForVideoBuffer,
-        getPlaybackTimeSec,
-        switchLyricsSource,
-        setAutoRadio,
-        setNowPlayingOpen,
-        setNowPlayingTab,
-        toggleLike,
-        closePlayer,
-      }}
-    >
-      {children}
+  const progressContextValue = useMemo<PlayerProgressContextValue>(
+    () => ({ progress, duration }),
+    [progress, duration]
+  );
 
-      {/* Hidden HTML5 audio element for ad-free yt-dlp streaming */}
-      <audio
-        ref={bindAudioElement}
-        crossOrigin="anonymous"
-        preload="auto"
-        onTimeUpdate={(e) => {
-          if (effectiveEngine === "stream") {
-            setProgress(e.currentTarget.currentTime);
-          }
-        }}
-        onLoadedMetadata={(e) => {
-          if (effectiveEngine === "stream" && e.currentTarget.duration > 0) {
-            setDuration(e.currentTarget.duration);
-          }
-        }}
-        onWaiting={() => {
-          if (effectiveEngine === "stream") {
-            setIsBuffering(true);
-            videoRef.current?.pause();
-          }
-        }}
-        onPlaying={(e) => {
-          if (effectiveEngine === "stream") {
-            ensureAudioAnalyser(e.currentTarget);
-            setIsBuffering(false);
-            setIsPlaying(true);
-            if (playMode === "video" && videoRef.current && videoRef.current.readyState >= 1) {
-              if (Math.abs(videoRef.current.currentTime - e.currentTarget.currentTime) > 0.3) {
-                videoRef.current.currentTime = e.currentTarget.currentTime;
-              }
-              videoRef.current.play().catch(() => {});
+  const contextValue = useMemo<PlayerContextValue>(
+    () => ({
+      queue,
+      currentIndex,
+      currentTrack,
+      isPlaying,
+      isBuffering,
+      videoBuffering,
+      videoError,
+      videoQuality,
+      resolvingQuery,
+      seekNonce,
+      volume,
+      isMuted,
+      shuffle,
+      repeatMode,
+      playMode,
+      effectiveEngine,
+      autoRadio,
+      nowPlayingOpen,
+      nowPlayingTab,
+      lyrics,
+      loadingLyrics,
+      animatedArtwork,
+      musicVideo,
+      loadingMusicVideo,
+      related,
+      loadingRelated,
+      playbackError,
+      likedIds,
+      dislikedIds,
+      libraryPlaylists,
+      isYtmAuthed,
+      accountName,
+      ytHostRef,
+      audioElement,
+      videoRef,
+      videoElement,
+      bindVideoElement,
+      newPlaylistModalOpen,
+      editPlaylistTarget,
+      saveTrackTarget,
+      seedTrackForNewPlaylist,
+      playlistMutationVersion,
+      openNewPlaylistModal,
+      openEditPlaylistModal,
+      openSaveToPlaylistModal,
+      closePlaylistModals,
+      optimisticAddLibraryPlaylist,
+      optimisticUpdateLibraryPlaylist,
+      optimisticRemoveLibraryPlaylist,
+      bumpPlaylistMutationVersion,
+      refreshSidebarLibrary,
+      playTrack,
+      playTrackByQuery,
+      playList,
+      addToQueue,
+      playNextInQueue,
+      removeFromQueue,
+      clearQueue,
+      jumpToIndex,
+      startRadioForTrack,
+      togglePlay,
+      nextTrack,
+      prevTrack,
+      seek,
+      setVolume,
+      toggleMute,
+      toggleShuffle,
+      cycleRepeat,
+      setPlayMode,
+      setVideoQuality,
+      setVideoBuffering,
+      setVideoError,
+      syncAudioWithVideoReady,
+      pauseAudioForVideoBuffer,
+      recoverAudioFromVideoError,
+      getPlaybackTimeSec,
+      switchLyricsSource,
+      setAutoRadio,
+      setNowPlayingOpen,
+      setNowPlayingTab,
+      toggleLike,
+      toggleDislike,
+      closePlayer,
+    }),
+    [
+      queue,
+      currentIndex,
+      currentTrack,
+      isPlaying,
+      isBuffering,
+      videoBuffering,
+      videoError,
+      videoQuality,
+      resolvingQuery,
+      seekNonce,
+      volume,
+      isMuted,
+      shuffle,
+      repeatMode,
+      playMode,
+      effectiveEngine,
+      autoRadio,
+      nowPlayingOpen,
+      nowPlayingTab,
+      lyrics,
+      loadingLyrics,
+      animatedArtwork,
+      musicVideo,
+      loadingMusicVideo,
+      related,
+      loadingRelated,
+      playbackError,
+      likedIds,
+      dislikedIds,
+      libraryPlaylists,
+      isYtmAuthed,
+      accountName,
+      audioElement,
+      videoElement,
+      bindVideoElement,
+      newPlaylistModalOpen,
+      editPlaylistTarget,
+      saveTrackTarget,
+      seedTrackForNewPlaylist,
+      playlistMutationVersion,
+      openNewPlaylistModal,
+      openEditPlaylistModal,
+      openSaveToPlaylistModal,
+      closePlaylistModals,
+      optimisticAddLibraryPlaylist,
+      optimisticUpdateLibraryPlaylist,
+      optimisticRemoveLibraryPlaylist,
+      bumpPlaylistMutationVersion,
+      refreshSidebarLibrary,
+      playTrack,
+      playTrackByQuery,
+      playList,
+      addToQueue,
+      playNextInQueue,
+      removeFromQueue,
+      clearQueue,
+      jumpToIndex,
+      startRadioForTrack,
+      togglePlay,
+      nextTrack,
+      prevTrack,
+      seek,
+      setVolume,
+      toggleMute,
+      toggleShuffle,
+      cycleRepeat,
+      setPlayMode,
+      setVideoQuality,
+      syncAudioWithVideoReady,
+      pauseAudioForVideoBuffer,
+      recoverAudioFromVideoError,
+      getPlaybackTimeSec,
+      switchLyricsSource,
+      setNowPlayingOpen,
+      toggleLike,
+      toggleDislike,
+      closePlayer,
+    ]
+  );
+
+  return (
+    <PlayerContext.Provider value={contextValue}>
+      <PlayerProgressContext.Provider value={progressContextValue}>
+        {children}
+
+        {/* Hidden HTML5 audio element for ad-free yt-dlp streaming */}
+        <audio
+          ref={bindAudioElement}
+          crossOrigin="anonymous"
+          preload="auto"
+          onTimeUpdate={(e) => {
+            if (effectiveEngine === "stream") {
+              setProgressSafe(e.currentTarget.currentTime);
             }
-          }
-        }}
-        onEnded={() => {
-          if (effectiveEngine === "stream") nextTrack();
-        }}
-        onError={() => {
-          if (effectiveEngine === "stream" && currentTrack) {
-            // Automatic fallback to YouTube IFrame Player API
-            pendingSeekRef.current = progress;
-            setEmbedFallbackForVideo(currentTrack.video_id);
-          }
-        }}
-      />
+          }}
+          onLoadedMetadata={(e) => {
+            if (effectiveEngine === "stream" && e.currentTarget.duration > 0) {
+              setDurationSafe(e.currentTarget.duration);
+            }
+          }}
+          onWaiting={() => {
+            if (effectiveEngine === "stream") {
+              setIsBuffering(true);
+              videoRef.current?.pause();
+            }
+          }}
+          onPlaying={(e) => {
+            if (effectiveEngine === "stream") {
+              ensureAudioAnalyser(e.currentTarget);
+              setIsBuffering(false);
+              setIsPlaying(true);
+              if (playMode === "video" && videoRef.current && videoRef.current.readyState >= 1) {
+                if (Math.abs(videoRef.current.currentTime - e.currentTarget.currentTime) > 0.3) {
+                  videoRef.current.currentTime = e.currentTarget.currentTime;
+                }
+                videoRef.current.play().catch(() => {});
+              }
+            }
+          }}
+          onEnded={() => {
+            if (effectiveEngine === "stream") nextTrack();
+          }}
+          onError={() => {
+            if (effectiveEngine === "stream" && currentTrack) {
+              // Automatic fallback to YouTube IFrame Player API
+              pendingSeekRef.current = progressRef.current;
+              setEmbedFallbackForVideo(currentTrack.video_id);
+            }
+          }}
+        />
+      </PlayerProgressContext.Provider>
     </PlayerContext.Provider>
   );
 }

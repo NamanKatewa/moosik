@@ -1,13 +1,19 @@
 "use client";
 
-import { useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { BookmarkPlus, ListPlus, Loader2, Music2, Play, Radio, Trash2, X } from "lucide-react";
 import { getArtworkSrc, PlayerShelfItem } from "@/lib/api";
 import BetterLyricsView from "./BetterLyricsView";
 import CustomVideoPlayer from "./CustomVideoPlayer";
 import KawarpBackdrop from "./KawarpBackdrop";
-import { usePlayer } from "./PlayerContext";
+import { NowPlayingTab, usePlayer } from "./PlayerContext";
+
+const RIGHT_TABS: ReadonlyArray<{ id: NowPlayingTab; label: string }> = [
+  { id: "upnext", label: "UP NEXT" },
+  { id: "lyrics", label: "LYRICS" },
+  { id: "related", label: "RELATED" },
+];
 
 function resolveShelfHref(item: PlayerShelfItem): string {
   if (item.playlist_id) {
@@ -37,7 +43,7 @@ export default function NowPlayingSheet() {
     currentIndex,
     currentTrack,
     isPlaying,
-    progress,
+    seekNonce,
     playMode,
     effectiveEngine,
     autoRadio,
@@ -45,8 +51,12 @@ export default function NowPlayingSheet() {
     nowPlayingTab,
     lyrics,
     loadingLyrics,
+    animatedArtwork,
+    musicVideo,
+    loadingMusicVideo,
     related,
     loadingRelated,
+    videoError,
     ytHostRef,
     audioElement,
     videoElement,
@@ -66,17 +76,204 @@ export default function NowPlayingSheet() {
     switchLyricsSource,
   } = usePlayer();
 
+  type VisualMode = "apple" | "canvas" | "static" | "video";
+
   const artworkStageRef = useRef<HTMLDivElement | null>(null);
+  const visualTabListRef = useRef<HTMLDivElement | null>(null);
+  const visualTabBtnRefs = useRef<Partial<Record<VisualMode, HTMLButtonElement | null>>>({});
+  const visualPillMeasuredRef = useRef(false);
+  const [visualPill, setVisualPill] = useState<{
+    left: number;
+    width: number;
+    ready: boolean;
+    animate: boolean;
+  }>({ left: 0, width: 0, ready: false, animate: false });
+
+  const prevTabIndexRef = useRef<number>(
+    Math.max(0, RIGHT_TABS.findIndex((t) => t.id === nowPlayingTab))
+  );
+  const activeRightTabIndex = Math.max(
+    0,
+    RIGHT_TABS.findIndex((t) => t.id === nowPlayingTab)
+  );
+  const [tabDirection, setTabDirection] = useState<"left" | "right" | "none">("none");
+
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [artworkChoice, setArtworkChoice] = useState<"auto" | "apple" | "canvas" | "static">("auto");
+  const [appleFailed, setAppleFailed] = useState(false);
+  const [canvasFailed, setCanvasFailed] = useState(false);
+  const [coverVideoUrl, setCoverVideoUrl] = useState<string | null>(null);
+  const [coverVideoEl, setCoverVideoEl] = useState<HTMLVideoElement | null>(null);
+  const [coverVideoReady, setCoverVideoReady] = useState(false);
+
+  const bindCoverVideo = useCallback((el: HTMLVideoElement | null) => {
+    setCoverVideoEl(el);
+    if (!el) {
+      setCoverVideoReady(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    setReducedMotion(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    setArtworkChoice("auto");
+    setAppleFailed(false);
+    setCanvasFailed(false);
+    setCoverVideoReady(false);
+    setCoverVideoEl(null);
+    visualPillMeasuredRef.current = false;
+  }, [currentTrack?.video_id]);
+
   const showEmbedFallback = effectiveEngine === "embed";
-  const showCustomVideo = !showEmbedFallback && playMode === "video";
+  const appleUrl =
+    animatedArtwork?.apple_video_url ||
+    (animatedArtwork?.source === "apple_music" ? animatedArtwork.video_url : null) ||
+    null;
+  const appleFallbackUrl =
+    animatedArtwork?.apple_fallback_url ||
+    (animatedArtwork?.source === "apple_music" ? animatedArtwork.fallback_video_url : null) ||
+    null;
+  const canvasUrl =
+    animatedArtwork?.spotify_canvas_url ||
+    (animatedArtwork?.source === "spotify_canvas" ? animatedArtwork.video_url : null) ||
+    null;
+
+  const hasApple = !showEmbedFallback && !reducedMotion && Boolean(appleUrl) && !appleFailed;
+  const hasCanvas = !showEmbedFallback && !reducedMotion && Boolean(canvasUrl) && !canvasFailed;
+  const hasMusicVideo =
+    !showEmbedFallback && Boolean(musicVideo?.available && musicVideo.music_video_id);
+  const showCustomVideo = !showEmbedFallback && playMode === "video" && (hasMusicVideo || loadingMusicVideo);
+
+  let activeVisualMode: VisualMode = "static";
+  if (showCustomVideo) {
+    activeVisualMode = "video";
+  } else if (artworkChoice === "apple" && hasApple) {
+    activeVisualMode = "apple";
+  } else if (artworkChoice === "canvas" && hasCanvas) {
+    activeVisualMode = "canvas";
+  } else if (artworkChoice === "static") {
+    activeVisualMode = "static";
+  } else if (hasApple) {
+    activeVisualMode = "apple";
+  } else if (hasCanvas) {
+    activeVisualMode = "canvas";
+  }
+
+  const visualOptions: Array<{ id: VisualMode; label: string }> = [];
+  if (hasApple) visualOptions.push({ id: "apple", label: "Apple Art" });
+  if (hasCanvas) visualOptions.push({ id: "canvas", label: "Canvas" });
+  visualOptions.push({ id: "static", label: "Cover" });
+  if (hasMusicVideo) visualOptions.push({ id: "video", label: "Video" });
+
+  const visualOptionsKey = visualOptions.map((o) => o.id).join(",");
+
+  useLayoutEffect(() => {
+    if (showEmbedFallback || visualOptions.length <= 1) {
+      visualPillMeasuredRef.current = false;
+      setVisualPill((prev) => (prev.ready ? { ...prev, ready: false, animate: false } : prev));
+      return;
+    }
+
+    const measure = () => {
+      const btn = visualTabBtnRefs.current[activeVisualMode];
+      if (!btn || btn.offsetWidth === 0) return;
+      const shouldAnimate = visualPillMeasuredRef.current && !reducedMotion;
+      visualPillMeasuredRef.current = true;
+      setVisualPill({
+        left: btn.offsetLeft,
+        width: btn.offsetWidth,
+        ready: true,
+        animate: shouldAnimate,
+      });
+    };
+
+    measure();
+    const listEl = visualTabListRef.current;
+    if (!listEl || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(listEl);
+    return () => ro.disconnect();
+  }, [activeVisualMode, visualOptionsKey, showEmbedFallback, visualOptions.length, nowPlayingOpen, reducedMotion]);
+
+  useEffect(() => {
+    const prevIdx = prevTabIndexRef.current;
+    if (activeRightTabIndex !== prevIdx) {
+      setTabDirection(activeRightTabIndex > prevIdx ? "right" : "left");
+      prevTabIndexRef.current = activeRightTabIndex;
+    }
+  }, [activeRightTabIndex]);
+
+  useEffect(() => {
+    setCoverVideoReady(false);
+    if (activeVisualMode === "apple") {
+      setCoverVideoUrl(appleUrl);
+    } else if (activeVisualMode === "canvas") {
+      setCoverVideoUrl(canvasUrl);
+    } else {
+      setCoverVideoUrl(null);
+      setCoverVideoEl(null);
+    }
+  }, [activeVisualMode, appleUrl, canvasUrl]);
+
+  const showAnimatedCover =
+    nowPlayingOpen &&
+    !showCustomVideo &&
+    !showEmbedFallback &&
+    !reducedMotion &&
+    (activeVisualMode === "apple" || activeVisualMode === "canvas") &&
+    Boolean(coverVideoUrl);
+
+  useEffect(() => {
+    if (!coverVideoEl || !showAnimatedCover) return;
+    if (isPlaying) {
+      coverVideoEl.play().catch(() => {});
+    } else {
+      coverVideoEl.pause();
+    }
+  }, [coverVideoEl, showAnimatedCover, isPlaying]);
+
+  const handleCoverVideoError = useCallback(() => {
+    setCoverVideoReady(false);
+    if (
+      activeVisualMode === "apple" &&
+      coverVideoUrl &&
+      appleFallbackUrl &&
+      coverVideoUrl !== appleFallbackUrl
+    ) {
+      setCoverVideoUrl(appleFallbackUrl);
+      return;
+    }
+    if (activeVisualMode === "apple") {
+      setAppleFailed(true);
+    } else if (activeVisualMode === "canvas") {
+      setCanvasFailed(true);
+    }
+    setArtworkChoice("auto");
+    setCoverVideoUrl(null);
+    setCoverVideoEl(null);
+  }, [activeVisualMode, coverVideoUrl, appleFallbackUrl]);
+
   const ambientArtwork = currentTrack?.artwork_url
-    ? getArtworkSrc(currentTrack.artwork_url, { size: 240 })
+    ? getArtworkSrc(currentTrack.artwork_url, { size: 128 })
     : undefined;
+  const backdropVideoElement =
+    showCustomVideo && !videoError
+      ? videoElement
+      : showAnimatedCover && coverVideoReady
+      ? coverVideoEl
+      : null;
 
   return (
     <div
       aria-hidden={!nowPlayingOpen}
-      className={`fixed inset-x-0 top-16 bottom-[72px] z-40 bg-[#030303] transition-all duration-200 ease-out overflow-hidden ${
+      className={`fixed inset-0 z-40 bg-[#030303] pt-16 pb-[72px] transition-[transform,opacity] duration-200 ease-out overflow-hidden ${
         nowPlayingOpen && currentTrack
           ? "translate-y-0 opacity-100 pointer-events-auto"
           : "translate-y-full opacity-0 pointer-events-none"
@@ -86,65 +283,141 @@ export default function NowPlayingSheet() {
       <KawarpBackdrop
         artworkUrl={ambientArtwork}
         audioElement={showEmbedFallback ? null : audioElement}
-        videoElement={showCustomVideo ? videoElement : null}
+        videoElement={backdropVideoElement}
         artworkStageRef={showCustomVideo || showEmbedFallback ? undefined : artworkStageRef}
         active={nowPlayingOpen && Boolean(currentTrack)}
         isPlaying={isPlaying}
       />
 
-      <div className="relative mx-auto h-full max-w-7xl px-4 py-6 sm:px-8 grid grid-cols-1 lg:grid-cols-12 gap-8 overflow-y-auto lg:overflow-hidden">
+      <div
+        className={`relative mx-auto h-full px-4 sm:px-8 grid grid-cols-1 lg:grid-cols-12 overflow-y-auto lg:overflow-hidden ${
+          showCustomVideo
+            ? "max-w-[1600px] py-4 gap-6"
+            : "max-w-7xl py-6 gap-8"
+        }`}
+      >
         {/* Left Stage: Song Artwork or Direct Custom Video */}
-        <div className="lg:col-span-7 flex flex-col items-center justify-center gap-5">
-          {/* Song / Video Segmented Toggle */}
-          <div className="inline-flex rounded-full bg-[#212121] p-1 text-xs font-medium">
-            <button
-              onClick={() => setPlayMode("song")}
-              className={`px-4 py-1.5 rounded-full transition-colors ${
-                playMode === "song" ? "bg-[#3A3A3A] text-white" : "text-[#AAAAAA] hover:text-white"
-              }`}
+        <div
+          className={`flex flex-col items-center justify-center ${
+            showCustomVideo ? "lg:col-span-8 gap-3.5" : "lg:col-span-7 gap-5"
+          }`}
+        >
+          {/* Visual Media Mode Switcher (only shows actually available options) */}
+          {!showEmbedFallback && visualOptions.length > 1 && (
+            <div
+              ref={visualTabListRef}
+              role="tablist"
+              aria-label="Artwork and video mode"
+              className="relative inline-flex items-center gap-0.5 rounded-full bg-white/[0.08] border border-white/10 p-1 text-xs font-medium backdrop-blur-md"
             >
-              Song
-            </button>
-            <button
-              onClick={() => setPlayMode("video")}
-              className={`px-4 py-1.5 rounded-full transition-colors ${
-                playMode === "video" ? "bg-[#3A3A3A] text-white" : "text-[#AAAAAA] hover:text-white"
-              }`}
-            >
-              Video
-            </button>
-          </div>
+              {visualPill.ready && (
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute left-0 top-1 bottom-1 rounded-full bg-white shadow-sm ${
+                    visualPill.animate
+                      ? "transition-[transform,width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                      : ""
+                  }`}
+                  style={{
+                    width: visualPill.width,
+                    transform: `translate3d(${visualPill.left}px, 0, 0)`,
+                  }}
+                />
+              )}
+              {visualOptions.map((opt) => {
+                const isSelected = activeVisualMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    ref={(el) => {
+                      visualTabBtnRefs.current[opt.id] = el;
+                    }}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    onClick={() => {
+                      if (opt.id === "video") {
+                        setPlayMode("video");
+                      } else {
+                        setArtworkChoice(opt.id);
+                        if (playMode !== "song") {
+                          setPlayMode("song");
+                        }
+                      }
+                    }}
+                    className={`relative z-10 px-3.5 py-1.5 rounded-full transition-colors duration-200 ${
+                      isSelected
+                        ? visualPill.ready
+                          ? "text-[#030303] font-semibold"
+                          : "bg-white text-[#030303] font-semibold"
+                        : "text-white/70 hover:text-white"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* Media Frame */}
-          <div className="relative w-full flex items-center justify-center">
+          <div
+            key={showCustomVideo ? "media-video" : "media-artwork"}
+            className="relative w-full flex items-center justify-center animate-panel-enter"
+          >
             {!showCustomVideo && !showEmbedFallback && currentTrack && (
               <div
                 ref={artworkStageRef}
-                style={{ willChange: "transform, box-shadow" }}
-                className="w-full max-w-[380px] sm:max-w-[420px] aspect-square rounded-lg overflow-hidden bg-[#121212] shadow-2xl"
+                style={{ willChange: "transform", clipPath: "inset(0 round 0.5rem)" }}
+                className="relative isolate w-full max-w-[380px] sm:max-w-[420px] aspect-square rounded-lg overflow-hidden bg-[#121212] shadow-2xl"
               >
                 {currentTrack.artwork_url ? (
                   <img
                     src={getArtworkSrc(currentTrack.artwork_url, { maxRes: true })}
                     alt={currentTrack.title}
                     decoding="async"
-                    className="h-full w-full object-cover"
+                    className={`h-full w-full object-cover transition-opacity duration-300 ${
+                      showAnimatedCover && coverVideoReady
+                        ? "opacity-0 delay-300"
+                        : "opacity-100"
+                    }`}
                   />
                 ) : (
                   <div className="h-full w-full flex items-center justify-center text-[#717171]">
                     <Music2 className="h-16 w-16" />
                   </div>
                 )}
+
+                {showAnimatedCover && coverVideoUrl && (
+                  <video
+                    key={coverVideoUrl}
+                    ref={bindCoverVideo}
+                    src={coverVideoUrl}
+                    crossOrigin="anonymous"
+                    autoPlay={isPlaying}
+                    loop
+                    muted
+                    playsInline
+                    preload="auto"
+                    onLoadedData={() => setCoverVideoReady(true)}
+                    onError={handleCoverVideoError}
+                    className={`absolute inset-0 h-full w-full object-cover scale-[1.015] transition-opacity duration-500 ${
+                      coverVideoReady ? "opacity-100" : "opacity-0"
+                    }`}
+                  />
+                )}
               </div>
             )}
 
-            {showCustomVideo && currentTrack && <CustomVideoPlayer />}
+            {showCustomVideo && currentTrack && (
+              <CustomVideoPlayer active={nowPlayingOpen && showCustomVideo} />
+            )}
 
             {/* Kept mounted offscreen only for rare audio-stream failure IFrame fallback */}
             <div
               className={
                 showEmbedFallback
-                  ? "w-full max-w-[680px] aspect-video rounded-lg overflow-hidden bg-black shadow-2xl"
+                  ? "w-full max-w-[900px] aspect-video rounded-lg overflow-hidden bg-black shadow-2xl"
                   : "fixed -left-[9999px] -top-[9999px] w-px h-px overflow-hidden pointer-events-none"
               }
             >
@@ -154,23 +427,41 @@ export default function NowPlayingSheet() {
 
           {/* Track Meta + Radio shortcut */}
           {currentTrack && (
-            <div className="text-center space-y-1.5 max-w-md">
-              <h2 className="text-xl font-semibold text-white truncate">{currentTrack.title}</h2>
-              <p className="text-sm text-[#AAAAAA] truncate">
-                {currentTrack.artist_id ? (
-                  <Link
-                    href={`/channel/${encodeURIComponent(currentTrack.artist_id)}`}
-                    onClick={() => setNowPlayingOpen(false)}
-                    className="hover:text-white hover:underline"
-                  >
-                    {currentTrack.artist}
-                  </Link>
-                ) : (
-                  currentTrack.artist
-                )}
-                {currentTrack.album ? ` · ${currentTrack.album}` : ""}
-              </p>
-              <div className="pt-1 flex items-center justify-center gap-2">
+            <div
+              className={
+                showCustomVideo
+                  ? "w-full flex flex-wrap items-center justify-between gap-3 px-1"
+                  : "text-center space-y-1.5 max-w-md"
+              }
+            >
+              <div className={showCustomVideo ? "min-w-0 flex-1 text-left" : "space-y-1"}>
+                <h2
+                  className={`font-semibold text-white truncate ${
+                    showCustomVideo ? "text-base sm:text-lg" : "text-xl"
+                  }`}
+                >
+                  {currentTrack.title}
+                </h2>
+                <p className="text-sm text-[#AAAAAA] truncate">
+                  {currentTrack.artist_id ? (
+                    <Link
+                      href={`/channel/${encodeURIComponent(currentTrack.artist_id)}`}
+                      onClick={() => setNowPlayingOpen(false)}
+                      className="hover:text-white hover:underline"
+                    >
+                      {currentTrack.artist}
+                    </Link>
+                  ) : (
+                    currentTrack.artist
+                  )}
+                  {currentTrack.album ? ` · ${currentTrack.album}` : ""}
+                </p>
+              </div>
+              <div
+                className={`flex items-center gap-2 shrink-0 ${
+                  showCustomVideo ? "" : "pt-1 justify-center"
+                }`}
+              >
                 <button
                   onClick={() => startRadioForTrack(currentTrack)}
                   className="inline-flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/15 px-3.5 py-1.5 text-xs font-medium text-white transition-colors"
@@ -191,32 +482,44 @@ export default function NowPlayingSheet() {
         </div>
 
         {/* Right Column: Up Next / Lyrics / Related */}
-        <div className="lg:col-span-5 flex flex-col min-h-[420px] lg:h-full overflow-hidden">
-          <div className="grid grid-cols-3 border-b border-white/10 text-xs font-medium tracking-wider shrink-0">
-            {(
-              [
-                { id: "upnext", label: "UP NEXT" },
-                { id: "lyrics", label: "LYRICS" },
-                { id: "related", label: "RELATED" },
-              ] as const
-            ).map((tab) => (
+        <div
+          className={`flex flex-col min-h-[420px] lg:h-full overflow-hidden ${
+            showCustomVideo ? "lg:col-span-4" : "lg:col-span-5"
+          }`}
+        >
+          <div className="relative grid grid-cols-3 border-b border-white/10 text-xs font-medium tracking-wider shrink-0">
+            {RIGHT_TABS.map((tab) => (
               <button
                 key={tab.id}
                 onClick={() => setNowPlayingTab(tab.id)}
-                className={`py-3 text-center transition-colors border-b-2 ${
+                className={`py-3 text-center transition-colors duration-200 ${
                   nowPlayingTab === tab.id
-                    ? "border-white text-white"
-                    : "border-transparent text-[#AAAAAA] hover:text-white"
+                    ? "text-white font-semibold"
+                    : "text-[#AAAAAA] hover:text-white"
                 }`}
               >
                 {tab.label}
               </button>
             ))}
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-0 left-0 h-[2px] w-1/3 bg-white transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              style={{
+                transform: `translate3d(${activeRightTabIndex * 100}%, 0, 0)`,
+              }}
+            />
           </div>
 
           <div
+            key={nowPlayingTab}
             className={`flex-1 pt-3 ${
               nowPlayingTab === "lyrics" ? "overflow-hidden" : "overflow-y-auto pr-1"
+            } ${
+              tabDirection === "right"
+                ? "animate-tab-from-right"
+                : tabDirection === "left"
+                ? "animate-tab-from-left"
+                : ""
             }`}
           >
             {nowPlayingTab === "upnext" && (
@@ -318,11 +621,13 @@ export default function NowPlayingSheet() {
 
             {nowPlayingTab === "lyrics" && currentTrack && (
               <BetterLyricsView
+                key={currentTrack.video_id}
                 videoId={currentTrack.video_id}
                 lyrics={lyrics}
                 loading={loadingLyrics}
                 isPlaying={isPlaying}
-                progressSec={progress}
+                active={nowPlayingOpen && nowPlayingTab === "lyrics"}
+                seekNonce={seekNonce}
                 getPlaybackTimeSec={getPlaybackTimeSec}
                 onSeek={seek}
                 onSwitchSource={switchLyricsSource}

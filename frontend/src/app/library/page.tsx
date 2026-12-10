@@ -14,18 +14,22 @@ import { usePlayer } from "@/components/player/PlayerContext";
 import { YTMTrackRow } from "@/components/ytm/YTMItems";
 
 export default function LibraryPage() {
-  const { playList, openNewPlaylistModal, libraryPlaylists } = usePlayer();
+  const { playList, playTrack, openNewPlaylistModal, libraryPlaylists } = usePlayer();
   const [home, setHome] = useState<PlayerHomeResponse | null>(null);
   const [liked, setLiked] = useState<PlayerTrackItem[]>([]);
   const [tab, setTab] = useState<"playlists" | "liked" | "history">("playlists");
   const [loading, setLoading] = useState(true);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
     getPlayerHome()
       .then(async (res) => {
         if (cancelled) return;
         setHome(res);
+        setLoading(false);
         if (res.is_authenticated) {
           try {
             const likedRes = await getLikedSongs(100);
@@ -33,13 +37,18 @@ export default function LibraryPage() {
           } catch {}
         }
       })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+      .catch(() => {
+        if (cancelled) return;
+        setLoading(false);
+        retryTimer = setTimeout(() => {
+          if (!cancelled) setRetryNonce((n) => n + 1);
+        }, 2500);
       });
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
     };
-  }, []);
+  }, [retryNonce]);
 
   const displayedPlaylists = libraryPlaylists.length > 0 ? libraryPlaylists : (home?.library_playlists || []);
 
@@ -226,7 +235,7 @@ export default function LibraryPage() {
                     key={`hist-${t.video_id}-${idx}`}
                     track={t}
                     index={idx}
-                    onPlay={() => playList(home.quick_picks, idx)}
+                    onPlay={() => playTrack(t)}
                   />
                 ))}
               </div>
