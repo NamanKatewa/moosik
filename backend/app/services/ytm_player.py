@@ -515,6 +515,7 @@ def _build_quick_picks_pool(db: Session, pool_size: int = 96) -> List[Tuple[Play
             video_id=vid,
             title=track,
             artist=artist,
+            artist_id=_resolve_artist_browse_id(artist),
             album=meta.album_name if meta else None,
             duration_seconds=dur_sec,
             duration_text=f"{dur_sec // 60}:{dur_sec % 60:02d}" if dur_sec else None,
@@ -594,6 +595,28 @@ def _looks_like_video_title(title: Optional[str]) -> bool:
 
 
 _SONG_ID_RESOLVE_CACHE: Dict[str, str] = {}
+_ARTIST_ID_RESOLVE_CACHE: Dict[str, str] = {}
+
+
+def _resolve_artist_browse_id(artist_name: Optional[str]) -> Optional[str]:
+    name = (artist_name or "").strip()
+    if not name:
+        return None
+    key = name.lower()
+    cached = _ARTIST_ID_RESOLVE_CACHE.get(key)
+    if cached:
+        return cached
+    try:
+        ytm = _get_ytm(require_auth=False)
+        results = ytm.search(name, filter="artists", limit=1) or []
+        if results:
+            browse_id = results[0].get("browseId")
+            if browse_id:
+                _ARTIST_ID_RESOLVE_CACHE[key] = browse_id
+                return browse_id
+    except Exception:
+        pass
+    return None
 
 def _resolve_song_id_for_history(title: str, artist: str, fallback_vid: Optional[str]) -> Optional[str]:
     key = f"{(artist or '').lower()}::{(title or '').lower()}"
@@ -641,11 +664,13 @@ def _db_song_items_from_rows(db: Session, rows, subtitle_fn=None) -> List[Player
         artwork = optimize_thumb_url(raw_artwork, size=240) or f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"
         dur_sec = int(dur_ms / 1000) if dur_ms else None
         subtitle = subtitle_fn(row) if subtitle_fn else artist
+        artist_id = _resolve_artist_browse_id(artist)
         items.append(PlayerShelfItem(
             item_type="song",
             title=track,
             subtitle=subtitle,
             video_id=vid,
+            artist_id=artist_id,
             artwork_url=artwork,
             duration_seconds=dur_sec,
             duration_text=f"{dur_sec // 60}:{dur_sec % 60:02d}" if dur_sec else None,

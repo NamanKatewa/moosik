@@ -132,7 +132,7 @@ export default function HomePage() {
 
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-12 text-[15px]">
       {!hasHomeContent(data) && (
         <div className="rounded-xl bg-[#0F0F0F] border border-white/10 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
@@ -163,7 +163,7 @@ export default function HomePage() {
       {data && data.quick_picks.length > 0 && (
         <section className="space-y-4">
           <div className="flex items-center justify-between gap-4">
-            <h1 className="text-2xl font-bold tracking-tight text-white">
+            <h1 className="text-3xl font-bold tracking-tight text-white">
               Quick picks
             </h1>
             <div className="flex items-center gap-2">
@@ -263,14 +263,15 @@ export default function HomePage() {
       {/* YouTube Music Home Shelves */}
       {data?.shelves.map((shelf) => (
         <section key={shelf.title} className="space-y-4">
-          <h2 className="text-xl font-bold tracking-tight text-white">
+          <h2 className="text-2xl font-bold tracking-tight text-white">
             {shelf.title}
           </h2>
-          <div className="flex gap-5 overflow-x-auto pb-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-6">
             {shelf.items.map((item, idx) => (
               <YTMShelfCard
                 key={`${shelf.title}-${item.browse_id || item.playlist_id || item.video_id || "item"}-${idx}`}
                 item={item}
+                fluid
               />
             ))}
           </div>
