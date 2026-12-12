@@ -332,15 +332,25 @@ def _parse_duration_text(text: Optional[str]) -> Optional[int]:
     return None
 
 
-def _extract_artists(item: Dict[str, Any]) -> Tuple[str, Optional[str]]:
+def _extract_artist_refs(item: Dict[str, Any]) -> List[Dict[str, Optional[str]]]:
     artists = item.get("artists")
-    if isinstance(artists, list) and artists:
-        names = [a.get("name", "") for a in artists if isinstance(a, dict) and a.get("name")]
-        first_id = next((a.get("id") for a in artists if isinstance(a, dict) and a.get("id")), None)
+    refs: List[Dict[str, Optional[str]]] = []
+    if isinstance(artists, list):
+        for a in artists:
+            if isinstance(a, dict) and a.get("name"):
+                refs.append({"name": str(a.get("name")), "id": a.get("id")})
+    if not refs and isinstance(item.get("artist"), str) and item.get("artist"):
+        refs.append({"name": str(item["artist"]), "id": None})
+    return refs
+
+
+def _extract_artists(item: Dict[str, Any]) -> Tuple[str, Optional[str]]:
+    refs = _extract_artist_refs(item)
+    if refs:
+        names = [r["name"] for r in refs if r.get("name")]
+        first_id = next((r.get("id") for r in refs if r.get("id")), None)
         if names:
             return ", ".join(names), first_id
-    if isinstance(item.get("artist"), str) and item.get("artist"):
-        return item["artist"], None
     return "Unknown Artist", None
 
 
@@ -359,6 +369,7 @@ def _normalize_track(raw: Dict[str, Any], fallback_artwork: Optional[str] = None
         return None
 
     artist_name, artist_id = _extract_artists(raw)
+    artist_refs = _extract_artist_refs(raw)
     album_obj = raw.get("album")
     album_name = album_obj.get("name") if isinstance(album_obj, dict) else (album_obj if isinstance(album_obj, str) else None)
     album_id = album_obj.get("id") if isinstance(album_obj, dict) else None
@@ -383,6 +394,7 @@ def _normalize_track(raw: Dict[str, Any], fallback_artwork: Optional[str] = None
         title=raw.get("title") or "Unknown Track",
         artist=artist_name,
         artist_id=artist_id,
+        artists=artist_refs,
         album=album_name,
         album_id=album_id,
         duration_seconds=dur_sec,
@@ -511,11 +523,13 @@ def _build_quick_picks_pool(db: Session, pool_size: int = 96) -> List[Tuple[Play
             recency_boost = max(0.0, 1.5 - (days_ago / 30.0))
 
         weight = math.sqrt(total_plays) * (1.0 + recent_count * 0.45 + recency_boost)
+        artist_id = _resolve_artist_browse_id(artist)
         item = PlayerTrackItem(
             video_id=vid,
             title=track,
             artist=artist,
-            artist_id=_resolve_artist_browse_id(artist),
+            artist_id=artist_id,
+            artists=[{"name": artist, "id": artist_id}] if artist else [],
             album=meta.album_name if meta else None,
             duration_seconds=dur_sec,
             duration_text=f"{dur_sec // 60}:{dur_sec % 60:02d}" if dur_sec else None,

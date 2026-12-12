@@ -88,16 +88,20 @@ export function YTMTrackRow({
                 E
               </span>
             )}
-            {track.artist_id ? (
-              <Link
-                href={`/channel/${encodeURIComponent(track.artist_id)}`}
-                className="truncate hover:text-white hover:underline"
-              >
-                {track.artist}
-              </Link>
-            ) : (
-              <span className="truncate">{track.artist}</span>
-            )}
+            <span className="truncate">
+              {(track.artists?.length ? track.artists : [{ name: track.artist, id: track.artist_id }]).map((a, i, arr) => (
+                <span key={`${a.id || a.name}-${i}`}>
+                  {a.id ? (
+                    <Link href={`/channel/${encodeURIComponent(a.id)}`} className="hover:text-white hover:underline">
+                      {a.name}
+                    </Link>
+                  ) : (
+                    <span>{a.name}</span>
+                  )}
+                  {i < arr.length - 1 ? ", " : ""}
+                </span>
+              ))}
+            </span>
             {track.album && (
               <>
                 <span>•</span>

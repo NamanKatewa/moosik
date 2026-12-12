@@ -675,11 +675,17 @@ class WrappedExportResponse(BaseModel):
 
 # --- Pydantic DTOs for YouTube Music Player & Browser ---
 
+class PlayerArtistRef(BaseModel):
+    name: str
+    id: Optional[str] = None
+
+
 class PlayerTrackItem(BaseModel):
     video_id: str
     title: str
     artist: str
     artist_id: Optional[str] = None
+    artists: List[PlayerArtistRef] = Field(default_factory=list)
     album: Optional[str] = None
     album_id: Optional[str] = None
     duration_seconds: Optional[int] = None
