@@ -7,14 +7,6 @@ import { getArtworkSrc, getPlayerHome, PlayerHomeResponse } from "@/lib/api";
 import { usePlayer } from "@/components/player/PlayerContext";
 import { YTMShelfCard } from "@/components/ytm/YTMItems";
 
-const QUICK_MOODS = [
-  { label: "All", mood: "" },
-  { label: "Focus", mood: "Focus" },
-  { label: "Energize", mood: "Workout" },
-  { label: "Relax", mood: "Chill" },
-  { label: "Commute", mood: "Commute" },
-];
-
 function hasHomeContent(res: PlayerHomeResponse | null | undefined): boolean {
   if (!res) return false;
   return (
@@ -30,7 +22,6 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [refreshingPicks, setRefreshingPicks] = useState(false);
-  const [activeMood, setActiveMood] = useState("All");
   const [retryNonce, setRetryNonce] = useState(0);
 
   useEffect(() => {
@@ -142,33 +133,6 @@ export default function HomePage() {
 
   return (
     <div className="space-y-10">
-      {/* YTM Mood Filter Chips */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
-        {QUICK_MOODS.map((m) =>
-          m.mood ? (
-            <Link
-              key={m.label}
-              href={`/explore?mood=${encodeURIComponent(m.mood)}`}
-              className="shrink-0 rounded-lg bg-white/10 hover:bg-white/20 px-3.5 py-1.5 text-sm font-medium text-white transition-colors"
-            >
-              {m.label}
-            </Link>
-          ) : (
-            <button
-              key={m.label}
-              onClick={() => setActiveMood(m.label)}
-              className={`shrink-0 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
-                activeMood === m.label
-                  ? "bg-white text-[#030303]"
-                  : "bg-white/10 text-white hover:bg-white/20"
-              }`}
-            >
-              {m.label}
-            </button>
-          )
-        )}
-      </div>
-
       {!hasHomeContent(data) && (
         <div className="rounded-xl bg-[#0F0F0F] border border-white/10 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
