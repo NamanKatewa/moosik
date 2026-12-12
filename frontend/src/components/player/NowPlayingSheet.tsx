@@ -82,6 +82,16 @@ export default function NowPlayingSheet() {
     togglePlay,
   } = usePlayer();
   const sheetOpen = sessionHydrated && nowPlayingOpen && Boolean(currentTrack);
+  const [sheetPaintHidden, setSheetPaintHidden] = useState(!sheetOpen);
+
+  useEffect(() => {
+    if (sheetOpen) {
+      setSheetPaintHidden(false);
+      return;
+    }
+    const t = window.setTimeout(() => setSheetPaintHidden(true), 220);
+    return () => window.clearTimeout(t);
+  }, [sheetOpen]);
 
   type VisualMode = "apple" | "canvas" | "static" | "video";
 
@@ -300,6 +310,7 @@ export default function NowPlayingSheet() {
           ? "translate-y-0 opacity-100 pointer-events-auto"
           : "translate-y-full opacity-0 pointer-events-none"
       }`}
+      style={{ visibility: sheetPaintHidden ? "hidden" : "visible", willChange: "transform, opacity" }}
     >
       {/* Better Lyrics Kawarp WebGL fluid background */}
       <KawarpBackdrop
@@ -629,6 +640,7 @@ export default function NowPlayingSheet() {
                         className={`group flex items-center justify-between gap-3 px-2 py-2.5 rounded-md transition-colors ${
                           active ? "bg-[#212121]" : "hover:bg-white/[0.06]"
                         }`}
+                        style={{ contentVisibility: "auto", containIntrinsicSize: "56px" }}
                       >
                         <button
                           onClick={() => jumpToIndex(idx)}
@@ -740,6 +752,7 @@ export default function NowPlayingSheet() {
                                 className={`group flex items-center justify-between gap-3 px-2 py-2 rounded-md transition-colors ${
                                   active ? "bg-[#212121]" : "hover:bg-white/[0.06]"
                                 }`}
+                                style={{ contentVisibility: "auto", containIntrinsicSize: "60px" }}
                               >
                                 <button
                                   onClick={() => playTrack(item)}
