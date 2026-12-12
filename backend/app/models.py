@@ -97,6 +97,7 @@ class TrackMetadata(Base):
     preview_url = Column(Text, nullable=True)
     ytm_video_id = Column(String(32), nullable=True)
     genre = Column(String(128), nullable=True)
+    artists_json = Column(Text, nullable=True)  # JSON list of {"name","id"}
     source = Column(String(32), nullable=False, default="itunes")
     fetched_at = Column(DateTime, default=datetime.datetime.utcnow)
 

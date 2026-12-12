@@ -35,9 +35,18 @@ def get_db():
         db.close()
 
 
+def _ensure_column(conn, table: str, column: str, ddl: str) -> None:
+    rows = conn.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()
+    names = {row[1] for row in rows}
+    if column not in names:
+        conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+
+
 def init_db():
     from . import models  # noqa: F401
     Base.metadata.create_all(bind=engine)
+    with engine.begin() as conn:
+        _ensure_column(conn, "track_metadata", "artists_json", "TEXT")
 
 
 def dispose_db_engine():
