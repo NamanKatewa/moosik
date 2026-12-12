@@ -724,6 +724,7 @@ class PlayerHomeResponse(BaseModel):
     quick_picks: List[PlayerTrackItem] = Field(default_factory=list)
     library_playlists: List[YTMPlaylistSummary] = Field(default_factory=list)
     shelves: List[PlayerShelf] = Field(default_factory=list)
+    ytm_shelves_ready: bool = False
 
 
 class PlayerMoodItem(BaseModel):

@@ -809,6 +809,7 @@ export interface PlayerHomeResponse {
   quick_picks: PlayerTrackItem[];
   library_playlists: YTMPlaylistSummary[];
   shelves: PlayerShelf[];
+  ytm_shelves_ready?: boolean;
 }
 
 /**
