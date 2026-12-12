@@ -291,6 +291,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [animatedArtwork, setAnimatedArtwork] = useState<PlayerAnimatedArtworkResponse | null>(null);
   const [musicVideo, setMusicVideo] = useState<PlayerMusicVideoResponse | null>(null);
   const [loadingMusicVideo, setLoadingMusicVideo] = useState(false);
+  const [nextMusicVideoId, setNextMusicVideoId] = useState<string | null>(null);
   const [related, setRelated] = useState<PlayerRelatedResponse | null>(null);
   const [loadingRelated, setLoadingRelated] = useState(false);
   const relatedCacheRef = useRef<Map<string, PlayerRelatedResponse>>(new Map());
@@ -376,6 +377,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const pausedForVideoRef = useRef(false);
   const lastVideoResyncAtRef = useRef(0);
+  const videoWaitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const setNowPlayingOpen = useCallback((open: boolean) => {
     if (open) {
       ensureAudioAnalyser(audioRef.current);
@@ -386,6 +388,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const ytPlayerRef = useRef<any>(null);
   const ytReadyRef = useRef(false);
   const pendingSeekRef = useRef<number | null>(null);
+  const lastLoadedTrackKeyRef = useRef<string>("");
 
   const activeSecondsRef = useRef(0);
   const scrobbledKeyRef = useRef<string | null>(null);
@@ -852,9 +855,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   // In video mode, resolve the next official video's audio and video URLs early.
   useEffect(() => {
-    if (playMode !== "video" || currentIndex < 0) return;
+    if (playMode !== "video" || currentIndex < 0) {
+      setNextMusicVideoId(null);
+      return;
+    }
     const nextTrack = queue[currentIndex + 1];
-    if (!nextTrack) return;
+    if (!nextTrack) {
+      setNextMusicVideoId(null);
+      return;
+    }
     let cancelled = false;
     getMusicVideo(nextTrack.video_id, {
       title: nextTrack.title,
@@ -862,13 +871,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       durationSeconds: nextTrack.duration_seconds,
     })
       .then((result) => {
-        if (cancelled || !result.available || !result.music_video_id) return;
+        if (cancelled || !result.available || !result.music_video_id) {
+          if (!cancelled) setNextMusicVideoId(null);
+          return;
+        }
+        setNextMusicVideoId(result.music_video_id);
         return prefetchPlayerStreams([result.music_video_id], {
           videoIds: [result.music_video_id],
           quality: videoQuality,
         });
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setNextMusicVideoId(null);
+      });
     return () => { cancelled = true; };
   }, [currentIndex, queue, playMode, videoQuality]);
 
@@ -897,6 +912,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setVideoError(null);
     setVideoBuffering(false);
     pausedForVideoRef.current = false;
+    pendingSeekRef.current = null;
     setProgressSafe(0);
     setDurationSafe(currentTrack.duration_seconds || 0);
     setSeekNonce((n) => n + 1);
@@ -1075,7 +1091,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    const seekTarget = pendingSeekRef.current;
+    const trackKey = `${currentTrack.video_id}:${currentIndex}`;
+    const isSameTrackReload = lastLoadedTrackKeyRef.current === trackKey;
+    lastLoadedTrackKeyRef.current = trackKey;
+
+    const currentPos = getPlaybackTimeSec();
+    const seekTarget =
+      pendingSeekRef.current ?? (isSameTrackReload && currentPos > 0 ? currentPos : null);
+    // Keep the target in a ref during reload so timeupdate(0) from audio.load()
+    // doesn't erase the resume position (e.g. when switching song <-> video).
+    if (isSameTrackReload && seekTarget !== null && seekTarget > 0 && !restorePendingRef.current) {
+      pendingSeekRef.current = seekTarget;
+    } else if (!restorePendingRef.current) {
+      pendingSeekRef.current = null;
+    }
     // Don't clear pendingSeekRef here: getPlaybackTimeSec uses it during the
     // reload gap so lyrics don't jump to 0. It's cleared once applied below.
 
@@ -1330,6 +1359,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   // Keep muted <video> element aligned with master <audio> element during Video mode
   useEffect(() => {
     if (effectiveEngine !== "stream" || playMode !== "video" || !activeMusicVideoId) {
+      if (videoWaitTimerRef.current) {
+        clearTimeout(videoWaitTimerRef.current);
+        videoWaitTimerRef.current = null;
+      }
       if (pausedForVideoRef.current) {
         pausedForVideoRef.current = false;
         setVideoBuffering(false);
@@ -1367,14 +1400,30 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const pauseAudioForVideoBuffer = useCallback(() => {
     if (effectiveEngine !== "stream" || playMode !== "video" || !activeMusicVideoId) return;
     setVideoBuffering(true);
-    const audio = audioRef.current;
-    if (audio && !audio.paused) {
-      pausedForVideoRef.current = true;
-      audio.pause();
-    }
+    // Give the video a short grace window to catch up before pausing audio.
+    // This avoids audible stalls on brief "waiting" blips.
+    if (videoWaitTimerRef.current) return;
+    videoWaitTimerRef.current = setTimeout(() => {
+      videoWaitTimerRef.current = null;
+      const audio = audioRef.current;
+      const video = videoRef.current;
+      if (!audio || !video) return;
+      if (video.readyState >= 3) {
+        setVideoBuffering(false);
+        return;
+      }
+      if (!audio.paused) {
+        pausedForVideoRef.current = true;
+        audio.pause();
+      }
+    }, 450);
   }, [effectiveEngine, playMode, activeMusicVideoId]);
 
   const recoverAudioFromVideoError = useCallback((message: string) => {
+    if (videoWaitTimerRef.current) {
+      clearTimeout(videoWaitTimerRef.current);
+      videoWaitTimerRef.current = null;
+    }
     setVideoError(message);
     setVideoBuffering(false);
     if (pausedForVideoRef.current) {
@@ -1387,6 +1436,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const audio = audioRef.current;
     const video = videoRef.current;
     if (!audio || !video) return;
+    if (videoWaitTimerRef.current) {
+      clearTimeout(videoWaitTimerRef.current);
+      videoWaitTimerRef.current = null;
+    }
 
     if (pausedForVideoRef.current && video.readyState < 3) {
       setVideoBuffering(true);
@@ -2171,6 +2224,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           <video
             key={`preload-${activeMusicVideoId}-${videoQuality}`}
             src={getPlayerVideoUrl(activeMusicVideoId, videoQuality)}
+            crossOrigin="anonymous"
+            muted
+            playsInline
+            preload="auto"
+            aria-hidden="true"
+            tabIndex={-1}
+            style={{ position: "fixed", left: "-10000px", top: 0, width: 1, height: 1, opacity: 0 }}
+          />
+        )}
+
+        {playMode === "video" && nextMusicVideoId && nextMusicVideoId !== activeMusicVideoId && (
+          <video
+            key={`next-preload-${nextMusicVideoId}-${videoQuality}`}
+            src={getPlayerVideoUrl(nextMusicVideoId, videoQuality)}
             crossOrigin="anonymous"
             muted
             playsInline

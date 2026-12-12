@@ -225,3 +225,12 @@ body {
 /* Desktop frameless window helpers */
 .app-drag-region { -webkit-app-region: drag; }
 .app-no-drag { -webkit-app-region: no-drag; }
+
+/* Hide scrollbars but keep scroll behavior */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
