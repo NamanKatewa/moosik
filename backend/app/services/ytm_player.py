@@ -494,8 +494,8 @@ def _build_quick_picks_pool(db: Session, pool_size: int = 96) -> List[Tuple[Play
     pool: List[Tuple[PlayerTrackItem, float]] = []
     for track, artist, stream_vid, dur_ms, plays, recent_plays, last_played in rows:
         meta = meta_map.get(make_track_meta_key(artist, track))
-        vid = stream_vid or (meta.ytm_video_id if meta else None)
-        if not vid:
+        vid = (meta.ytm_video_id if meta and meta.ytm_video_id else None) or stream_vid
+        if not vid or _looks_like_video_title(track):
             continue
         raw_artwork = meta.artwork_url if meta and meta.artwork_url else None
         artwork = optimize_thumb_url(raw_artwork, size=160) or f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"
@@ -582,12 +582,50 @@ def get_quick_picks_from_db(db: Session, limit: int = 18) -> List[PlayerTrackIte
 
 _VIDEO_TITLE_HINTS = (
     "official music video", "official video", "music video", "(video)", "[video]",
-    "lyric video", "visualizer", "video oficial", "clip officiel", "m/v", " mv "
+    "lyric video", "visualizer", "video oficial", "clip officiel", "m/v", " mv ",
+    "official audio video", "full video"
 )
 
 def _looks_like_video_title(title: Optional[str]) -> bool:
     t = f" {(title or '').lower()} "
     return any(h in t for h in _VIDEO_TITLE_HINTS)
+
+
+def _db_song_items_from_rows(db: Session, rows, subtitle_fn=None) -> List[PlayerShelfItem]:
+    if not rows:
+        return []
+    meta_keys = list({make_track_meta_key(artist, track) for track, artist, *_ in rows})
+    meta_map = {}
+    if meta_keys:
+        meta_map = {
+            m.id: m
+            for m in db.query(TrackMetadata).filter(TrackMetadata.id.in_(meta_keys)).all()
+        }
+    items: List[PlayerShelfItem] = []
+    for row in rows:
+        track = row[0]
+        artist = row[1]
+        stream_vid = row[2]
+        dur_ms = row[3] if len(row) > 3 else None
+        meta = meta_map.get(make_track_meta_key(artist, track))
+        # Prefer resolved song metadata ID; fall back to stream video id.
+        vid = (meta.ytm_video_id if meta and meta.ytm_video_id else None) or stream_vid
+        if not vid or _looks_like_video_title(track):
+            continue
+        raw_artwork = meta.artwork_url if meta and meta.artwork_url else None
+        artwork = optimize_thumb_url(raw_artwork, size=240) or f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"
+        dur_sec = int(dur_ms / 1000) if dur_ms else None
+        subtitle = subtitle_fn(row) if subtitle_fn else artist
+        items.append(PlayerShelfItem(
+            item_type="song",
+            title=track,
+            subtitle=subtitle,
+            video_id=vid,
+            artwork_url=artwork,
+            duration_seconds=dur_sec,
+            duration_text=f"{dur_sec // 60}:{dur_sec % 60:02d}" if dur_sec else None,
+        ))
+    return items
 
 
 def _db_recent_song_items(db: Session, limit: int = 16) -> List[PlayerShelfItem]:
@@ -605,21 +643,7 @@ def _db_recent_song_items(db: Session, limit: int = 16) -> List[PlayerShelfItem]
         .limit(limit)
         .all()
     )
-    items: List[PlayerShelfItem] = []
-    for track, artist, vid, dur_ms, _last_played in rows:
-        if not vid or _looks_like_video_title(track):
-            continue
-        dur_sec = int(dur_ms / 1000) if dur_ms else None
-        items.append(PlayerShelfItem(
-            item_type="song",
-            title=track,
-            subtitle=artist,
-            video_id=vid,
-            artwork_url=f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
-            duration_seconds=dur_sec,
-            duration_text=f"{dur_sec // 60}:{dur_sec % 60:02d}" if dur_sec else None,
-        ))
-    return items
+    return _db_song_items_from_rows(db, rows, subtitle_fn=lambda r: r[1])
 
 
 def _db_forgotten_favorite_songs(db: Session, limit: int = 16) -> List[PlayerShelfItem]:
@@ -642,21 +666,7 @@ def _db_forgotten_favorite_songs(db: Session, limit: int = 16) -> List[PlayerShe
         .limit(limit)
         .all()
     )
-    items: List[PlayerShelfItem] = []
-    for track, artist, vid, dur_ms, plays, _last_played in rows:
-        if not vid or _looks_like_video_title(track):
-            continue
-        dur_sec = int(dur_ms / 1000) if dur_ms else None
-        items.append(PlayerShelfItem(
-            item_type="song",
-            title=track,
-            subtitle=f"{artist} • {int(plays or 0)} plays",
-            video_id=vid,
-            artwork_url=f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
-            duration_seconds=dur_sec,
-            duration_text=f"{dur_sec // 60}:{dur_sec % 60:02d}" if dur_sec else None,
-        ))
-    return items
+    return _db_song_items_from_rows(db, rows, subtitle_fn=lambda r: f"{r[1]} • {int(r[4] or 0)} plays")
 
 
 def _db_top_artists(db: Session, limit: int = 12) -> List[Dict[str, Any]]:
@@ -779,7 +789,7 @@ def _build_self_home_shelves_sync(db: Session) -> List[PlayerShelf]:
                 if not raw_song.get("artists") and name:
                     raw_song["artists"] = [{"name": name, "id": artist_browse}]
                 norm = _normalize_shelf_item(raw_song)
-                if not norm or not norm.video_id or norm.video_id in seen_vid:
+                if not norm or not norm.video_id or norm.video_id in seen_vid or _looks_like_video_title(norm.title):
                     continue
                 seen_vid.add(norm.video_id)
                 song_items.append(norm)
@@ -810,17 +820,7 @@ def _build_self_home_shelves_sync(db: Session) -> List[PlayerShelf]:
             .limit(16)
             .all()
         )
-        items = []
-        for track, artist, vid, dur_ms, plays in rows:
-            if not vid or _looks_like_video_title(track):
-                continue
-            dur_sec = int(dur_ms / 1000) if dur_ms else None
-            items.append(PlayerShelfItem(
-                item_type="song", title=track, subtitle=f"{artist} • {int(plays or 0)} plays this week",
-                video_id=vid, artwork_url=f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
-                duration_seconds=dur_sec,
-                duration_text=f"{dur_sec // 60}:{dur_sec % 60:02d}" if dur_sec else None,
-            ))
+        items = _db_song_items_from_rows(db, rows, subtitle_fn=lambda r: f"{r[1]} • {int(r[4] or 0)} plays this week")
         if items:
             shelves.insert(0, PlayerShelf(title="On repeat this week", items=items))
     except Exception as e:
@@ -854,17 +854,7 @@ def _build_self_home_shelves_sync(db: Session) -> List[PlayerShelf]:
             .limit(16)
             .all()
         )
-        items = []
-        for track, artist, vid, dur_ms, plays in rows:
-            if not vid or _looks_like_video_title(track):
-                continue
-            dur_sec = int(dur_ms / 1000) if dur_ms else None
-            items.append(PlayerShelfItem(
-                item_type="song", title=track, subtitle=artist,
-                video_id=vid, artwork_url=f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
-                duration_seconds=dur_sec,
-                duration_text=f"{dur_sec // 60}:{dur_sec % 60:02d}" if dur_sec else None,
-            ))
+        items = _db_song_items_from_rows(db, rows, subtitle_fn=lambda r: r[1])
         if items:
             shelves.append(PlayerShelf(title=label, items=items))
     except Exception as e:
@@ -911,7 +901,7 @@ def _build_self_home_shelves_sync(db: Session) -> List[PlayerShelf]:
                             if not raw_song.get("artists"):
                                 raw_song["artists"] = [{"name": spotlight, "id": browse}]
                             norm = _normalize_shelf_item(raw_song)
-                            if norm and norm.video_id:
+                            if norm and norm.video_id and not _looks_like_video_title(norm.title):
                                 items.append(norm)
                         if items:
                             shelves.append(PlayerShelf(title=f"Because you listen to {spotlight}", items=items))
@@ -997,7 +987,7 @@ def _build_self_home_shelves_sync(db: Session) -> List[PlayerShelf]:
                 if not raw_song.get("artists"):
                     raw_song["artists"] = [{"name": name, "id": browse}]
                 norm = _normalize_shelf_item(raw_song)
-                if not norm or not norm.video_id or norm.video_id in seen_vid or norm.video_id in played_vids:
+                if not norm or not norm.video_id or norm.video_id in seen_vid or norm.video_id in played_vids or _looks_like_video_title(norm.title):
                     continue
                 seen_vid.add(norm.video_id)
                 items.append(norm)
