@@ -208,16 +208,17 @@ export default function HomePage() {
                 disabled={refreshingPicks}
                 aria-label="Refresh quick picks"
                 title="Refresh quick picks"
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 hover:bg-white/10 px-3 py-1.5 text-xs font-medium text-[#CCCCCC] hover:text-white transition-colors disabled:opacity-50"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/15 hover:bg-white/10 text-[#CCCCCC] hover:text-white transition-colors disabled:opacity-50"
               >
-                <RotateCw className={`h-3.5 w-3.5 ${refreshingPicks ? "animate-spin" : ""}`} />
-                Refresh
+                <RotateCw className={`h-4 w-4 ${refreshingPicks ? "animate-spin" : ""}`} />
               </button>
               <button
                 onClick={() => playList(data.quick_picks, 0)}
-                className="rounded-full border border-white/20 hover:bg-white/10 px-4 py-1.5 text-xs font-medium text-white transition-colors"
+                aria-label="Play all quick picks"
+                title="Play all"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/20 hover:bg-white/10 text-white transition-colors"
               >
-                Play all
+                <Play className="h-4 w-4 fill-current ml-0.5" />
               </button>
             </div>
           </div>

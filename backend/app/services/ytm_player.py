@@ -580,25 +580,208 @@ def get_quick_picks_from_db(db: Session, limit: int = 18) -> List[PlayerTrackIte
     return _sample_quick_picks(pool, limit)
 
 
+def _db_recent_song_items(db: Session, limit: int = 16) -> List[PlayerShelfItem]:
+    rows = (
+        db.query(
+            Stream.track_clean,
+            Stream.artist_clean,
+            func.max(Stream.video_id).label("vid"),
+            func.max(Stream.duration_ms).label("dur_ms"),
+            func.max(Stream.played_at).label("last_played"),
+        )
+        .filter(Stream.is_qualified_play == True, Stream.video_id.isnot(None))
+        .group_by(Stream.artist_clean, Stream.track_clean)
+        .order_by(desc(func.max(Stream.played_at)))
+        .limit(limit)
+        .all()
+    )
+    items: List[PlayerShelfItem] = []
+    for track, artist, vid, dur_ms, _last_played in rows:
+        if not vid:
+            continue
+        dur_sec = int(dur_ms / 1000) if dur_ms else None
+        items.append(PlayerShelfItem(
+            item_type="song",
+            title=track,
+            subtitle=artist,
+            video_id=vid,
+            artwork_url=f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+            duration_seconds=dur_sec,
+            duration_text=f"{dur_sec // 60}:{dur_sec % 60:02d}" if dur_sec else None,
+        ))
+    return items
+
+
+def _db_forgotten_favorite_songs(db: Session, limit: int = 16) -> List[PlayerShelfItem]:
+    now_dt = datetime.datetime.utcnow()
+    stale_before = now_dt - datetime.timedelta(days=30)
+    rows = (
+        db.query(
+            Stream.track_clean,
+            Stream.artist_clean,
+            func.max(Stream.video_id).label("vid"),
+            func.max(Stream.duration_ms).label("dur_ms"),
+            func.count(Stream.id).label("plays"),
+            func.max(Stream.played_at).label("last_played"),
+        )
+        .filter(Stream.is_qualified_play == True, Stream.video_id.isnot(None))
+        .group_by(Stream.artist_clean, Stream.track_clean)
+        .having(func.count(Stream.id) >= 2)
+        .having(func.max(Stream.played_at) < stale_before)
+        .order_by(desc(func.count(Stream.id)), asc(func.max(Stream.played_at)))
+        .limit(limit)
+        .all()
+    )
+    items: List[PlayerShelfItem] = []
+    for track, artist, vid, dur_ms, plays, _last_played in rows:
+        if not vid:
+            continue
+        dur_sec = int(dur_ms / 1000) if dur_ms else None
+        items.append(PlayerShelfItem(
+            item_type="song",
+            title=track,
+            subtitle=f"{artist} • {int(plays or 0)} plays",
+            video_id=vid,
+            artwork_url=f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
+            duration_seconds=dur_sec,
+            duration_text=f"{dur_sec // 60}:{dur_sec % 60:02d}" if dur_sec else None,
+        ))
+    return items
+
+
+def _db_top_artists(db: Session, limit: int = 12) -> List[Dict[str, Any]]:
+    rows = (
+        db.query(
+            Stream.artist_clean,
+            func.count(Stream.id).label("plays"),
+            func.max(Stream.played_at).label("last_played"),
+        )
+        .filter(Stream.is_qualified_play == True)
+        .group_by(Stream.artist_clean)
+        .order_by(desc(func.count(Stream.id)), desc(func.max(Stream.played_at)))
+        .limit(limit)
+        .all()
+    )
+    return [{"name": name, "plays": int(plays or 0)} for name, plays, _ in rows if name]
+
+
 def _fetch_home_shelves_sync() -> List[PlayerShelf]:
-    ytm = _get_ytm(require_auth=False)
-    shelves: List[PlayerShelf] = []
+    from app.database import SessionLocal
+    db = SessionLocal()
     try:
-        raw_home = ytm.get_home(limit=4)
-        for s in raw_home:
-            title = s.get("title")
-            contents = s.get("contents") or []
-            if not title or not contents:
-                continue
-            items: List[PlayerShelfItem] = []
-            for c in contents:
-                norm = _normalize_shelf_item(c)
-                if norm:
-                    items.append(norm)
-            if items:
-                shelves.append(PlayerShelf(title=title, items=items))
+        return _build_self_home_shelves_sync(db)
+    finally:
+        db.close()
+
+
+def _build_self_home_shelves_sync(db: Session) -> List[PlayerShelf]:
+    shelves: List[PlayerShelf] = []
+
+    try:
+        jump_back = _db_recent_song_items(db, limit=16)
+        if jump_back:
+            shelves.append(PlayerShelf(title="Jump back in", items=jump_back))
     except Exception as e:
-        logger.warning(f"ytm.get_home failed: {e}")
+        logger.debug(f"Jump back in shelf failed: {e}")
+
+    try:
+        forgotten = _db_forgotten_favorite_songs(db, limit=16)
+        if forgotten:
+            shelves.append(PlayerShelf(title="Forgotten favorites", items=forgotten))
+    except Exception as e:
+        logger.debug(f"Forgotten favorites shelf failed: {e}")
+
+    top_artists = []
+    try:
+        top_artists = _db_top_artists(db, limit=10)
+    except Exception as e:
+        logger.debug(f"Top artists query failed: {e}")
+
+    # Self-built "Albums for you" from top listened artists.
+    try:
+        ytm = _get_ytm(require_auth=False)
+        album_items: List[PlayerShelfItem] = []
+        seen_browse: set[str] = set()
+        for artist in top_artists[:4]:
+            name = artist.get("name")
+            if not name:
+                continue
+            try:
+                search_results = ytm.search(name, filter="artists", limit=1) or []
+            except Exception:
+                search_results = []
+            if not search_results:
+                continue
+            artist_browse = search_results[0].get("browseId")
+            if not artist_browse:
+                continue
+            try:
+                artist_detail = ytm.get_artist(artist_browse)
+            except Exception:
+                continue
+            for album in (artist_detail.get("albums", {}) or {}).get("results", [])[:6]:
+                raw_album = {**album, "resultType": "album"}
+                if not raw_album.get("artists") and name:
+                    raw_album["artists"] = [{"name": name, "id": artist_browse}]
+                norm = _normalize_shelf_item(raw_album)
+                if not norm:
+                    continue
+                key = norm.browse_id or norm.playlist_id or norm.title
+                if not key or key in seen_browse:
+                    continue
+                seen_browse.add(key)
+                if not norm.subtitle:
+                    norm.subtitle = name
+                album_items.append(norm)
+                if len(album_items) >= 16:
+                    break
+            if len(album_items) >= 16:
+                break
+        if album_items:
+            shelves.append(PlayerShelf(title="Albums for you", items=album_items))
+    except Exception as e:
+        logger.debug(f"Albums for you shelf failed: {e}")
+
+    # More from your top artists (songs)
+    try:
+        ytm = _get_ytm(require_auth=False)
+        song_items: List[PlayerShelfItem] = []
+        seen_vid: set[str] = set()
+        for artist in top_artists[:3]:
+            name = artist.get("name")
+            if not name:
+                continue
+            try:
+                search_results = ytm.search(name, filter="artists", limit=1) or []
+            except Exception:
+                search_results = []
+            if not search_results:
+                continue
+            artist_browse = search_results[0].get("browseId")
+            if not artist_browse:
+                continue
+            try:
+                artist_detail = ytm.get_artist(artist_browse)
+            except Exception:
+                continue
+            for song in (artist_detail.get("songs", {}) or {}).get("results", [])[:6]:
+                raw_song = {**song, "resultType": "song"}
+                if not raw_song.get("artists") and name:
+                    raw_song["artists"] = [{"name": name, "id": artist_browse}]
+                norm = _normalize_shelf_item(raw_song)
+                if not norm or not norm.video_id or norm.video_id in seen_vid:
+                    continue
+                seen_vid.add(norm.video_id)
+                song_items.append(norm)
+                if len(song_items) >= 16:
+                    break
+            if len(song_items) >= 16:
+                break
+        if song_items:
+            shelves.append(PlayerShelf(title="More from your top artists", items=song_items))
+    except Exception as e:
+        logger.debug(f"Top artist songs shelf failed: {e}")
+
     return shelves
 
 
@@ -736,12 +919,6 @@ def get_home_feed(db: Session, fast: bool = False) -> PlayerHomeResponse:
         if is_auth
         else None
     )
-    shelves_future = (
-        _YTM_EXECUTOR.submit(_fetch_home_shelves_sync)
-        if cached_shelves is None
-        else None
-    )
-
     library_playlists: List[YTMPlaylistSummary] = []
     if playlists_future is not None:
         try:
@@ -752,7 +929,11 @@ def get_home_feed(db: Session, fast: bool = False) -> PlayerHomeResponse:
     if cached_shelves is not None:
         shelves = cached_shelves
     else:
-        shelves = shelves_future.result() if shelves_future is not None else []
+        try:
+            shelves = _build_self_home_shelves_sync(db)
+        except Exception as e:
+            logger.warning(f"Failed to build self home shelves: {e}")
+            shelves = []
         if shelves:
             with _FEED_LOCK:
                 _HOME_SHELVES_CACHE = (time.time(), gen, auth_tag, shelves)
