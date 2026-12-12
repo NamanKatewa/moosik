@@ -791,6 +791,7 @@ export interface PlayerShelfItem {
   playlist_id?: string | null;
   browse_id?: string | null;
   artist_id?: string | null;
+  artists?: PlayerArtistRef[];
   artwork_url?: string | null;
   duration_seconds?: number | null;
   duration_text?: string | null;

@@ -523,13 +523,15 @@ def _build_quick_picks_pool(db: Session, pool_size: int = 96) -> List[Tuple[Play
             recency_boost = max(0.0, 1.5 - (days_ago / 30.0))
 
         weight = math.sqrt(total_plays) * (1.0 + recent_count * 0.45 + recency_boost)
-        artist_id = _resolve_artist_browse_id(artist)
+        artist_refs = _resolve_song_artists_for_history(track, artist)
+        artist_id = next((a.get("id") for a in artist_refs if a.get("id")), None) or _resolve_artist_browse_id(artist)
+        artist_name = ", ".join([a.get("name") for a in artist_refs if a.get("name")]) or artist
         item = PlayerTrackItem(
             video_id=vid,
             title=track,
-            artist=artist,
+            artist=artist_name,
             artist_id=artist_id,
-            artists=[{"name": artist, "id": artist_id}] if artist else [],
+            artists=artist_refs,
             album=meta.album_name if meta else None,
             duration_seconds=dur_sec,
             duration_text=f"{dur_sec // 60}:{dur_sec % 60:02d}" if dur_sec else None,
@@ -609,6 +611,7 @@ def _looks_like_video_title(title: Optional[str]) -> bool:
 
 
 _SONG_ID_RESOLVE_CACHE: Dict[str, str] = {}
+_SONG_ARTISTS_RESOLVE_CACHE: Dict[str, List[Dict[str, Optional[str]]]] = {}
 _ARTIST_ID_RESOLVE_CACHE: Dict[str, str] = {}
 
 
@@ -642,13 +645,28 @@ def _resolve_song_id_for_history(title: str, artist: str, fallback_vid: Optional
         q = f"{title} {artist}".strip()
         results = ytm.search(q, filter="songs", limit=1) or []
         if results:
-            vid = results[0].get("videoId")
-            if vid and not _looks_like_video_title(results[0].get("title") or title):
+            r = results[0]
+            vid = r.get("videoId")
+            artists = _extract_artist_refs(r)
+            if artists:
+                _SONG_ARTISTS_RESOLVE_CACHE[key] = artists
+            if vid and not _looks_like_video_title(r.get("title") or title):
                 _SONG_ID_RESOLVE_CACHE[key] = vid
                 return vid
     except Exception:
         pass
     return fallback_vid
+
+
+def _resolve_song_artists_for_history(title: str, artist: str) -> List[Dict[str, Optional[str]]]:
+    key = f"{(artist or '').lower()}::{(title or '').lower()}"
+    cached = _SONG_ARTISTS_RESOLVE_CACHE.get(key)
+    if cached:
+        return cached
+    # Only use artists discovered during song-id resolution (no extra YTM search burst).
+    # Fallback: single artist name with resolved browse id.
+    aid = _resolve_artist_browse_id(artist)
+    return [{"name": artist, "id": aid}] if artist else []
 
 
 def _db_song_items_from_rows(db: Session, rows, subtitle_fn=None) -> List[PlayerShelfItem]:
@@ -678,13 +696,17 @@ def _db_song_items_from_rows(db: Session, rows, subtitle_fn=None) -> List[Player
         artwork = optimize_thumb_url(raw_artwork, size=240) or f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"
         dur_sec = int(dur_ms / 1000) if dur_ms else None
         subtitle = subtitle_fn(row) if subtitle_fn else artist
-        artist_id = _resolve_artist_browse_id(artist)
+        artist_refs = _resolve_song_artists_for_history(track, artist)
+        artist_id = next((a.get("id") for a in artist_refs if a.get("id")), None) or _resolve_artist_browse_id(artist)
+        artist_name = ", ".join([a.get("name") for a in artist_refs if a.get("name")]) or artist
+        subtitle = subtitle_fn(row) if subtitle_fn else artist_name
         items.append(PlayerShelfItem(
             item_type="song",
             title=track,
             subtitle=subtitle,
             video_id=vid,
             artist_id=artist_id,
+            artists=artist_refs,
             artwork_url=artwork,
             duration_seconds=dur_sec,
             duration_text=f"{dur_sec // 60}:{dur_sec % 60:02d}" if dur_sec else None,
