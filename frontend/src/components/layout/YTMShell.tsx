@@ -50,6 +50,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
     accountPhotoUrl,
     openNewPlaylistModal,
     playList,
+    togglePlay,
     newPlaylistModalOpen,
     editPlaylistTarget,
     saveTrackTarget,
@@ -84,25 +85,58 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    const isTypingTarget = (target: HTMLElement | null) => {
+      if (!target) return false;
+      if (target.isContentEditable) return true;
+      const tag = target.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+      // Also treat role=textbox/searchbox as typing targets.
+      const role = target.getAttribute("role");
+      return role === "textbox" || role === "searchbox";
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
+      if (isTypingTarget(target)) return;
+
       if (e.key === "/") {
         e.preventDefault();
         searchInputRef.current?.focus();
+        return;
+      }
+
+      // Space should control playback globally (not activate focused buttons).
+      if (e.code === "Space" || e.key === " ") {
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        e.preventDefault();
+        togglePlay();
       }
     };
+
+    // Prevent mouse/touch clicks from leaving buttons focused (which makes Space "click" them later).
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (isTypingTarget(target)) return;
+      const active = document.activeElement as HTMLElement | null;
+      if (!active || active === document.body || active === document.documentElement) return;
+      if (isTypingTarget(active)) return;
+      // Blur focused controls after pointer interaction so Space is reserved for playback.
+      requestAnimationFrame(() => {
+        const current = document.activeElement as HTMLElement | null;
+        if (current && !isTypingTarget(current)) {
+          current.blur();
+        }
+      });
+    };
+
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [togglePlay]);
 
   const handleSearchSubmit = (e: FormEvent) => {
     e.preventDefault();

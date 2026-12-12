@@ -392,7 +392,11 @@ export default function NowPlayingSheet() {
               <div
                 ref={artworkStageRef}
                 style={{ willChange: "transform", clipPath: "inset(0 round 0.5rem)" }}
-                className="relative isolate w-full max-w-[380px] sm:max-w-[420px] aspect-square rounded-lg overflow-hidden bg-[#121212] shadow-2xl cursor-pointer"
+                className={`relative isolate w-full rounded-lg overflow-hidden bg-[#121212] shadow-2xl cursor-pointer ${
+                  showAnimatedCover && activeVisualMode === "canvas"
+                    ? "max-w-[300px] sm:max-w-[340px] aspect-[9/16] max-h-[62vh]"
+                    : "max-w-[380px] sm:max-w-[420px] aspect-square"
+                }`}
                 onClick={togglePlay}
                 role="button"
                 tabIndex={0}
