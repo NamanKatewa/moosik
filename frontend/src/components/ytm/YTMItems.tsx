@@ -168,7 +168,7 @@ export function YTMTrackRow({
   );
 }
 
-export function YTMShelfCard({ item }: { item: PlayerShelfItem }) {
+export function YTMShelfCard({ item, fluid = false }: { item: PlayerShelfItem; fluid?: boolean }) {
   const { playTrack, playList } = usePlayer();
   const isArtist = item.item_type === "artist";
   const isSong = Boolean(item.video_id && (item.item_type === "song" || item.item_type === "video"));
@@ -289,7 +289,7 @@ export function YTMShelfCard({ item }: { item: PlayerShelfItem }) {
 
   if (isSong) {
     return (
-      <div className="group w-[164px] sm:w-[184px] shrink-0 space-y-2.5 text-left">
+      <div className={`group space-y-2.5 text-left ${fluid ? "w-full min-w-0" : "w-[164px] sm:w-[184px] shrink-0"}`}>
         <button
           type="button"
           onClick={handlePlaySong}
@@ -333,7 +333,7 @@ export function YTMShelfCard({ item }: { item: PlayerShelfItem }) {
   }
 
   return (
-    <div className="group w-[164px] sm:w-[184px] shrink-0 space-y-2.5">
+    <div className={`group space-y-2.5 ${fluid ? "w-full min-w-0" : "w-[164px] sm:w-[184px] shrink-0"}`}>
       <div
         className={`relative aspect-square w-full overflow-hidden bg-[#181818] ${
           isArtist ? "rounded-full" : "rounded-md"

@@ -46,8 +46,6 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
     setNowPlayingOpen,
     libraryPlaylists,
     isYtmAuthed,
-    accountName,
-    accountPhotoUrl,
     openNewPlaylistModal,
     playList,
     togglePlay,
@@ -295,39 +293,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
           </div>
         </form>
 
-        {/* Right: Connection indicator */}
-        <div className="flex items-center gap-2 shrink-0 app-no-drag">
-          {!isYtmAuthed ? (
-            <Link
-              href="/settings?tab=connections"
-              onClick={() => setNowPlayingOpen(false)}
-              className="hidden sm:inline-flex items-center rounded-full bg-white text-[#030303] px-3.5 py-1.5 text-xs font-semibold hover:bg-white/90 transition-colors"
-            >
-              Connect YTM
-            </Link>
-          ) : (
-            <Link
-              href="/settings?tab=connections"
-              onClick={() => setNowPlayingOpen(false)}
-              title={`Connected: ${accountName || "YouTube Music"}`}
-              className={`hidden sm:inline-flex h-7 w-7 items-center justify-center rounded-full overflow-hidden text-white transition-colors ${
-                hasVisualizerBackdrop
-                  ? "bg-white/20 hover:bg-white/30"
-                  : "bg-[#272727] hover:bg-[#3A3A3A]"
-              }`}
-            >
-              {accountPhotoUrl ? (
-                <img
-                  src={getArtworkSrc(accountPhotoUrl, { size: 128 })}
-                  alt={accountName || "Account"}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                (accountName || "M").slice(0, 1).toUpperCase()
-              )}
-            </Link>
-          )}
-        </div>
+
 
         {showDesktopWindowControls && (
           <div className="flex h-16 shrink-0 items-stretch app-no-drag">
