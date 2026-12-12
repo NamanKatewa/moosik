@@ -818,29 +818,37 @@ def _db_top_artists(db: Session, limit: int = 12) -> List[Dict[str, Any]]:
     return [{"name": name, "plays": int(plays or 0)} for name, plays, _ in rows if name]
 
 
-def _fetch_home_shelves_sync() -> List[PlayerShelf]:
+def _fetch_home_shelves_sync(on_shelf=None) -> List[PlayerShelf]:
     from app.database import SessionLocal
     db = SessionLocal()
     try:
-        return _build_self_home_shelves_sync(db)
+        return _build_self_home_shelves_sync(db, on_shelf=on_shelf)
     finally:
         db.close()
 
 
-def _build_self_home_shelves_sync(db: Session, include_ytm: bool = True) -> List[PlayerShelf]:
+def _build_self_home_shelves_sync(db: Session, include_ytm: bool = True, on_shelf=None) -> List[PlayerShelf]:
     shelves: List[PlayerShelf] = []
+
+    def publish(shelf: PlayerShelf, first: bool = False) -> None:
+        if first:
+            shelves.insert(0, shelf)
+        else:
+            shelves.append(shelf)
+        if on_shelf:
+            on_shelf(list(shelves))
 
     try:
         jump_back = _db_recent_song_items(db, limit=16)
         if jump_back:
-            shelves.append(PlayerShelf(title="Jump back in", items=jump_back))
+            publish(PlayerShelf(title="Jump back in", items=jump_back))
     except Exception as e:
         logger.debug(f"Jump back in shelf failed: {e}")
 
     try:
         forgotten = _db_forgotten_favorite_songs(db, limit=16)
         if forgotten:
-            shelves.append(PlayerShelf(title="Forgotten favorites", items=forgotten))
+            publish(PlayerShelf(title="Forgotten favorites", items=forgotten))
     except Exception as e:
         logger.debug(f"Forgotten favorites shelf failed: {e}")
 
@@ -894,7 +902,7 @@ def _build_self_home_shelves_sync(db: Session, include_ytm: bool = True) -> List
             if len(album_items) >= 16:
                 break
         if album_items:
-            shelves.append(PlayerShelf(title="Albums for you", items=album_items))
+            publish(PlayerShelf(title="Albums for you", items=album_items))
     except Exception as e:
         logger.debug(f"Albums for you shelf failed: {e}")
 
@@ -934,7 +942,7 @@ def _build_self_home_shelves_sync(db: Session, include_ytm: bool = True) -> List
             if len(song_items) >= 16:
                 break
         if song_items:
-            shelves.append(PlayerShelf(title="More from your top artists", items=song_items))
+            publish(PlayerShelf(title="More from your top artists", items=song_items))
     except Exception as e:
         logger.debug(f"Top artist songs shelf failed: {e}")
 
@@ -958,7 +966,7 @@ def _build_self_home_shelves_sync(db: Session, include_ytm: bool = True) -> List
         )
         items = _db_song_items_from_rows(db, rows, subtitle_fn=lambda r: f"{r[1]} • {int(r[4] or 0)} plays this week")
         if items:
-            shelves.insert(0, PlayerShelf(title="On repeat this week", items=items))
+            publish(PlayerShelf(title="On repeat this week", items=items), first=True)
     except Exception as e:
         logger.debug(f"On repeat shelf failed: {e}")
 
@@ -992,7 +1000,7 @@ def _build_self_home_shelves_sync(db: Session, include_ytm: bool = True) -> List
         )
         items = _db_song_items_from_rows(db, rows, subtitle_fn=lambda r: r[1])
         if items:
-            shelves.append(PlayerShelf(title=label, items=items))
+            publish(PlayerShelf(title=label, items=items))
     except Exception as e:
         logger.debug(f"Time-of-day shelf failed: {e}")
 
@@ -1016,7 +1024,7 @@ def _build_self_home_shelves_sync(db: Session, include_ytm: bool = True) -> List
                 norm.subtitle = f"{artist.get('plays', 0)} plays"
                 artist_items.append(norm)
         if artist_items:
-            shelves.append(PlayerShelf(title="Your top artists", items=artist_items))
+            publish(PlayerShelf(title="Your top artists", items=artist_items))
     except Exception as e:
         logger.debug(f"Top artists shelf failed: {e}")
 
@@ -1040,7 +1048,7 @@ def _build_self_home_shelves_sync(db: Session, include_ytm: bool = True) -> List
                             if norm and norm.video_id and not _looks_like_video_title(norm.title):
                                 items.append(norm)
                         if items:
-                            shelves.append(PlayerShelf(title=f"Because you listen to {spotlight}", items=items))
+                            publish(PlayerShelf(title=f"Because you listen to {spotlight}", items=items))
     except Exception as e:
         logger.debug(f"Spotlight shelf failed: {e}")
 
@@ -1090,7 +1098,7 @@ def _build_self_home_shelves_sync(db: Session, include_ytm: bool = True) -> List
             if len(items) >= 16:
                 break
         if items:
-            shelves.append(PlayerShelf(title="Releases from your top artists", items=items))
+            publish(PlayerShelf(title="Releases from your top artists", items=items))
     except Exception as e:
         logger.debug(f"Releases shelf failed: {e}")
 
@@ -1132,7 +1140,7 @@ def _build_self_home_shelves_sync(db: Session, include_ytm: bool = True) -> List
             if len(items) >= 16:
                 break
         if items:
-            shelves.append(PlayerShelf(title="Deep cuts from your favorites", items=items))
+            publish(PlayerShelf(title="Deep cuts from your favorites", items=items))
     except Exception as e:
         logger.debug(f"Deep cuts shelf failed: {e}")
 
@@ -1177,7 +1185,7 @@ def _build_self_home_shelves_sync(db: Session, include_ytm: bool = True) -> List
             if len(items) >= 12:
                 break
         if items:
-            shelves.append(PlayerShelf(title="Continue an album", items=items))
+            publish(PlayerShelf(title="Continue an album", items=items))
     except Exception as e:
         logger.debug(f"Continue an album shelf failed: {e}")
 
@@ -1198,7 +1206,7 @@ def _build_self_home_shelves_sync(db: Session, include_ytm: bool = True) -> List
                 duration_text=t.duration_text,
             ))
         if items:
-            shelves.append(PlayerShelf(title="Your liked songs", items=items))
+            publish(PlayerShelf(title="Your liked songs", items=items))
     except Exception as e:
         logger.debug(f"Liked songs shelf failed: {e}")
 
@@ -1238,8 +1246,13 @@ def warm_home_feed_sync() -> None:
             if need_playlists
             else None
         )
+        def publish_shelves(shelves: List[PlayerShelf]) -> None:
+            global _HOME_SHELVES_CACHE
+            with _FEED_LOCK:
+                _HOME_SHELVES_CACHE = (time.time(), gen, auth_tag, shelves)
+
         shelves_future = (
-            _YTM_EXECUTOR.submit(_fetch_home_shelves_sync)
+            _YTM_EXECUTOR.submit(_fetch_home_shelves_sync, publish_shelves)
             if not has_shelves
             else None
         )
@@ -1317,7 +1330,7 @@ def get_home_feed(db: Session, fast: bool = False) -> PlayerHomeResponse:
             quick_picks=quick_picks,
             library_playlists=cached_playlists,
             shelves=cached_shelves or [],
-            ytm_shelves_ready=cached_shelves is not None,
+            ytm_shelves_ready=cached_shelves is not None and not _HOME_WARM_IN_FLIGHT,
         )
 
     auth_status = YTMService.get_auth_status()
@@ -1368,7 +1381,7 @@ def get_home_feed(db: Session, fast: bool = False) -> PlayerHomeResponse:
         quick_picks=quick_picks,
         library_playlists=library_playlists,
         shelves=shelves,
-        ytm_shelves_ready=cached_shelves is not None,
+        ytm_shelves_ready=cached_shelves is not None and not _HOME_WARM_IN_FLIGHT,
     )
 
 

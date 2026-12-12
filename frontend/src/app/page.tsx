@@ -90,8 +90,11 @@ export default function HomePage() {
       getPlayerHome({ fast: true, forceRefresh: true })
         .then((res) => {
           if (cancelled) return;
+          setData((current) => ({
+            ...res,
+            quick_picks: res.quick_picks.length ? res.quick_picks : current?.quick_picks ?? [],
+          }));
           if (res.ytm_shelves_ready) {
-            setData(res);
             if (warmupPoll) clearInterval(warmupPoll);
           }
         })
