@@ -1477,12 +1477,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     // to the saved position. Keep reporting the target so lyrics don't jump to the start.
     if (pendingSeekRef.current !== null) return pendingSeekRef.current;
     if (effectiveEngine === "stream" && audioRef.current) {
-      return audioRef.current.currentTime || 0;
+      const t = audioRef.current.currentTime;
+      if (typeof t === "number" && t > 0) return t;
+      return progressRef.current || 0;
     }
     if (ytPlayerRef.current && ytReadyRef.current) {
       try {
         const t = ytPlayerRef.current.getCurrentTime();
-        if (typeof t === "number") return t;
+        if (typeof t === "number" && t > 0) return t;
       } catch {}
     }
     return progressRef.current;

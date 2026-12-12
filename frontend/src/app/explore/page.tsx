@@ -127,33 +127,59 @@ export default function ExplorePage() {
         </div>
       )}
 
-      {/* Selected Mood Playlists Drawer */}
-      {selectedMood && (
-        <section className="space-y-4 rounded-xl bg-[#0F0F0F] p-5 border border-white/10">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold text-white">{selectedMood}</h2>
+      {/* Mood page (full view) */}
+      {selectedMood ? (
+        <section className="space-y-6">
+          <div className="flex items-center gap-3">
             <button
               onClick={() => {
                 setSelectedMood(null);
                 setMoodPlaylists([]);
               }}
-              className="p-1.5 rounded-full text-[#AAAAAA] hover:text-white hover:bg-white/10"
+              className="rounded-full border border-white/15 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/10 transition-colors"
             >
-              <X className="h-4 w-4" />
+              Back
             </button>
+            <h2 className="text-2xl font-bold tracking-tight text-white">{selectedMood}</h2>
           </div>
+
+          {data?.moods?.length ? (
+            <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
+              {data.moods.flatMap((cat) => cat.items || []).slice(0, 24).map((m, idx) => (
+                <button
+                  key={`${m.params}-${idx}`}
+                  onClick={() => handleOpenMood(m.title, m.params)}
+                  className={`shrink-0 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
+                    selectedMood === m.title
+                      ? "bg-white text-[#030303]"
+                      : "bg-white/10 text-white hover:bg-white/20"
+                  }`}
+                >
+                  {m.title}
+                </button>
+              ))}
+            </div>
+          ) : null}
+
           {loadingMood ? (
-            <div className="h-40 rounded bg-[#181818] animate-pulse" />
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
+              {Array.from({ length: 10 }).map((_, i) => (
+                <div key={i} className="space-y-2">
+                  <div className="aspect-square rounded-md bg-[#121212] animate-pulse" />
+                  <div className="h-4 w-28 rounded bg-[#121212] animate-pulse" />
+                </div>
+              ))}
+            </div>
           ) : (
-            <div className="flex gap-5 overflow-x-auto pb-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-5">
               {moodPlaylists.map((item, idx) => (
                 <YTMShelfCard key={`mood-pl-${idx}`} item={item} />
               ))}
             </div>
           )}
         </section>
-      )}
-
+      ) : (
+      <>
       {/* Top Songs */}
       {data && data.top_songs.length > 0 && (
         <section className="space-y-4">
@@ -218,6 +244,8 @@ export default function ExplorePage() {
             ))}
           </div>
         </section>
+      )}
+      </>
       )}
     </div>
   );

@@ -37,7 +37,7 @@ const WORD_FILL_DONE = "linear-gradient(90deg, #FFFFFF 0%, #FFFFFF 100%)";
 const WORD_FILL_IDLE =
   "linear-gradient(90deg, rgba(255,255,255,0.30) 0%, rgba(255,255,255,0.30) 100%)";
 // Slider bound only; saveSyncOffset no longer clamps saved offsets.
-const SYNC_OFFSET_MAX_MS = 3600000;
+const SYNC_OFFSET_MAX_MS = 20000;
 
 function formatSyncOffset(offsetMs: number): string {
   if (offsetMs === 0) return "0.0 s";
@@ -976,7 +976,7 @@ export default function BetterLyricsView({
               min={-SYNC_OFFSET_MAX_MS}
               max={SYNC_OFFSET_MAX_MS}
               step={100}
-              value={syncOffsetMs}
+              value={Math.max(-SYNC_OFFSET_MAX_MS, Math.min(SYNC_OFFSET_MAX_MS, syncOffsetMs))}
               onChange={(event) => saveSyncOffset(Number(event.target.value))}
               aria-label={`${syncMode === "video" ? "Video" : "Song"} lyrics sync offset`}
               className="mt-1.5 h-1 w-full cursor-pointer accent-white"
