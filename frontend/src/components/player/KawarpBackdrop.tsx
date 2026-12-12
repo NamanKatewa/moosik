@@ -15,6 +15,7 @@ interface KawarpBackdropProps {
   artworkStageRef?: React.RefObject<HTMLDivElement | null>;
   active: boolean;
   isPlaying: boolean;
+  isBuffering?: boolean;
   opacity?: number;
 }
 
@@ -76,6 +77,7 @@ export default function KawarpBackdrop({
   artworkStageRef,
   active,
   isPlaying,
+  isBuffering = false,
   opacity = 0.95,
 }: KawarpBackdropProps) {
   const kawarpRef = useRef<KawarpRef>(null);
@@ -125,8 +127,10 @@ export default function KawarpBackdrop({
     mountWebGL && webglSupported && !shaderErrored && Boolean(artworkUrl || videoElement);
   const shouldAnimateKawarp =
     shouldRenderKawarp && active && isPlaying && tabVisible && !reducedMotion;
+  // Keep the artwork still while the stream buffers: the fake analyser pulse would otherwise
+  // look like a loading bounce. The backdrop may keep animating; only the cover is suppressed.
   const shouldBounceCover =
-    active && isPlaying && tabVisible && !reducedMotion && Boolean(artworkStageRef);
+    active && isPlaying && !isBuffering && tabVisible && !reducedMotion && Boolean(artworkStageRef);
   const shouldRunLoop = shouldAnimateKawarp || shouldBounceCover;
 
   // Bind Web Audio analyser on playback start (user gesture guarantees AudioContext resumes)

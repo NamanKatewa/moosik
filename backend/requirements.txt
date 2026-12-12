@@ -9,4 +9,6 @@ spotipy>=2.23.0
 python-multipart>=0.0.9
 ytmusicapi>=1.12.0
 yt-dlp>=2026.1.0
+# Bundled EJS solver scripts for YouTube signature/n challenges (no network fetch needed).
+yt-dlp-ejs>=0.8.0
 tzdata>=2024.1

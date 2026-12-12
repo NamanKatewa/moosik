@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld("moosik", {
   connectYtm: () => ipcRenderer.invoke("moosik:connect-ytm"),
   getMinimizeToTray: () => ipcRenderer.invoke("moosik:get-minimize-to-tray"),
   setMinimizeToTray: (enabled) => ipcRenderer.invoke("moosik:set-minimize-to-tray", enabled),
+  getPlayerState: () => ipcRenderer.invoke("moosik:get-player-state"),
+  savePlayerState: (state) => ipcRenderer.invoke("moosik:save-player-state", state),
   minimizeWindow: () => ipcRenderer.send("moosik:window-minimize"),
   closeWindow: () => ipcRenderer.send("moosik:window-close"),
   toggleMaximizeWindow: () => ipcRenderer.invoke("moosik:window-toggle-maximize"),

@@ -94,6 +94,8 @@ MUSICBRAINZ_RATE_LIMIT_SECONDS = 1.0
 # Playlist & Companion Settings
 YTM_AUTH_FILE = DATA_DIR / "oauth.json"
 YTM_HEADERS_FILE = DATA_DIR / "browser.json"
+# Netscape-format cookie jar exported from the signed-in browser for yt-dlp streams.
+YTDLP_COOKIE_FILE = DATA_DIR / ".ytdlp-cookies.txt"
 SPOTIFY_CACHE_FILE = DATA_DIR / ".spotify_cache"
 ARTWORK_CACHE_DIR = Path(os.getenv("MOOSIK_ARTWORK_CACHE_DIR", str(DATA_DIR / ".artwork_cache")))
 ARTWORK_CACHE_DIR.mkdir(parents=True, exist_ok=True)

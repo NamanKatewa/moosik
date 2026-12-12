@@ -2,8 +2,10 @@ import asyncio
 import datetime
 import logging
 import math
+import os
 import random
 import re
+import shutil
 import threading
 import time
 from collections import OrderedDict
@@ -14,9 +16,10 @@ import httpx
 import yt_dlp
 from sqlalchemy import case, desc, func
 from sqlalchemy.orm import Session
+from yt_dlp.cookies import extract_cookies_from_browser
 from ytmusicapi import YTMusic
 
-from ..config import QUALIFIED_PLAY_THRESHOLD_MS
+from ..config import QUALIFIED_PLAY_THRESHOLD_MS, YTDLP_COOKIE_FILE
 from ..models import (
     PlayerAlbumDetail,
     PlayerArtistDetail,
@@ -62,6 +65,207 @@ STREAM_CACHE_TTL_SECONDS = 5400  # 90 minutes
 MV_HIT_TTL_SECONDS = 6 * 3600
 MV_MISS_TTL_SECONDS = 30 * 60
 MAX_STREAM_CACHE_ITEMS = 256
+
+# Last stream-extraction failure per video, surfaced to the UI so it can show an
+# actionable message (verification / rate limit) instead of a generic "unavailable".
+_STREAM_ERRORS: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+_STREAM_ERROR_LOCK = threading.Lock()
+_STREAM_ERROR_RETRY_SECONDS = 15
+
+# Live browser cookies are exported here once and reused for yt-dlp extractions.
+# Google rotates session cookies, so the export is refreshed periodically and on failure.
+_COOKIE_FILE = YTDLP_COOKIE_FILE
+_COOKIE_FILE_TTL_SECONDS = 300
+_COOKIE_FILE_LOCK = threading.Lock()
+_COOKIE_SCAN_AT = 0.0
+
+_FRIENDLY_STREAM_ERRORS = {
+    "youtube_verification": (
+        "YouTube needs verification. Open Settings > Connections and sync YouTube Music."
+    ),
+    "youtube_format": "YouTube didn't provide a playable stream for this track.",
+    "rate_limited": "YouTube is rate-limiting playback. Try again in a minute.",
+    "unavailable": "This track isn't available on YouTube Music.",
+    "stream_unavailable": "Couldn't load this track from YouTube.",
+}
+
+
+class StreamUnavailableError(RuntimeError):
+    def __init__(self, technical_message: str, code: str = "stream_unavailable"):
+        super().__init__(technical_message)
+        self.code = code
+        self.user_message = _FRIENDLY_STREAM_ERRORS.get(
+            code, _FRIENDLY_STREAM_ERRORS["stream_unavailable"]
+        )
+
+
+def _classify_stream_error(exc: BaseException) -> StreamUnavailableError:
+    if isinstance(exc, StreamUnavailableError):
+        return exc
+    text = str(exc).lower()
+    if "not a bot" in text or "sign in to confirm" in text:
+        code = "youtube_verification"
+    elif "429" in text or "too many requests" in text:
+        code = "rate_limited"
+    elif (
+        "requested format is not available" in text
+        or "only images are available" in text
+        or "no audio stream url" in text
+        or "no video stream url" in text
+    ):
+        code = "youtube_format"
+    elif (
+        "video unavailable" in text
+        or "this video is not available" in text
+        or "private video" in text
+        or "has been removed" in text
+        or "members-only" in text
+    ):
+        code = "unavailable"
+    else:
+        code = "stream_unavailable"
+    return StreamUnavailableError(str(exc), code)
+
+
+def record_stream_error(video_id: str, exc: StreamUnavailableError) -> None:
+    with _STREAM_ERROR_LOCK:
+        _STREAM_ERRORS[video_id] = {
+            "code": exc.code,
+            "message": exc.user_message,
+            "ts": time.time(),
+        }
+        _STREAM_ERRORS.move_to_end(video_id)
+        while len(_STREAM_ERRORS) > 64:
+            _STREAM_ERRORS.popitem(last=False)
+
+
+def clear_stream_error(video_id: str) -> None:
+    with _STREAM_ERROR_LOCK:
+        _STREAM_ERRORS.pop(video_id, None)
+
+
+def get_last_stream_error(video_id: str) -> Optional[Dict[str, str]]:
+    with _STREAM_ERROR_LOCK:
+        entry = _STREAM_ERRORS.get(video_id)
+        if not entry:
+            return None
+        return {"code": entry["code"], "message": entry["message"]}
+
+
+def _ytdlp_js_runtimes() -> Dict[str, Any]:
+    """Pick a JavaScript runtime for YouTube signature/n challenge solving.
+
+    Prefers a real node/bun/deno on PATH; the Electron binary can also act as node
+    (main.cjs passes itself via MOOSIK_JS_RUNTIME and sets ELECTRON_RUN_AS_NODE=1).
+    """
+    candidates: List[Tuple[str, str]] = []
+    env_runtime = (os.environ.get("MOOSIK_JS_RUNTIME") or "").strip()
+    if env_runtime:
+        candidates.append(("node", env_runtime))
+    for name in ("node", "bun", "deno"):
+        path = shutil.which(name)
+        if path:
+            candidates.append((name, path))
+    for name, path in candidates:
+        if os.path.isfile(path):
+            return {name: {"path": path}}
+    return {}
+
+
+def _youtube_auth_cookie_present(jar: Any) -> bool:
+    wanted = {"SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID", "LOGIN_INFO"}
+    for cookie in jar:
+        if getattr(cookie, "name", None) in wanted and getattr(cookie, "value", None):
+            domain = (getattr(cookie, "domain", "") or "").lower()
+            if "youtube.com" in domain or "google.com" in domain:
+                return True
+    return False
+
+
+def _cookie_file_is_fresh() -> bool:
+    try:
+        return (time.time() - _COOKIE_FILE.stat().st_mtime) < _COOKIE_FILE_TTL_SECONDS
+    except OSError:
+        return False
+
+
+def _refresh_cookie_file(force: bool = False) -> Optional[str]:
+    global _COOKIE_SCAN_AT
+    with _COOKIE_FILE_LOCK:
+        if force:
+            # The export failed, so drop it: it may belong to a signed-out account.
+            try:
+                _COOKIE_FILE.unlink(missing_ok=True)
+            except OSError:
+                pass
+        elif _cookie_file_is_fresh():
+            return str(_COOKIE_FILE)
+        if not force and not _COOKIE_FILE.exists():
+            # The export was removed (logout / manual re-sync): scan again even inside the TTL.
+            _COOKIE_SCAN_AT = 0.0
+        if not force and (time.time() - _COOKIE_SCAN_AT) < _COOKIE_FILE_TTL_SECONDS:
+            return str(_COOKIE_FILE) if _COOKIE_FILE.exists() else None
+        _COOKIE_SCAN_AT = time.time()
+        for browser, profile in YTMService.get_cookie_sources():
+            try:
+                jar = extract_cookies_from_browser(browser, profile=profile)
+            except Exception as exc:
+                logger.debug(f"yt-dlp cookie extraction failed for {browser}: {exc}")
+                continue
+            if not _youtube_auth_cookie_present(jar):
+                continue
+            try:
+                _COOKIE_FILE.parent.mkdir(parents=True, exist_ok=True)
+                jar.save(str(_COOKIE_FILE), ignore_discard=True, ignore_expires=True)
+                logger.debug(f"Refreshed yt-dlp cookie file from {browser}.")
+                return str(_COOKIE_FILE)
+            except Exception as exc:
+                logger.debug(f"Could not write yt-dlp cookie file: {exc}")
+        return str(_COOKIE_FILE) if _COOKIE_FILE.exists() else None
+
+
+def _ytdlp_base_opts() -> Dict[str, Any]:
+    opts: Dict[str, Any] = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "extract_flat": False,
+        "socket_timeout": 15,
+    }
+    cookie_file = _refresh_cookie_file()
+    if cookie_file:
+        opts["cookiefile"] = cookie_file
+    else:
+        stored = YTMService.get_stored_browser_headers()
+        http_headers: Dict[str, str] = {}
+        if stored.get("cookie"):
+            http_headers["Cookie"] = stored["cookie"]
+        if stored.get("user-agent"):
+            http_headers["User-Agent"] = stored["user-agent"]
+        if http_headers:
+            opts["http_headers"] = http_headers
+    js_runtimes = _ytdlp_js_runtimes()
+    if js_runtimes:
+        opts["js_runtimes"] = js_runtimes
+    return opts
+
+
+def _ytdlp_extract(url: str, fmt: str) -> Dict[str, Any]:
+    """Extract info with yt-dlp, refreshing cookies once if YouTube rejects the session."""
+    for attempt in range(2):
+        ydl_opts = _ytdlp_base_opts()
+        ydl_opts["format"] = fmt
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                return ydl.extract_info(url, download=False)
+        except Exception as exc:
+            classified = _classify_stream_error(exc)
+            if attempt == 0 and classified.code in ("youtube_verification", "youtube_format"):
+                _refresh_cookie_file(force=True)
+                continue
+            raise classified
+    raise StreamUnavailableError("Stream extraction failed.", "stream_unavailable")
+
 
 # Short-lived feed and browse caches to keep navigation snappy
 _FEED_LOCK = threading.RLock()
@@ -1170,31 +1374,22 @@ def update_cached_track_rating(video_id: str, rating: str) -> None:
 
 
 def _extract_ytdlp_stream_sync(video_id: str) -> Dict[str, Any]:
-    ydl_opts = {
-        "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
-        "quiet": True,
-        "no_warnings": True,
-        "noplaylist": True,
-        "extract_flat": False,
-        "socket_timeout": 10,
-    }
     url = f"https://music.youtube.com/watch?v={video_id}"
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=False)
-        stream_url = info.get("url")
-        if not stream_url:
-            raise RuntimeError("No audio stream URL extracted.")
-        ext = info.get("ext") or "m4a"
-        content_type = "audio/mp4" if ext == "m4a" else ("audio/webm" if ext == "webm" else "audio/mpeg")
-        content_length = info.get("filesize") or info.get("filesize_approx")
-        return {
-            "url": stream_url,
-            "headers": info.get("http_headers") or {},
-            "content_type": content_type,
-            "content_length": int(content_length) if content_length else None,
-            "ext": ext,
-            "expires_at": time.time() + STREAM_CACHE_TTL_SECONDS,
-        }
+    info = _ytdlp_extract(url, "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best")
+    stream_url = info.get("url")
+    if not stream_url:
+        raise StreamUnavailableError("No audio stream URL extracted.", "youtube_format")
+    ext = info.get("ext") or "m4a"
+    content_type = "audio/mp4" if ext == "m4a" else ("audio/webm" if ext == "webm" else "audio/mpeg")
+    content_length = info.get("filesize") or info.get("filesize_approx")
+    return {
+        "url": stream_url,
+        "headers": info.get("http_headers") or {},
+        "content_type": content_type,
+        "content_length": int(content_length) if content_length else None,
+        "ext": ext,
+        "expires_at": time.time() + STREAM_CACHE_TTL_SECONDS,
+    }
 
 
 async def resolve_stream_info(video_id: str, force_refresh: bool = False) -> Dict[str, Any]:
@@ -1204,6 +1399,10 @@ async def resolve_stream_info(video_id: str, force_refresh: bool = False) -> Dic
         if cached and cached["expires_at"] > now:
             _STREAM_CACHE.move_to_end(video_id)
             return cached
+        with _STREAM_ERROR_LOCK:
+            recent = _STREAM_ERRORS.get(video_id)
+        if recent and (now - float(recent.get("ts") or 0)) < _STREAM_ERROR_RETRY_SECONDS:
+            raise StreamUnavailableError(recent["message"], recent["code"])
 
     lock = _STREAM_LOCKS.setdefault(video_id, asyncio.Lock())
     async with lock:
@@ -1212,7 +1411,12 @@ async def resolve_stream_info(video_id: str, force_refresh: bool = False) -> Dic
             if cached and cached["expires_at"] > time.time():
                 _STREAM_CACHE.move_to_end(video_id)
                 return cached
-        info = await asyncio.to_thread(_extract_ytdlp_stream_sync, video_id)
+        try:
+            info = await asyncio.to_thread(_extract_ytdlp_stream_sync, video_id)
+        except StreamUnavailableError as exc:
+            record_stream_error(video_id, exc)
+            raise
+        clear_stream_error(video_id)
         _lru_put(_STREAM_CACHE, video_id, info, MAX_STREAM_CACHE_ITEMS)
         return info
 
@@ -1237,81 +1441,72 @@ def _extract_ytdlp_video_sync(video_id: str, quality: int = 720) -> Dict[str, An
         f"best[ext=mp4][height<={q}][protocol^=http]/"
         f"best[height<={q}]/best"
     )
-    ydl_opts = {
-        "format": fmt,
-        "quiet": True,
-        "no_warnings": True,
-        "noplaylist": True,
-        "extract_flat": False,
-        "socket_timeout": 10,
-    }
     url = f"https://www.youtube.com/watch?v={video_id}"
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=False)
-        stream_url = info.get("url")
-        if not stream_url:
-            raise RuntimeError("No video stream URL extracted.")
-        ext = info.get("ext") or "mp4"
-        content_type = "video/mp4" if ext == "mp4" else ("video/webm" if ext == "webm" else "video/mp4")
-        content_length = info.get("filesize") or info.get("filesize_approx")
-        height = info.get("height") or q
+    info = _ytdlp_extract(url, fmt)
+    stream_url = info.get("url")
+    if not stream_url:
+        raise StreamUnavailableError("No video stream URL extracted.", "youtube_format")
+    ext = info.get("ext") or "mp4"
+    content_type = "video/mp4" if ext == "mp4" else ("video/webm" if ext == "webm" else "video/mp4")
+    content_length = info.get("filesize") or info.get("filesize_approx")
+    height = info.get("height") or q
 
-        avail_heights = sorted(
-            {
-                int(f["height"])
-                for f in (info.get("formats") or [])
-                if isinstance(f, dict)
-                and f.get("vcodec") not in (None, "none")
-                and str(f.get("protocol", "")).startswith("http")
-                and isinstance(f.get("height"), (int, float))
-                and int(f["height"]) in (360, 480, 720, 1080)
-            }
-        )
-
-        # Opportunistically cache direct HTTP H.264 MP4 variants for instant quality switching
-        base_headers = info.get("http_headers") or {}
-        expires_at = time.time() + STREAM_CACHE_TTL_SECONDS
-        for f in info.get("formats") or []:
-            if not isinstance(f, dict):
-                continue
-            fh = f.get("height")
-            furl = f.get("url")
-            if (
-                fh in (360, 480, 720, 1080)
-                and furl
-                and f.get("ext") == "mp4"
-                and str(f.get("vcodec") or "").startswith("avc1")
-                and str(f.get("protocol") or "").startswith("http")
-            ):
-                key = (video_id, int(fh))
-                if key not in _VIDEO_CACHE:
-                    flen = f.get("filesize") or f.get("filesize_approx")
-                    _lru_put(
-                        _VIDEO_CACHE,
-                        key,
-                        {
-                            "url": furl,
-                            "headers": f.get("http_headers") or base_headers,
-                            "content_type": "video/mp4",
-                            "content_length": int(flen) if flen else None,
-                            "ext": "mp4",
-                            "height": int(fh),
-                            "available_qualities": avail_heights,
-                            "expires_at": expires_at,
-                        },
-                        MAX_STREAM_CACHE_ITEMS,
-                    )
-
-        return {
-            "url": stream_url,
-            "headers": base_headers,
-            "content_type": content_type,
-            "content_length": int(content_length) if content_length else None,
-            "ext": ext,
-            "height": int(height) if height else q,
-            "available_qualities": avail_heights,
-            "expires_at": expires_at,
+    avail_heights = sorted(
+        {
+            int(f["height"])
+            for f in (info.get("formats") or [])
+            if isinstance(f, dict)
+            and f.get("vcodec") not in (None, "none")
+            and str(f.get("protocol", "")).startswith("http")
+            and isinstance(f.get("height"), (int, float))
+            and int(f["height"]) in (360, 480, 720, 1080)
         }
+    )
+
+    # Opportunistically cache direct HTTP H.264 MP4 variants for instant quality switching
+    base_headers = info.get("http_headers") or {}
+    expires_at = time.time() + STREAM_CACHE_TTL_SECONDS
+    for f in info.get("formats") or []:
+        if not isinstance(f, dict):
+            continue
+        fh = f.get("height")
+        furl = f.get("url")
+        if (
+            fh in (360, 480, 720, 1080)
+            and furl
+            and f.get("ext") == "mp4"
+            and str(f.get("vcodec") or "").startswith("avc1")
+            and str(f.get("protocol") or "").startswith("http")
+        ):
+            key = (video_id, int(fh))
+            if key not in _VIDEO_CACHE:
+                flen = f.get("filesize") or f.get("filesize_approx")
+                _lru_put(
+                    _VIDEO_CACHE,
+                    key,
+                    {
+                        "url": furl,
+                        "headers": f.get("http_headers") or base_headers,
+                        "content_type": "video/mp4",
+                        "content_length": int(flen) if flen else None,
+                        "ext": "mp4",
+                        "height": int(fh),
+                        "available_qualities": avail_heights,
+                        "expires_at": expires_at,
+                    },
+                    MAX_STREAM_CACHE_ITEMS,
+                )
+
+    return {
+        "url": stream_url,
+        "headers": base_headers,
+        "content_type": content_type,
+        "content_length": int(content_length) if content_length else None,
+        "ext": ext,
+        "height": int(height) if height else q,
+        "available_qualities": avail_heights,
+        "expires_at": expires_at,
+    }
 
 
 async def resolve_video_info(

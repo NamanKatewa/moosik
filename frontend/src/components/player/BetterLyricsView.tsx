@@ -36,6 +36,25 @@ interface PreparedSyncedLine {
 const WORD_FILL_DONE = "linear-gradient(90deg, #FFFFFF 0%, #FFFFFF 100%)";
 const WORD_FILL_IDLE =
   "linear-gradient(90deg, rgba(255,255,255,0.30) 0%, rgba(255,255,255,0.30) 100%)";
+// Slider bound only; saveSyncOffset no longer clamps saved offsets.
+const SYNC_OFFSET_MAX_MS = 3600000;
+
+function formatSyncOffset(offsetMs: number): string {
+  if (offsetMs === 0) return "0.0 s";
+  return `${offsetMs > 0 ? "+" : "−"}${(Math.abs(offsetMs) / 1000).toFixed(1)} s`;
+}
+
+function parseSyncOffsetDraft(draft: string): number | null {
+  const trimmed = draft.trim();
+  if (!trimmed) return null;
+  const match = /([+-]?\d+(?:\.\d+)?)\s*s/.exec(trimmed);
+  if (match) {
+    const value = Number(match[1]);
+    return Number.isFinite(value) ? value * 1000 : null;
+  }
+  const value = Number(trimmed);
+  return Number.isFinite(value) ? value * 1000 : null;
+}
 
 function isNonLatinCharCode(code: number): boolean {
   return (
@@ -367,9 +386,14 @@ export default function BetterLyricsView({
   const [displayMode, setDisplayMode] = useState<LyricsDisplayMode>("all");
   const [syncOffsetMs, setSyncOffsetMs] = useState(0);
   const [showSyncPanel, setShowSyncPanel] = useState(false);
+  const [syncOffsetInput, setSyncOffsetInput] = useState("0");
   const syncStorageKey = syncMode === "song"
     ? `moosik_lyrics_offset_${videoId}`
     : `moosik_lyrics_offset_video_${videoId}_${syncTargetId}`;
+
+  useEffect(() => {
+    setSyncOffsetInput(formatSyncOffset(syncOffsetMs));
+  }, [syncOffsetMs]);
 
   useEffect(() => {
     try {
@@ -380,9 +404,9 @@ export default function BetterLyricsView({
   }, [syncStorageKey]);
 
   const saveSyncOffset = useCallback((offsetMs: number) => {
-    const next = Math.max(-10000, Math.min(10000, offsetMs));
-    setSyncOffsetMs(next);
-    try { localStorage.setItem(syncStorageKey, String(next)); } catch {}
+    if (!Number.isFinite(offsetMs)) return;
+    setSyncOffsetMs(offsetMs);
+    try { localStorage.setItem(syncStorageKey, String(offsetMs)); } catch {}
   }, [syncStorageKey]);
 
   const adjustSyncOffset = useCallback((delta: number) => {
@@ -893,7 +917,27 @@ export default function BetterLyricsView({
               </span>
               <div className="flex items-center gap-1">
                 <button type="button" onClick={() => adjustSyncOffset(-500)} aria-label="Lyrics 0.5 seconds earlier" className="rounded-full p-1.5 text-white/70 hover:bg-white/10 hover:text-white"><Minus className="h-3.5 w-3.5" /></button>
-                <span className="min-w-[4.5rem] text-center text-xs tabular-nums text-white">{syncOffsetMs === 0 ? "0.0 s" : `${syncOffsetMs > 0 ? "+" : "−"}${(Math.abs(syncOffsetMs) / 1000).toFixed(1)} s`}</span>
+                <input
+                  type="text"
+                  value={syncOffsetInput}
+                  onChange={(event) => setSyncOffsetInput(event.target.value)}
+                  onBlur={() => {
+                    const parsed = parseSyncOffsetDraft(syncOffsetInput);
+                    if (parsed !== null) {
+                      saveSyncOffset(parsed);
+                    } else {
+                      setSyncOffsetInput(formatSyncOffset(syncOffsetMs));
+                    }
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      const parsed = parseSyncOffsetDraft(syncOffsetInput);
+                      if (parsed !== null) saveSyncOffset(parsed);
+                    }
+                  }}
+                  aria-label="Lyrics sync offset in seconds"
+                  className="min-w-[4.5rem] text-center text-xs tabular-nums text-white bg-transparent outline-none"
+                />
                 <button type="button" onClick={() => adjustSyncOffset(500)} aria-label="Lyrics 0.5 seconds later" className="rounded-full p-1.5 text-white/70 hover:bg-white/10 hover:text-white"><Plus className="h-3.5 w-3.5" /></button>
                 <button
                   type="button"
@@ -907,8 +951,8 @@ export default function BetterLyricsView({
             </div>
             <input
               type="range"
-              min={-10000}
-              max={10000}
+              min={-SYNC_OFFSET_MAX_MS}
+              max={SYNC_OFFSET_MAX_MS}
               step={100}
               value={syncOffsetMs}
               onChange={(event) => saveSyncOffset(Number(event.target.value))}

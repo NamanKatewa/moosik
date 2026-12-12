@@ -43,10 +43,12 @@ export default function NowPlayingSheet() {
     currentIndex,
     currentTrack,
     isPlaying,
+    isBuffering,
     seekNonce,
     playMode,
     effectiveEngine,
     autoRadio,
+    shuffle,
     nowPlayingOpen,
     nowPlayingTab,
     lyrics,
@@ -80,6 +82,7 @@ export default function NowPlayingSheet() {
   type VisualMode = "apple" | "canvas" | "static" | "video";
 
   const artworkStageRef = useRef<HTMLDivElement | null>(null);
+  const activeQueueRowRef = useRef<HTMLDivElement | null>(null);
   const visualTabListRef = useRef<HTMLDivElement | null>(null);
   const visualTabBtnRefs = useRef<Partial<Record<VisualMode, HTMLButtonElement | null>>>({});
   const visualPillMeasuredRef = useRef(false);
@@ -211,6 +214,12 @@ export default function NowPlayingSheet() {
     }
   }, [activeRightTabIndex]);
 
+  // Keep the playing row visible in Up Next, even when a shuffle jump lands far down a long queue.
+  useEffect(() => {
+    if (!nowPlayingOpen || nowPlayingTab !== "upnext") return;
+    activeQueueRowRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [nowPlayingOpen, nowPlayingTab, currentIndex]);
+
   useEffect(() => {
     setCoverVideoReady(false);
     if (activeVisualMode === "apple") {
@@ -288,6 +297,7 @@ export default function NowPlayingSheet() {
         artworkStageRef={showCustomVideo || showEmbedFallback ? undefined : artworkStageRef}
         active={nowPlayingOpen && Boolean(currentTrack)}
         isPlaying={isPlaying}
+        isBuffering={isBuffering}
       />
 
       <div
@@ -566,6 +576,14 @@ export default function NowPlayingSheet() {
                         }`}
                       />
                     </button>
+                    {shuffle && (
+                      <span
+                        className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-white/80"
+                        title="Shuffle is on: Next plays a random track from the queue"
+                      >
+                        Shuffle
+                      </span>
+                    )}
                   </div>
 
                   {queue.length > 1 && (
@@ -584,6 +602,7 @@ export default function NowPlayingSheet() {
                     const active = idx === currentIndex;
                     return (
                       <div
+                        ref={active ? activeQueueRowRef : undefined}
                         key={`${item.video_id}-${idx}`}
                         className={`group flex items-center justify-between gap-3 px-2 py-2.5 rounded-md transition-colors ${
                           active ? "bg-[#212121]" : "hover:bg-white/[0.06]"

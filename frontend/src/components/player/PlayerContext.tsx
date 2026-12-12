@@ -15,6 +15,7 @@ import {
   getMusicVideo,
   getPlayerHome,
   getPlayerLyrics,
+  getPlayerStreamStatus,
   getPlayerStreamUrl,
   getPlayerVideoUrl,
   getSongRelated,
@@ -51,6 +52,22 @@ export interface PlaylistEditTarget {
   title: string;
   description?: string | null;
   privacy: string;
+}
+
+interface PersistedPlayerState {
+  version?: number;
+  savedAt?: number;
+  queue?: PlayerTrackItem[];
+  currentIndex?: number;
+  progress?: number;
+  volume?: number;
+  isMuted?: boolean;
+  shuffle?: boolean;
+  repeatMode?: RepeatMode;
+  playMode?: PlayEngineMode;
+  autoRadio?: boolean;
+  nowPlayingOpen?: boolean;
+  nowPlayingTab?: NowPlayingTab;
 }
 
 interface PlayerContextValue {
@@ -368,6 +385,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const activeSecondsRef = useRef(0);
   const scrobbledKeyRef = useRef<string | null>(null);
   const playInstanceRef = useRef(0);
+  const hydratedRef = useRef(false);
+  const restorePendingRef = useRef<{ position: number } | null>(null);
+  const radioFetchRef = useRef<Set<string>>(new Set());
+  // Actual playback order, so Previous can walk back through shuffled jumps instead of
+  // landing on whatever happens to sit at index - 1.
+  const playedHistoryRef = useRef<string[]>([]);
 
   const currentTrack = useMemo(
     () => (currentIndex >= 0 && currentIndex < queue.length ? queue[currentIndex] : null),
@@ -553,6 +576,73 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
   }, [syncLikedLibrary]);
 
+  // Restore the last listening session (queue, track, position, modes) from disk.
+  // Playback always comes back paused; the saved position is applied once media is ready.
+  useEffect(() => {
+    let cancelled = false;
+    const hydrate = async () => {
+      let saved: Partial<PersistedPlayerState> | null = null;
+      try {
+        const fromDesktop = await window.moosik?.getPlayerState?.();
+        if (fromDesktop && typeof fromDesktop === "object") {
+          saved = fromDesktop as Partial<PersistedPlayerState>;
+        }
+      } catch {
+        // Fall through to localStorage
+      }
+      if (!saved) {
+        try {
+          const raw = localStorage.getItem("moosik_player_session");
+          if (raw) saved = JSON.parse(raw);
+        } catch {}
+      }
+      if (cancelled) return;
+
+      if (saved) {
+        const restoredQueue = Array.isArray(saved.queue)
+          ? saved.queue.filter(
+              (track): track is PlayerTrackItem =>
+                Boolean(track && typeof track === "object" && typeof track.video_id === "string")
+            )
+          : [];
+        const rawIndex = Number(saved.currentIndex);
+        const restoredIndex = restoredQueue.length
+          ? Math.min(Math.max(Number.isFinite(rawIndex) ? Math.trunc(rawIndex) : 0, 0), restoredQueue.length - 1)
+          : -1;
+        const savedPosition = Number(saved.progress);
+
+        if (restoredQueue.length > 0 && restoredIndex >= 0) {
+          const pendingPosition = Number.isFinite(savedPosition) && savedPosition > 0 ? savedPosition : 0;
+          setQueue(restoredQueue);
+          setCurrentIndex(restoredIndex);
+          setProgressSafe(pendingPosition);
+          restorePendingRef.current = { position: pendingPosition };
+        }
+        if (Number.isFinite(Number(saved.volume))) {
+          setVolumeState(Math.max(0, Math.min(1, Number(saved.volume))));
+        }
+        if (typeof saved.isMuted === "boolean") setIsMuted(saved.isMuted);
+        if (typeof saved.shuffle === "boolean") setShuffle(saved.shuffle);
+        if (saved.repeatMode === "off" || saved.repeatMode === "all" || saved.repeatMode === "one") {
+          setRepeatMode(saved.repeatMode);
+        }
+        if (saved.playMode === "song" || saved.playMode === "video") {
+          setPlayModeState(saved.playMode);
+        }
+        if (typeof saved.autoRadio === "boolean") setAutoRadio(saved.autoRadio);
+        if (typeof saved.nowPlayingOpen === "boolean") setNowPlayingOpenState(saved.nowPlayingOpen);
+        if (saved.nowPlayingTab === "upnext" || saved.nowPlayingTab === "lyrics" || saved.nowPlayingTab === "related") {
+          setNowPlayingTab(saved.nowPlayingTab);
+        }
+      }
+      hydratedRef.current = true;
+    };
+    void hydrate();
+    return () => {
+      cancelled = true;
+    };
+  }, [setProgressSafe]);
+
   // Keep audio volume synced
   useEffect(() => {
     if (audioRef.current) {
@@ -574,8 +664,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const nextTrackRef = useRef<() => void>(() => {});
 
+  const rememberPlayedTrack = useCallback(() => {
+    if (!currentTrack) return;
+    const history = playedHistoryRef.current;
+    if (history[history.length - 1] !== currentTrack.video_id) {
+      history.push(currentTrack.video_id);
+      if (history.length > 100) history.shift();
+    }
+  }, [currentTrack]);
+
   const nextTrack = useCallback(() => {
     if (queue.length === 0) return;
+    restorePendingRef.current = null;
 
     if (repeatMode === "one") {
       if (effectiveEngine === "stream" && audioRef.current) {
@@ -596,6 +696,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       scrobbledKeyRef.current = null;
       return;
     }
+
+    rememberPlayedTrack();
 
     if (shuffle && queue.length > 1) {
       let rand = Math.floor(Math.random() * queue.length);
@@ -627,13 +729,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     } else {
       setIsPlaying(false);
     }
-  }, [queue, currentIndex, repeatMode, shuffle, autoRadio, currentTrack, effectiveEngine, playMode, setProgressSafe]);
+  }, [queue, currentIndex, repeatMode, shuffle, autoRadio, currentTrack, effectiveEngine, playMode, setProgressSafe, rememberPlayedTrack]);
 
   useEffect(() => {
     nextTrackRef.current = nextTrack;
   }, [nextTrack]);
 
   const prevTrack = useCallback(() => {
+    restorePendingRef.current = null;
     if (progressRef.current > 4) {
       if (effectiveEngine === "stream" && audioRef.current) {
         audioRef.current.currentTime = 0;
@@ -647,12 +750,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setSeekNonce((n) => n + 1);
       return;
     }
+
+    if (shuffle) {
+      const history = playedHistoryRef.current;
+      while (history.length > 0) {
+        const previousId = history.pop();
+        if (!previousId) continue;
+        const idx = queue.findIndex((t) => t.video_id === previousId);
+        if (idx >= 0 && idx !== currentIndex) {
+          setCurrentIndex(idx);
+          return;
+        }
+      }
+    }
+
     if (currentIndex > 0) {
       setCurrentIndex(currentIndex - 1);
     } else if (repeatMode === "all" && queue.length > 0) {
       setCurrentIndex(queue.length - 1);
     }
-  }, [currentIndex, repeatMode, queue.length, effectiveEngine, setProgressSafe]);
+  }, [currentIndex, repeatMode, queue, shuffle, effectiveEngine, setProgressSafe]);
 
   // Resolve current audio and the next two queue streams before the browser needs them.
   useEffect(() => {
@@ -935,6 +1052,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       audio.load();
 
       const onCanPlay = () => {
+        const restore = restorePendingRef.current;
+        if (restore) {
+          const target = audio.duration > 0
+            ? Math.min(restore.position, Math.max(0, audio.duration - 1))
+            : restore.position;
+          if (target > 0) {
+            audio.currentTime = target;
+            setProgressSafe(target);
+          }
+          audio.pause();
+          setIsBuffering(false);
+          setVideoBuffering(false);
+          setIsPlaying(false);
+          return;
+        }
         if (seekTarget !== null && seekTarget > 0) {
           audio.currentTime = seekTarget;
         }
@@ -990,6 +1122,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 ytReadyRef.current = true;
                 if (isMuted) ev.target.mute();
                 else ev.target.setVolume(Math.round(volume * 100));
+                const restore = restorePendingRef.current;
+                if (restore) {
+                  if (restore.position > 0) {
+                    ev.target.seekTo(restore.position, true);
+                    setProgressSafe(restore.position);
+                  }
+                  ev.target.pauseVideo();
+                  setIsBuffering(false);
+                  setIsPlaying(false);
+                  return;
+                }
                 if (seekTarget !== null && seekTarget > 0) {
                   ev.target.seekTo(seekTarget, true);
                 }
@@ -1013,18 +1156,30 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 }
               },
               onError: () => {
+                if (cancelled) return;
                 setIsBuffering(false);
                 setPlaybackError("Track unavailable for playback.");
+                void getPlayerStreamStatus(mediaVideoId).then((status) => {
+                  if (!cancelled && status && !status.ok && status.message) {
+                    setPlaybackError(status.message);
+                  }
+                });
               },
             },
           });
         } else if (ytReadyRef.current) {
           try {
+            const restore = restorePendingRef.current;
             ytPlayerRef.current.loadVideoById({
               videoId: mediaVideoId,
-              startSeconds: seekTarget || 0,
+              startSeconds: restore ? restore.position : seekTarget || 0,
             });
-            setIsPlaying(true);
+            if (restore) {
+              ytPlayerRef.current.pauseVideo();
+              setIsPlaying(false);
+            } else {
+              setIsPlaying(true);
+            }
           } catch {
             // Re-init if stale
           }
@@ -1203,6 +1358,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [isPlaying]);
 
   const getPlaybackTimeSec = useCallback(() => {
+    // Before restored media loads, audio.currentTime is still 0. Keep reporting the saved
+    // position so the first autosave cannot overwrite it with 0.
+    if (restorePendingRef.current) return restorePendingRef.current.position;
     if (effectiveEngine === "stream" && audioRef.current) {
       return audioRef.current.currentTime || 0;
     }
@@ -1214,6 +1372,70 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
     return progressRef.current;
   }, [effectiveEngine]);
+
+  // Persist the active session so closing the app or installing an update never loses it.
+  const persistSession = useCallback(() => {
+    if (!hydratedRef.current) return;
+    const payload: PersistedPlayerState = {
+      version: 1,
+      savedAt: Date.now(),
+      queue,
+      currentIndex,
+      progress: getPlaybackTimeSec(),
+      volume,
+      isMuted,
+      shuffle,
+      repeatMode,
+      playMode,
+      autoRadio,
+      nowPlayingOpen,
+      nowPlayingTab,
+    };
+    try {
+      localStorage.setItem("moosik_player_session", JSON.stringify(payload));
+    } catch {}
+    try {
+      const saving = window.moosik?.savePlayerState?.(payload);
+      if (saving && typeof saving.catch === "function") saving.catch(() => {});
+    } catch {}
+  }, [
+    queue,
+    currentIndex,
+    volume,
+    isMuted,
+    shuffle,
+    repeatMode,
+    playMode,
+    autoRadio,
+    nowPlayingOpen,
+    nowPlayingTab,
+    getPlaybackTimeSec,
+  ]);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    const timer = setTimeout(persistSession, 600);
+    return () => clearTimeout(timer);
+  }, [persistSession, isPlaying]);
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    const timer = setInterval(persistSession, 3000);
+    return () => clearInterval(timer);
+  }, [isPlaying, persistSession]);
+
+  useEffect(() => {
+    const flush = () => persistSession();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") persistSession();
+    };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [persistSession]);
 
   const switchLyricsSource = useCallback(
     async (sourceKey: string) => {
@@ -1239,6 +1461,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const togglePlay = useCallback(() => {
     if (!currentTrack) return;
+    restorePendingRef.current = null;
     if (effectiveEngine === "stream") {
       const audio = audioRef.current;
       const video = videoRef.current;
@@ -1281,6 +1504,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const seek = useCallback(
     (seconds: number) => {
+      restorePendingRef.current = null;
       const dur = durationRef.current;
       const clamped = Math.max(0, Math.min(seconds, dur || seconds));
       setProgressSafe(clamped);
@@ -1375,8 +1599,43 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     } catch {}
   }, []);
 
+  // Load the "Up Next" radio for a track and merge it behind the currently queued item.
+  // Used both when a new track starts and when autoplay gets re-enabled for the track
+  // already playing, so the queue never gets stuck with just the current song.
+  const expandQueueWithRadio = useCallback(
+    (videoId: string, limit: number = 24) => {
+      if (radioFetchRef.current.has(videoId)) return;
+      radioFetchRef.current.add(videoId);
+      const settle = () => radioFetchRef.current.delete(videoId);
+      getWatchQueue(videoId, limit)
+        .then((wp) => {
+          if (wp.lyrics_browse_id) {
+            lyricsBrowseMapRef.current.set(videoId, wp.lyrics_browse_id);
+          }
+          syncRatingsFromTracks(wp.tracks, { skipUserToggled: true });
+          const canonical = wp.tracks.find((t) => t.video_id === videoId);
+          const extras = wp.tracks.filter((t) => t.video_id !== videoId);
+          setQueue((prev) => {
+            if (prev[0]?.video_id !== videoId) return prev;
+            const upgradedHead = mergeCanonicalTrack(prev[0], canonical);
+            if (extras.length > 0) {
+              return [upgradedHead, ...extras];
+            }
+            if (upgradedHead !== prev[0]) {
+              return [upgradedHead, ...prev.slice(1)];
+            }
+            return prev;
+          });
+        })
+        .catch(() => {})
+        .finally(settle);
+    },
+    [syncRatingsFromTracks]
+  );
+
   const playTrack = useCallback(
     async (track: PlayerTrackItem, opts?: { startRadio?: boolean }) => {
+      restorePendingRef.current = null;
       ensureAudioAnalyser(audioRef.current);
       setEmbedFallbackForVideo(null);
       syncRatingsFromTracks([track], { skipUserToggled: true });
@@ -1384,31 +1643,24 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setCurrentIndex(0);
 
       if (opts?.startRadio !== false && autoRadio) {
-        getWatchQueue(track.video_id, 24)
-          .then((wp) => {
-            if (wp.lyrics_browse_id) {
-              lyricsBrowseMapRef.current.set(track.video_id, wp.lyrics_browse_id);
-            }
-            syncRatingsFromTracks(wp.tracks, { skipUserToggled: true });
-            const canonical = wp.tracks.find((t) => t.video_id === track.video_id);
-            const extras = wp.tracks.filter((t) => t.video_id !== track.video_id);
-            setQueue((prev) => {
-              if (prev[0]?.video_id !== track.video_id) return prev;
-              const upgradedHead = mergeCanonicalTrack(prev[0], canonical);
-              if (extras.length > 0) {
-                return [upgradedHead, ...extras];
-              }
-              if (upgradedHead !== prev[0]) {
-                return [upgradedHead, ...prev.slice(1)];
-              }
-              return prev;
-            });
-          })
-          .catch(() => {});
+        expandQueueWithRadio(track.video_id, 24);
       }
     },
-    [autoRadio, syncRatingsFromTracks]
+    [autoRadio, expandQueueWithRadio, syncRatingsFromTracks]
   );
+
+  // Autoplay may be enabled after a track already started (or restored) with a single-item
+  // queue. Backfill its radio suggestions once on enable, but never fight a deliberate
+  // Clear/remove that leaves only the current song.
+  const prevAutoRadioRef = useRef(false);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    const enabledNow = autoRadio;
+    const justEnabled = enabledNow && !prevAutoRadioRef.current;
+    prevAutoRadioRef.current = enabledNow;
+    if (!justEnabled || !currentTrack || queue.length > 1) return;
+    expandQueueWithRadio(currentTrack.video_id, 24);
+  }, [autoRadio, currentTrack, queue.length, expandQueueWithRadio]);
 
   const playTrackByQuery = useCallback(
     async (artist: string, track: string, artworkUrl?: string | null) => {
@@ -1434,6 +1686,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const playList = useCallback(
     (tracks: PlayerTrackItem[], startIndex: number = 0, shuffleStart: boolean = false) => {
       if (!tracks.length) return;
+      restorePendingRef.current = null;
       ensureAudioAnalyser(audioRef.current);
       setEmbedFallbackForVideo(null);
       syncRatingsFromTracks(tracks, { skipUserToggled: true });
@@ -1508,16 +1761,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const jumpToIndex = useCallback(
     (index: number) => {
       if (index >= 0 && index < queue.length) {
+        restorePendingRef.current = null;
+        rememberPlayedTrack();
         ensureAudioAnalyser(audioRef.current);
         setEmbedFallbackForVideo(null);
         setCurrentIndex(index);
       }
     },
-    [queue.length]
+    [queue.length, rememberPlayedTrack]
   );
 
   const startRadioForTrack = useCallback(
     async (track: PlayerTrackItem) => {
+      restorePendingRef.current = null;
       ensureAudioAnalyser(audioRef.current);
       setEmbedFallbackForVideo(null);
       syncRatingsFromTracks([track], { skipUserToggled: true });
@@ -1605,6 +1861,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   );
 
   const closePlayer = useCallback(() => {
+    restorePendingRef.current = null;
     pausedForVideoRef.current = false;
     if (audioRef.current) {
       audioRef.current.pause();

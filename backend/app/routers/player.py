@@ -34,11 +34,13 @@ from ..services.artwork_cache import get_cached_artwork, prewarm_artwork_urls
 from ..services.lyrics_service import get_rich_lyrics_for_video, translate_lyrics_lines
 from ..services.ytm_client import YTMService
 from ..services.ytm_player import (
+    StreamUnavailableError,
     get_browse_album,
     get_browse_artist,
     get_browse_playlist,
     get_explore_feed,
     get_home_feed,
+    get_last_stream_error,
     get_liked_tracks,
     get_mood_playlists,
     get_song_related_sections,
@@ -369,7 +371,8 @@ async def _proxy_range_stream(
             client, should_close, upstream_resp, info = await open_upstream(force_refresh=True)
     except Exception as e:
         logger.error(f"{kind_label} resolution failed for {video_id}: {e}")
-        raise HTTPException(status_code=502, detail=f"{kind_label} extraction failed: {e}")
+        detail = e.user_message if isinstance(e, StreamUnavailableError) else f"{kind_label} extraction failed: {e}"
+        raise HTTPException(status_code=502, detail=detail)
 
     if upstream_resp.status_code >= 400:
         status = upstream_resp.status_code
@@ -419,6 +422,15 @@ async def player_stream_audio(video_id: str, request: Request):
         default_mime="audio/mp4",
         kind_label="Audio",
     )
+
+
+@router.get("/stream-status/{video_id}")
+async def player_stream_status(video_id: str):
+    """Report the last stream-extraction failure so the UI can show an actionable message."""
+    error = get_last_stream_error(video_id)
+    if not error:
+        return {"video_id": video_id, "ok": True, "code": None, "message": None}
+    return {"video_id": video_id, "ok": False, **error}
 
 
 @router.get("/video/{video_id}")

@@ -11,6 +11,8 @@ declare global {
       connectYtm: () => Promise<{ success: boolean; message?: string }>;
       getMinimizeToTray: () => Promise<boolean>;
       setMinimizeToTray: (enabled: boolean) => Promise<boolean>;
+      getPlayerState: () => Promise<unknown>;
+      savePlayerState: (state: unknown) => Promise<boolean>;
       minimizeWindow: () => void;
       closeWindow: () => void;
       toggleMaximizeWindow: () => Promise<boolean>;

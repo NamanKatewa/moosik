@@ -12,7 +12,7 @@ from ytmusicapi import YTMusic
 from ytmusicapi.auth.oauth import OAuthCredentials
 from ytmusicapi.helpers import get_authorization, initialize_headers, sapisid_from_cookie
 from ytmusicapi.setup import setup_browser
-from ..config import YTM_AUTH_FILE, YTM_HEADERS_FILE
+from ..config import YTDLP_COOKIE_FILE, YTM_AUTH_FILE, YTM_HEADERS_FILE
 from ..database import SessionLocal
 from ..models import Setting, YTMAuthStatus, YTMPlaylistDetail, YTMPlaylistSummary, YTMTrackItem
 
@@ -226,6 +226,38 @@ class YTMService:
         return profiles
 
     @classmethod
+    def get_cookie_sources(cls) -> List[Tuple[str, Optional[str]]]:
+        """Return (yt-dlp browser name, profile) pairs to try for stream extraction.
+
+        The browser used for the last successful sync wins, then the usual auto-detect
+        order (Zen/Firefox first) so stream extraction can reuse a live signed-in session.
+        """
+        spec = cls._get_setting(_SETTING_SYNC_BROWSER)
+        targets: List[Tuple[str, str, Optional[str], str]] = []
+        if spec:
+            try:
+                targets = cls._iter_browser_targets(spec)
+            except Exception:
+                targets = []
+        try:
+            for target in cls._iter_browser_targets("auto"):
+                if all((target[1], target[2]) != (t[1], t[2]) for t in targets):
+                    targets.append(target)
+        except Exception:
+            pass
+        return [(browser, profile) for _label, browser, profile, _spec in targets]
+
+    @classmethod
+    def get_stored_browser_headers(cls) -> Dict[str, str]:
+        """Headers saved by browser sync / in-app sign-in, lower-cased."""
+        try:
+            with open(YTM_HEADERS_FILE, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+        except Exception:
+            return {}
+        return {str(key).lower(): str(value) for key, value in data.items() if value}
+
+    @classmethod
     def _extract_ytm_cookie_string(cls, jar: Any) -> str:
         # Process broader domain first so subdomain cookies override cleanly
         domain_rank = {d: i for i, d in enumerate(_YTM_COOKIE_DOMAINS)}
@@ -327,6 +359,8 @@ class YTMService:
                     _atomic_write_json(YTM_HEADERS_FILE, headers)
                     if YTM_AUTH_FILE.exists():
                         YTM_AUTH_FILE.unlink(missing_ok=True)
+                    if YTDLP_COOKIE_FILE.exists():
+                        YTDLP_COOKIE_FILE.unlink(missing_ok=True)
                     if save_preference:
                         cls._set_setting(_SETTING_SYNC_BROWSER, spec)
                     cls.reset()
@@ -495,6 +529,8 @@ class YTMService:
         _atomic_write_json(YTM_AUTH_FILE, token_data)
         if YTM_HEADERS_FILE.exists():
             YTM_HEADERS_FILE.unlink(missing_ok=True)
+        if YTDLP_COOKIE_FILE.exists():
+            YTDLP_COOKIE_FILE.unlink(missing_ok=True)
         cls._set_setting(_SETTING_SYNC_BROWSER, None)
 
         cls.reset()
@@ -543,6 +579,8 @@ class YTMService:
             _atomic_write_json(YTM_HEADERS_FILE, headers)
             if YTM_AUTH_FILE.exists():
                 YTM_AUTH_FILE.unlink(missing_ok=True)
+            if YTDLP_COOKIE_FILE.exists():
+                YTDLP_COOKIE_FILE.unlink(missing_ok=True)
             cls._set_setting(_SETTING_SYNC_BROWSER, None)
             cls.reset()
             client = cls.get_client()
@@ -572,6 +610,8 @@ class YTMService:
             YTM_AUTH_FILE.unlink(missing_ok=True)
         if YTM_HEADERS_FILE.exists():
             YTM_HEADERS_FILE.unlink(missing_ok=True)
+        if YTDLP_COOKIE_FILE.exists():
+            YTDLP_COOKIE_FILE.unlink(missing_ok=True)
         cls._set_setting(_SETTING_SYNC_BROWSER, None)
         cls.reset()
 

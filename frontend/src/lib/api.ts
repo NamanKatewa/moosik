@@ -968,6 +968,25 @@ export function getPlayerStreamUrl(videoId: string): string {
   return `${API_BASE}/api/player/stream/${encodeURIComponent(videoId)}`;
 }
 
+export interface PlayerStreamStatus {
+  video_id: string;
+  ok: boolean;
+  code?: string | null;
+  message?: string | null;
+}
+
+export async function getPlayerStreamStatus(
+  videoId: string
+): Promise<PlayerStreamStatus | null> {
+  try {
+    return await fetchJson<PlayerStreamStatus>(
+      `/api/player/stream-status/${encodeURIComponent(videoId)}`
+    );
+  } catch {
+    return null;
+  }
+}
+
 export function getPlayerVideoUrl(videoId: string, quality: number = 720): string {
   return `${API_BASE}/api/player/video/${encodeURIComponent(videoId)}?quality=${quality}`;
 }

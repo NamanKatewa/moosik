@@ -224,7 +224,9 @@ export default function PlayerBar() {
               )}
             </div>
             {playbackError && (
-              <p className="text-[11px] text-red-400 truncate">{playbackError}</p>
+              <p className="text-[11px] text-red-400 truncate" title={playbackError}>
+                {playbackError}
+              </p>
             )}
           </div>
 

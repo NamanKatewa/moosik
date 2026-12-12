@@ -1,6 +1,6 @@
 const { app, BrowserWindow, shell, Tray, Menu, nativeImage, session, dialog } = require("electron");
 const { autoUpdater } = require("electron-updater");
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const { createServer } = require("node:net");
 const https = require("node:https");
 const fs = require("node:fs");
@@ -18,6 +18,7 @@ let quitting = false;
 let minimizeToTray = true;
 let apiPort;
 let webPort;
+let updaterTimer = null;
 
 app.setName(APP_NAME);
 app.setAppUserModelId("com.moosik.desktop");
@@ -80,6 +81,10 @@ function startServices() {
     PORT: String(webPort),
     NEXT_TELEMETRY_DISABLED: "1",
     MOOSIK_PACKAGED: packaged ? "1" : "0",
+    // yt-dlp needs a JavaScript runtime to solve YouTube signature/n challenges.
+    // The Electron binary doubles as Node when ELECTRON_RUN_AS_NODE=1.
+    MOOSIK_JS_RUNTIME: process.execPath,
+    ELECTRON_RUN_AS_NODE: "1",
   };
 
   if (packaged) {
@@ -118,8 +123,93 @@ async function showStartupError(message) {
 
 function stopServices() {
   for (const child of [frontendProcess, backendProcess]) {
-    if (child && child.exitCode === null) child.kill();
+    if (!child || child.exitCode !== null) continue;
+    if (process.platform === "win32") {
+      // Kill the whole tree so the installer can replace locked files on quit.
+      spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    } else {
+      try { process.kill(-child.pid, "SIGTERM"); } catch { child.kill("SIGTERM"); }
+    }
   }
+}
+
+const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+function appendUpdaterLog(level, message) {
+  const line = `${new Date().toISOString()} [${level}] ${message}\n`;
+  try {
+    const file = path.join(app.getPath("userData"), "updater.log");
+    try {
+      if (fs.statSync(file).size > 1024 * 1024) fs.renameSync(file, `${file}.1`);
+    } catch {}
+    fs.appendFileSync(file, line, "utf8");
+  } catch {}
+}
+
+function summarizeError(error) {
+  const text = String(error?.message || error || "unknown error");
+  return text.split("\n")[0].replace(/\s+/g, " ").trim().slice(0, 500);
+}
+
+function createUpdaterLogger() {
+  // electron-updater sometimes logs whole HTTP responses; keep the log to one compact line per event.
+  const flatten = (message) => String(message).replace(/\s+/g, " ").trim().slice(0, 500);
+  return {
+    info: (message) => appendUpdaterLog("info", flatten(message)),
+    warn: (message) => appendUpdaterLog("warn", flatten(message)),
+    error: (message) => appendUpdaterLog("error", flatten(message)),
+    debug: (message) => appendUpdaterLog("debug", flatten(message)),
+  };
+}
+
+function applyUpdateFeedOverride() {
+  const file = path.join(app.getPath("userData"), "update-feed.json");
+  if (!fs.existsSync(file)) return false;
+  const config = JSON.parse(fs.readFileSync(file, "utf8"));
+  const url = typeof config?.url === "string" ? config.url.trim() : "";
+  if (!/^https?:\/\//i.test(url)) throw new Error("update-feed.json must contain an http(s) \"url\"");
+  autoUpdater.setFeedURL({ provider: "generic", url, channel: "latest" });
+  appendUpdaterLog("info", `using local update feed ${url}`);
+  return true;
+}
+
+function checkForUpdates() {
+  autoUpdater.checkForUpdates().catch((error) => {
+    appendUpdaterLog("error", `update check failed: ${summarizeError(error)}`);
+  });
+}
+
+function startUpdater() {
+  autoUpdater.logger = createUpdaterLogger();
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.disableWebInstaller = true;
+
+  let lastLoggedPercent = -1;
+  autoUpdater.on("checking-for-update", () => appendUpdaterLog("info", "checking for updates"));
+  autoUpdater.on("update-available", (info) => appendUpdaterLog("info", `update available: ${info?.version || "unknown"}`));
+  autoUpdater.on("update-not-available", (info) => appendUpdaterLog("info", `up to date (${info?.version || app.getVersion()})`));
+  autoUpdater.on("download-progress", (progress) => {
+    const percent = Math.floor(Number(progress?.percent) || 0);
+    if (percent >= lastLoggedPercent + 25) {
+      lastLoggedPercent = percent;
+      appendUpdaterLog("info", `download ${Math.min(percent, 100)}%`);
+    }
+  });
+  autoUpdater.on("update-downloaded", (info) => {
+    appendUpdaterLog("info", `update ${info?.version || "unknown"} downloaded; installs silently on quit`);
+  });
+  autoUpdater.on("error", (error) => appendUpdaterLog("error", `updater error: ${summarizeError(error)}`));
+
+  try {
+    applyUpdateFeedOverride();
+  } catch (error) {
+    appendUpdaterLog("error", `ignoring update feed override: ${error.message}`);
+  }
+
+  // Give the app a moment to finish booting before the first check, then poll every 6 hours.
+  setTimeout(checkForUpdates, 8000);
+  updaterTimer = setInterval(checkForUpdates, UPDATE_CHECK_INTERVAL_MS);
 }
 
 function makeWindow() {
@@ -127,6 +217,7 @@ function makeWindow() {
     width: 1420, height: 920, minWidth: 1000, minHeight: 680,
     backgroundColor: "#030303", show: false,
     title: "moosik",
+    icon: resourcePath(process.platform === "win32" ? "moosik.ico" : "moosik.png"),
     autoHideMenuBar: true,
     frame: process.platform === "darwin",
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "hidden",
@@ -157,18 +248,10 @@ function makeWindow() {
   if (app.isPackaged) {
     const supportsInPlaceUpdate = process.platform === "win32" || (process.platform === "linux" && Boolean(process.env.APPIMAGE));
     if (supportsInPlaceUpdate) {
-      autoUpdater.autoDownload = true;
-      autoUpdater.checkForUpdatesAndNotify().catch(() => {});
+      startUpdater();
     } else {
       checkManualUpdate();
     }
-    autoUpdater.on("update-downloaded", () => {
-      const choice = dialog.showMessageBoxSync(mainWindow, {
-        type: "info", title: "moosik update ready", message: "An update is ready to install.",
-        buttons: ["Restart and install", "Later"], defaultId: 0, cancelId: 1,
-      });
-      if (choice === 0) autoUpdater.quitAndInstall();
-    });
   }
 }
 
@@ -273,7 +356,12 @@ app.whenReady().then(async () => {
   } catch (error) { showStartupError(error.message); }
 });
 
-app.on("before-quit", () => { quitting = true; stopServices(); });
+app.on("before-quit", () => {
+  quitting = true;
+  if (updaterTimer) { clearInterval(updaterTimer); updaterTimer = null; }
+  appendUpdaterLog("info", "quitting; stopping services");
+  stopServices();
+});
 app.on("window-all-closed", () => { if (process.platform !== "darwin" && !tray) app.quit(); });
 app.on("activate", () => { if (mainWindow) mainWindow.show(); });
 
@@ -281,6 +369,29 @@ const { ipcMain } = require("electron");
 ipcMain.handle("moosik:open-data-folder", () => shell.openPath(app.getPath("userData")));
 ipcMain.handle("moosik:connect-ytm", connectYtm);
 ipcMain.handle("moosik:get-minimize-to-tray", () => minimizeToTray);
+ipcMain.handle("moosik:get-player-state", () => {
+  try {
+    const saved = JSON.parse(fs.readFileSync(path.join(app.getPath("userData"), "player-state.json"), "utf8"));
+    return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : null;
+  } catch {
+    return null;
+  }
+});
+ipcMain.handle("moosik:save-player-state", (_event, state) => {
+  if (!state || typeof state !== "object" || Array.isArray(state)) throw new Error("Invalid player state");
+  const serialized = JSON.stringify(state);
+  if (serialized.length > 5 * 1024 * 1024) throw new Error("Player state is too large");
+  const target = path.join(app.getPath("userData"), "player-state.json");
+  const temporary = `${target}.tmp`;
+  fs.writeFileSync(temporary, serialized, "utf8");
+  try {
+    fs.renameSync(temporary, target);
+  } catch (error) {
+    fs.rmSync(target, { force: true });
+    fs.renameSync(temporary, target);
+  }
+  return true;
+});
 ipcMain.handle("moosik:set-minimize-to-tray", (_event, enabled) => {
   minimizeToTray = enabled === true;
   const settingsFile = path.join(app.getPath("userData"), "desktop.json");
