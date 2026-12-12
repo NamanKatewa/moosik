@@ -705,6 +705,7 @@ class PlayerShelfItem(BaseModel):
     playlist_id: Optional[str] = None
     browse_id: Optional[str] = None
     artist_id: Optional[str] = None
+    artists: List[PlayerArtistRef] = Field(default_factory=list)
     artwork_url: Optional[str] = None
     duration_seconds: Optional[int] = None
     duration_text: Optional[str] = None

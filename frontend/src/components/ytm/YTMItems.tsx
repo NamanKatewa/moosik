@@ -319,7 +319,20 @@ export function YTMShelfCard({ item, fluid = false }: { item: PlayerShelfItem; f
             {item.title}
           </button>
           {item.subtitle && (
-            artistHref ? (
+            item.artists?.length ? (
+              <p className="truncate text-xs text-[#AAAAAA] mt-0.5">
+                {item.artists.map((a, i, arr) => (
+                  <span key={`${a.id || a.name}-${i}`}>
+                    {a.id ? (
+                      <Link href={`/channel/${encodeURIComponent(a.id)}`} onClick={(e) => e.stopPropagation()} className="hover:text-white hover:underline">{a.name}</Link>
+                    ) : (
+                      <span>{a.name}</span>
+                    )}
+                    {i < arr.length - 1 ? ", " : ""}
+                  </span>
+                ))}
+              </p>
+            ) : artistHref ? (
               <Link
                 href={artistHref}
                 onClick={(e) => e.stopPropagation()}
@@ -363,7 +376,20 @@ export function YTMShelfCard({ item, fluid = false }: { item: PlayerShelfItem; f
           </p>
         </Link>
         {item.subtitle && (
-          artistHref && !isArtist ? (
+          item.artists?.length && !isArtist ? (
+            <p className="truncate text-xs text-[#AAAAAA] mt-0.5">
+              {item.artists.map((a, i, arr) => (
+                <span key={`${a.id || a.name}-${i}`}>
+                  {a.id ? (
+                    <Link href={`/channel/${encodeURIComponent(a.id)}`} onClick={(e) => e.stopPropagation()} className="hover:text-white hover:underline">{a.name}</Link>
+                  ) : (
+                    <span>{a.name}</span>
+                  )}
+                  {i < arr.length - 1 ? ", " : ""}
+                </span>
+              ))}
+            </p>
+          ) : artistHref && !isArtist ? (
             <Link
               href={artistHref}
               onClick={(e) => e.stopPropagation()}
