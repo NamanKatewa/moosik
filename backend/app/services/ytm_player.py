@@ -1,6 +1,7 @@
 import asyncio
 import datetime
 import logging
+import json
 import math
 import os
 import random
@@ -523,7 +524,11 @@ def _build_quick_picks_pool(db: Session, pool_size: int = 96) -> List[Tuple[Play
             recency_boost = max(0.0, 1.5 - (days_ago / 30.0))
 
         weight = math.sqrt(total_plays) * (1.0 + recent_count * 0.45 + recency_boost)
-        artist_refs = _resolve_song_artists_for_history(track, artist)
+        artist_refs = _load_track_artists_from_meta(meta)
+        if not artist_refs:
+            artist_refs = _resolve_song_artists_for_history(track, artist)
+            if artist_refs and any(a.get("id") for a in artist_refs):
+                _store_track_artists(db, artist, track, artist_refs)
         artist_id = next((a.get("id") for a in artist_refs if a.get("id")), None) or _resolve_artist_browse_id(artist)
         artist_name = ", ".join([a.get("name") for a in artist_refs if a.get("name")]) or artist
         item = PlayerTrackItem(
@@ -669,6 +674,40 @@ def _resolve_song_artists_for_history(title: str, artist: str) -> List[Dict[str,
     return [{"name": artist, "id": aid}] if artist else []
 
 
+def _load_track_artists_from_meta(meta: Optional[TrackMetadata]) -> List[Dict[str, Optional[str]]]:
+    if not meta or not getattr(meta, "artists_json", None):
+        return []
+    try:
+        raw = json.loads(meta.artists_json)
+        if isinstance(raw, list):
+            out = []
+            for a in raw:
+                if isinstance(a, dict) and a.get("name"):
+                    out.append({"name": str(a.get("name")), "id": a.get("id")})
+            return out
+    except Exception:
+        return []
+    return []
+
+
+def _store_track_artists(db: Session, artist: str, track: str, artist_refs: List[Dict[str, Optional[str]]]) -> None:
+    if not artist_refs:
+        return
+    key = make_track_meta_key(artist, track)
+    try:
+        meta = db.query(TrackMetadata).filter(TrackMetadata.id == key).first()
+        payload = json.dumps([{"name": a.get("name"), "id": a.get("id")} for a in artist_refs if a.get("name")], ensure_ascii=False)
+        if meta:
+            if meta.artists_json != payload:
+                meta.artists_json = payload
+                db.commit()
+        else:
+            db.add(TrackMetadata(id=key, track_clean=track, artist_clean=artist, artists_json=payload, source="ytm"))
+            db.commit()
+    except Exception:
+        db.rollback()
+
+
 def _db_song_items_from_rows(db: Session, rows, subtitle_fn=None) -> List[PlayerShelfItem]:
     if not rows:
         return []
@@ -695,8 +734,12 @@ def _db_song_items_from_rows(db: Session, rows, subtitle_fn=None) -> List[Player
         raw_artwork = meta.artwork_url if meta and meta.artwork_url else None
         artwork = optimize_thumb_url(raw_artwork, size=240) or f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"
         dur_sec = int(dur_ms / 1000) if dur_ms else None
-        subtitle = subtitle_fn(row) if subtitle_fn else artist
-        artist_refs = _resolve_song_artists_for_history(track, artist)
+        subtitle_base = subtitle_fn(row) if subtitle_fn else artist
+        artist_refs = _load_track_artists_from_meta(meta)
+        if not artist_refs:
+            artist_refs = _resolve_song_artists_for_history(track, artist)
+            if artist_refs and any(a.get("id") for a in artist_refs):
+                _store_track_artists(db, artist, track, artist_refs)
         artist_id = next((a.get("id") for a in artist_refs if a.get("id")), None) or _resolve_artist_browse_id(artist)
         artist_name = ", ".join([a.get("name") for a in artist_refs if a.get("name")]) or artist
         subtitle = subtitle_fn(row) if subtitle_fn else artist_name
