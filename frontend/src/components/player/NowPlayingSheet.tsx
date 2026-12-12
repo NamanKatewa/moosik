@@ -642,11 +642,12 @@ export default function NowPlayingSheet() {
                         }`}
                         style={{ contentVisibility: "auto", containIntrinsicSize: "56px" }}
                       >
-                        <button
-                          onClick={() => jumpToIndex(idx)}
-                          className="flex items-center gap-3 min-w-0 flex-1 text-left"
-                        >
-                          <div className="relative h-10 w-10 shrink-0 rounded overflow-hidden bg-[#121212]">
+                        <div className="flex items-center gap-3 min-w-0 flex-1 text-left">
+                          <button
+                            onClick={() => jumpToIndex(idx)}
+                            className="relative h-10 w-10 shrink-0 rounded overflow-hidden bg-[#121212]"
+                            aria-label={`Play ${item.title}`}
+                          >
                             {item.artwork_url && (
                               <img
                                 src={getArtworkSrc(item.artwork_url, { size: 160 })}
@@ -665,15 +666,28 @@ export default function NowPlayingSheet() {
                                 <Play className="h-4 w-4 text-white fill-current" />
                               </div>
                             )}
-                          </div>
+                          </button>
 
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-medium text-white">
+                            <button onClick={() => jumpToIndex(idx)} className="block max-w-full truncate text-sm font-medium text-white hover:underline text-left">
                               {item.title}
+                            </button>
+                            <p className="truncate text-xs text-[#AAAAAA]">
+                              {(item.artists?.length ? item.artists : [{ name: item.artist, id: item.artist_id }]).map((a, i, arr) => (
+                                <span key={`${a.id || a.name}-${i}`}>
+                                  {a.id ? (
+                                    <Link href={`/channel/${encodeURIComponent(a.id)}`} onClick={() => setNowPlayingOpen(false)} className="hover:text-white hover:underline">
+                                      {a.name}
+                                    </Link>
+                                  ) : (
+                                    <span>{a.name}</span>
+                                  )}
+                                  {i < arr.length - 1 ? ", " : ""}
+                                </span>
+                              ))}
                             </p>
-                            <p className="truncate text-xs text-[#AAAAAA]">{item.artist}</p>
                           </div>
-                        </button>
+                        </div>
 
                         <div className="flex items-center gap-2 shrink-0">
                           {item.duration_text && (
@@ -754,11 +768,12 @@ export default function NowPlayingSheet() {
                                 }`}
                                 style={{ contentVisibility: "auto", containIntrinsicSize: "60px" }}
                               >
-                                <button
-                                  onClick={() => playTrack(item)}
-                                  className="flex items-center gap-3 min-w-0 flex-1 text-left"
-                                >
-                                  <div className="relative h-11 w-11 shrink-0 rounded overflow-hidden bg-[#121212]">
+                                <div className="flex items-center gap-3 min-w-0 flex-1 text-left">
+                                  <button
+                                    onClick={() => playTrack(item)}
+                                    className="relative h-11 w-11 shrink-0 rounded overflow-hidden bg-[#121212]"
+                                    aria-label={`Play ${item.title}`}
+                                  >
                                     {item.artwork_url ? (
                                       <img
                                         src={getArtworkSrc(item.artwork_url, { size: 160 })}
@@ -781,17 +796,28 @@ export default function NowPlayingSheet() {
                                         <Play className="h-4 w-4 text-white fill-current ml-0.5" />
                                       </div>
                                     )}
-                                  </div>
+                                  </button>
                                   <div className="min-w-0 flex-1">
-                                    <p className="truncate text-sm font-medium text-white">
+                                    <button onClick={() => playTrack(item)} className="block max-w-full truncate text-sm font-medium text-white hover:underline text-left">
                                       {item.title}
-                                    </p>
+                                    </button>
                                     <p className="truncate text-xs text-[#AAAAAA]">
-                                      {item.artist}
-                                      {item.album ? ` · ${item.album}` : ""}
+                                      {(item.artists?.length ? item.artists : [{ name: item.artist, id: item.artist_id }]).map((a, i, arr) => (
+                                        <span key={`${a.id || a.name}-${i}`}>
+                                          {a.id ? (
+                                            <Link href={`/channel/${encodeURIComponent(a.id)}`} onClick={() => setNowPlayingOpen(false)} className="hover:text-white hover:underline">
+                                              {a.name}
+                                            </Link>
+                                          ) : (
+                                            <span>{a.name}</span>
+                                          )}
+                                          {i < arr.length - 1 ? ", " : ""}
+                                        </span>
+                                      ))}
+                                      {item.album ? ` • ${item.album}` : ""}
                                     </p>
                                   </div>
-                                </button>
+                                </div>
 
                                 <div className="flex items-center gap-1.5 shrink-0">
                                   <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 flex items-center gap-0.5 transition-opacity">

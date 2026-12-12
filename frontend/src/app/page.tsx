@@ -237,18 +237,23 @@ export default function HomePage() {
                       {track.title}
                     </p>
                     <p className="truncate text-xs text-[#AAAAAA] mt-0.5">
-                      {track.artist_id ? (
-                        <Link
-                          href={`/channel/${encodeURIComponent(track.artist_id)}`}
-                          onClick={(e) => e.stopPropagation()}
-                          className="hover:text-white hover:underline"
-                        >
-                          {track.artist}
-                        </Link>
-                      ) : (
-                        <span>{track.artist}</span>
-                      )}
-                      {track.play_count ? ` · ${track.play_count} plays` : ""}
+                      {(track.artists?.length ? track.artists : [{ name: track.artist, id: track.artist_id }]).map((a, i, arr) => (
+                        <span key={`${a.id || a.name}-${i}`}>
+                          {a.id ? (
+                            <Link
+                              href={`/channel/${encodeURIComponent(a.id)}`}
+                              onClick={(e) => e.stopPropagation()}
+                              className="hover:text-white hover:underline"
+                            >
+                              {a.name}
+                            </Link>
+                          ) : (
+                            <span>{a.name}</span>
+                          )}
+                          {i < arr.length - 1 ? ", " : ""}
+                        </span>
+                      ))}
+                      {track.play_count ? ` • ${track.play_count} plays` : ""}
                     </p>
                   </div>
                 </div>
