@@ -64,6 +64,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const hasRestoredSession = sessionHydrated;
   const fullVisualizer = hasRestoredSession && nowPlayingOpen && Boolean(currentTrack);
+  const hasVisualizerBackdrop = Boolean(currentTrack?.artwork_url) || fullVisualizer;
 
   useEffect(() => {
     const q = searchParams?.get("q");
@@ -158,7 +159,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   }, [fullVisualizer]);
 
   return (
-    <div className="relative isolate min-h-screen bg-[#030303] text-[#F1F1F1]">
+    <div className="relative isolate h-dvh overflow-hidden bg-[#030303] text-[#F1F1F1]">
       {currentTrack?.artwork_url && (
         <div className="pointer-events-none fixed inset-0 z-[-1] overflow-hidden" aria-hidden="true">
           <KawarpBackdrop
@@ -174,7 +175,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
       {/* Fixed YTM Top Bar */}
       <header
         className={`fixed top-0 inset-x-0 z-50 h-16 backdrop-blur-md border-b pl-3 pr-3 sm:pl-4 sm:pr-4 flex items-center justify-between gap-3 transition-colors duration-200 app-drag-region ${
-          fullVisualizer
+          hasVisualizerBackdrop
             ? "bg-[#030303]/40 border-white/[0.12] shadow-[0_4px_24px_rgba(0,0,0,0.28)]"
             : "bg-[#030303]/95 border-white/[0.08]"
         }`}
@@ -227,14 +228,14 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
         >
           <div
             className={`flex items-center h-10 rounded-lg border px-3 transition-colors ${
-              fullVisualizer
+              hasVisualizerBackdrop
                 ? "bg-black/35 border-white/15 focus-within:bg-black/60 focus-within:border-white/35"
                 : "bg-[#1A1A1A] border-white/10 focus-within:bg-[#030303] focus-within:border-white/30"
             }`}
           >
             <Search
               className={`h-4 w-4 shrink-0 mr-2.5 ${
-                fullVisualizer ? "text-white/75" : "text-[#AAAAAA]"
+                hasVisualizerBackdrop ? "text-white/75" : "text-[#AAAAAA]"
               }`}
             />
             <input
@@ -244,7 +245,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
               onChange={(e) => setSearchValue(e.target.value)}
               placeholder="Search songs, albums, artists, playlists"
               className={`w-full bg-transparent text-sm text-white focus:outline-none ${
-                fullVisualizer ? "placeholder-white/60" : "placeholder-[#AAAAAA]"
+                hasVisualizerBackdrop ? "placeholder-white/60" : "placeholder-[#AAAAAA]"
               }`}
             />
             {searchValue && (
@@ -276,7 +277,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
               onClick={() => setNowPlayingOpen(false)}
               title={`Connected: ${accountName || "YouTube Music"}`}
               className={`hidden sm:inline-flex h-7 w-7 items-center justify-center rounded-full overflow-hidden text-white transition-colors ${
-                fullVisualizer
+                hasVisualizerBackdrop
                   ? "bg-white/20 hover:bg-white/30"
                   : "bg-[#272727] hover:bg-[#3A3A3A]"
               }`}
@@ -337,13 +338,15 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
 
       {/* Left Collapsible Sidebar Rail */}
       <aside
-        className={`fixed top-16 left-0 z-40 flex flex-col bg-[#030303]/75 backdrop-blur-lg border-r border-white/[0.08] transition-all duration-150 ${
+        className={`fixed top-16 left-0 z-40 flex flex-col backdrop-blur-lg border-r border-white/[0.08] transition-all duration-150 ${
+          hasVisualizerBackdrop ? "bg-[#030303]/45" : "bg-[#030303]/75"
+        } ${
           hasBottomBar ? "bottom-[72px]" : "bottom-0"
         } ${
           mobileMenuOpen ? "translate-x-0 w-[240px]" : "-translate-x-full md:translate-x-0"
         } ${railExpanded ? "md:w-[240px]" : "md:w-[72px]"}`}
       >
-        <div className="flex-1 overflow-y-auto px-2 py-3 space-y-1">
+        <div className="shrink-0 px-2 py-3 space-y-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = isNavActive(item.href);
@@ -393,81 +396,84 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
                 {railExpanded && <span className={sidebarItemLabelClass()}>Liked Music</span>}
               </Link>
             )}
-
-            {libraryPlaylists.map((pl) => {
-              const plHref = `/playlist/${encodeURIComponent(pl.id)}`;
-              const active = pathname === plHref;
-              return (
-                <Link
-                  key={pl.id}
-                  href={plHref}
-                  onClick={() => {
-                    setNowPlayingOpen(false);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`${sidebarItemClass(active)} group/playlist`}
-                >
-                  <div className="relative h-7 w-7 min-h-7 min-w-7 max-h-7 max-w-7 flex-none">
-                    {pl.thumbnail_url ? (
-                      <img
-                        src={getArtworkSrc(pl.thumbnail_url, { size: 96 })}
-                        alt={pl.title}
-                        className="h-7 w-7 min-h-7 min-w-7 max-h-7 max-w-7 rounded object-cover"
-                        loading="lazy"
-                        decoding="async"
-                      />
-                    ) : (
-                      <div className="h-7 w-7 flex items-center justify-center rounded bg-white/5">
-                        <Music2 className="h-4 w-4" />
-                      </div>
-                    )}
-                    <span
-                      role="button"
-                      tabIndex={0}
-                      aria-label={`Play ${pl.title}`}
-                      className="absolute inset-0 flex items-center justify-center rounded bg-black/55 opacity-0 group-hover/playlist:opacity-100 transition-opacity"
-                      onClick={async (e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        try {
-                          const detail = await getBrowsePlaylist(pl.id);
-                          const tracks: PlayerTrackItem[] = (detail.tracks || []).map((t) => ({
-                            video_id: t.video_id,
-                            title: t.title,
-                            artist: t.artist,
-                            album: t.album ?? null,
-                            duration_seconds: t.duration_seconds ?? null,
-                            duration_text: t.duration_seconds
-                              ? `${Math.floor(t.duration_seconds / 60)}:${String(t.duration_seconds % 60).padStart(2, "0")}`
-                              : undefined,
-                            artwork_url: t.thumbnail_url ?? null,
-                            is_explicit: t.is_explicit,
-                            like_status: (t as { like_status?: string | null }).like_status ?? null,
-                          }));
-                          if (tracks.length > 0) playList(tracks, 0);
-                        } catch {
-                          // ignore play errors from sidebar quick action
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          (e.currentTarget as HTMLElement).click();
-                        }
-                      }}
-                    >
-                      <Play className="h-3.5 w-3.5 text-white fill-current" />
-                    </span>
-                  </div>
-                  {railExpanded && <span className={sidebarItemLabelClass()}>{pl.title}</span>}
-                </Link>
-              );
-            })}
           </div>
         </div>
 
+        <div className="no-scrollbar flex-1 overflow-y-auto px-2 pb-3 space-y-1">
+          {libraryPlaylists.length > 0 && <div className="mx-1 mb-2 border-t border-white/10" />}
+          {libraryPlaylists.map((pl) => {
+            const plHref = `/playlist/${encodeURIComponent(pl.id)}`;
+            const active = pathname === plHref;
+            return (
+              <Link
+                key={pl.id}
+                href={plHref}
+                onClick={() => {
+                  setNowPlayingOpen(false);
+                  setMobileMenuOpen(false);
+                }}
+                className={`${sidebarItemClass(active)} group/playlist`}
+              >
+                <div className="relative h-7 w-7 min-h-7 min-w-7 max-h-7 max-w-7 flex-none">
+                  {pl.thumbnail_url ? (
+                    <img
+                      src={getArtworkSrc(pl.thumbnail_url, { size: 96 })}
+                      alt={pl.title}
+                      className="h-7 w-7 min-h-7 min-w-7 max-h-7 max-w-7 rounded object-cover"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  ) : (
+                    <div className="h-7 w-7 flex items-center justify-center rounded bg-white/5">
+                      <Music2 className="h-4 w-4" />
+                    </div>
+                  )}
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Play ${pl.title}`}
+                    className="absolute inset-0 flex items-center justify-center rounded bg-black/55 opacity-0 group-hover/playlist:opacity-100 transition-opacity"
+                    onClick={async (e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      try {
+                        const detail = await getBrowsePlaylist(pl.id);
+                        const tracks: PlayerTrackItem[] = (detail.tracks || []).map((t) => ({
+                          video_id: t.video_id,
+                          title: t.title,
+                          artist: t.artist,
+                          album: t.album ?? null,
+                          duration_seconds: t.duration_seconds ?? null,
+                          duration_text: t.duration_seconds
+                            ? `${Math.floor(t.duration_seconds / 60)}:${String(t.duration_seconds % 60).padStart(2, "0")}`
+                            : undefined,
+                          artwork_url: t.thumbnail_url ?? null,
+                          is_explicit: t.is_explicit,
+                          like_status: (t as { like_status?: string | null }).like_status ?? null,
+                        }));
+                        if (tracks.length > 0) playList(tracks, 0);
+                      } catch {
+                        // ignore play errors from sidebar quick action
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        (e.currentTarget as HTMLElement).click();
+                      }
+                    }}
+                  >
+                    <Play className="h-3.5 w-3.5 text-white fill-current" />
+                  </span>
+                </div>
+                {railExpanded && <span className={sidebarItemLabelClass()}>{pl.title}</span>}
+              </Link>
+            );
+          })}
+        </div>
+
         {/* Bottom Settings Link */}
-        <div className="border-t border-white/[0.08] p-2">
+        <div className="shrink-0 border-t border-white/[0.08] p-2">
           <Link
             href="/settings"
             onClick={() => {
@@ -477,16 +483,17 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
             className={sidebarItemClass(
               Boolean(pathname?.startsWith("/settings")) && !nowPlayingOpen
             )}
+            title="Settings"
           >
             <Settings className="h-5 w-5 shrink-0" />
-            <span className={sidebarItemLabelClass()}>Settings</span>
+            {railExpanded && <span className={sidebarItemLabelClass()}>Settings</span>}
           </Link>
         </div>
       </aside>
 
       {/* Main Scrollable Viewport */}
       <main
-        className={`pt-16 min-h-screen transition-[padding] duration-150 ${
+        className={`no-scrollbar h-full overflow-y-auto pt-16 transition-[padding] duration-150 ${
           railExpanded ? "md:pl-[240px]" : "md:pl-[72px]"
         } ${hasBottomBar ? "pb-24" : "pb-8"}`}
       >

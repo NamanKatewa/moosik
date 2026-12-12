@@ -522,7 +522,8 @@ export default function PlayerBar() {
 
   const isLiked = likedIds.has(currentTrack.video_id);
   const isDisliked = dislikedIds.has(currentTrack.video_id);
-  const fullVisualizer = nowPlayingOpen;
+  // Blend the bar into the visualizer whenever artwork/visualizer backdrop is present.
+  const fullVisualizer = Boolean(currentTrack?.artwork_url) || nowPlayingOpen;
   const subtleText = fullVisualizer ? "text-white/75" : "text-[#AAAAAA]";
 
   return (

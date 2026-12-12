@@ -396,7 +396,8 @@ async def _proxy_range_stream(
 
     async def stream_body():
         try:
-            async for chunk in upstream_resp.aiter_bytes(chunk_size=65536):
+            # Larger chunks reduce proxy overhead and improve video buffering throughput.
+            async for chunk in upstream_resp.aiter_bytes(chunk_size=262144):
                 yield chunk
         finally:
             await upstream_resp.aclose()
