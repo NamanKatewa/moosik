@@ -407,7 +407,7 @@ export default function NowPlayingSheet() {
                 {currentTrack.artwork_url ? (
                   <TrackArtwork
                     trackId={currentTrack.video_id}
-                    src={getArtworkSrc(currentTrack.artwork_url, { maxRes: true })}
+                    src={getArtworkSrc(currentTrack.artwork_url, { maxRes: true }) ?? null}
                     alt={currentTrack.title}
                     className={`absolute inset-0 transition-opacity duration-300 ${
                       showAnimatedCover && coverVideoReady ? "opacity-0 delay-300" : "opacity-100"

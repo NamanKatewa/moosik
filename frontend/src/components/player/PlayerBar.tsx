@@ -184,7 +184,7 @@ export default function PlayerBar() {
         <div className="flex items-center gap-3 min-w-0 max-w-xl flex-1 justify-center">
           <TrackArtwork
             trackId={currentTrack.video_id}
-            src={currentTrack.artwork_url ? getArtworkSrc(currentTrack.artwork_url, { size: 160 }) : null}
+            src={currentTrack.artwork_url ? getArtworkSrc(currentTrack.artwork_url, { size: 160 }) ?? null : null}
             alt={currentTrack.title}
             className="relative h-11 w-11 shrink-0 rounded bg-[#121212] ring-1 ring-white/10"
           />
