@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -39,9 +40,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
     currentTrack,
     isPlaying,
     audioElement,
-    videoElement,
-    videoError,
-    playMode,
+    visualizerVideoElement,
     resolvingQuery,
     nowPlayingOpen,
     setNowPlayingOpen,
@@ -62,8 +61,6 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   const [desktopUpdate, setDesktopUpdate] = useState<{ version: string; url: string; kind: string } | null>(null);
   const [showDesktopWindowControls, setShowDesktopWindowControls] = useState(false);
   const [isWindowMaximized, setIsWindowMaximized] = useState(false);
-  // The backdrop depends on client-only state (currentTrack), so it must
-  // not render during SSR to keep the server and client HTML in sync.
   const [backdropMounted, setBackdropMounted] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const hasRestoredSession = sessionHydrated;
@@ -172,7 +169,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
           <KawarpBackdrop
             artworkUrl={getArtworkSrc(currentTrack.artwork_url, { size: 128 })}
             audioElement={audioElement}
-            videoElement={playMode === "video" && !videoError ? videoElement : null}
+            videoElement={visualizerVideoElement}
             active={!nowPlayingOpen}
             isPlaying={isPlaying}
             opacity={0.5}
@@ -221,9 +218,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
             }}
             className="flex items-center gap-2"
           >
-            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#FF0000]">
-              <Play className="h-3.5 w-3.5 text-white fill-current ml-0.5" />
-            </span>
+            <Image src="/cow-logo.png" alt="" width={28} height={28} priority className="h-7 w-7 object-contain" />
             <span className="text-lg font-semibold tracking-tight text-white">
               moosik
             </span>

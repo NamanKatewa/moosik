@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { getArtworkSrc } from "@/lib/api";
 import { usePlayer, usePlayerProgress } from "./PlayerContext";
+import TrackArtwork from "./TrackArtwork";
 
 function formatSec(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return "0:00";
@@ -181,18 +182,14 @@ export default function PlayerBar() {
 
         {/* Center: Artwork, title, artist, rating */}
         <div className="flex items-center gap-3 min-w-0 max-w-xl flex-1 justify-center">
-          <div className="h-11 w-11 shrink-0 rounded overflow-hidden bg-[#121212] ring-1 ring-white/10">
-            {currentTrack.artwork_url && (
-              <img
-                src={getArtworkSrc(currentTrack.artwork_url, { size: 160 })}
-                alt={currentTrack.title}
-                decoding="async"
-                className="h-full w-full object-cover"
-              />
-            )}
-          </div>
+          <TrackArtwork
+            trackId={currentTrack.video_id}
+            src={currentTrack.artwork_url ? getArtworkSrc(currentTrack.artwork_url, { size: 160 }) : null}
+            alt={currentTrack.title}
+            className="relative h-11 w-11 shrink-0 rounded bg-[#121212] ring-1 ring-white/10"
+          />
 
-          <div className="min-w-0 flex-1 max-w-xs sm:max-w-sm">
+          <div key={currentTrack.video_id} className="track-meta-enter min-w-0 flex-1 max-w-xs sm:max-w-sm">
             <p className="block w-full text-left truncate text-sm font-medium text-white">
               {currentTrack.title}
             </p>

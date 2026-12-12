@@ -8,6 +8,7 @@ import BetterLyricsView from "./BetterLyricsView";
 import CustomVideoPlayer from "./CustomVideoPlayer";
 import KawarpBackdrop from "./KawarpBackdrop";
 import { NowPlayingTab, usePlayer } from "./PlayerContext";
+import TrackArtwork from "./TrackArtwork";
 
 const RIGHT_TABS: ReadonlyArray<{ id: NowPlayingTab; label: string }> = [
   { id: "upnext", label: "UP NEXT" },
@@ -63,6 +64,7 @@ export default function NowPlayingSheet() {
     ytHostRef,
     audioElement,
     videoElement,
+    setVisualizerVideoElement,
     setPlayMode,
     setAutoRadio,
     setNowPlayingOpen,
@@ -153,8 +155,13 @@ export default function NowPlayingSheet() {
 
   const hasApple = !showEmbedFallback && !reducedMotion && Boolean(appleUrl) && !appleFailed;
   const hasCanvas = !showEmbedFallback && !reducedMotion && Boolean(canvasUrl) && !canvasFailed;
-  const hasMusicVideo =
-    !showEmbedFallback && Boolean(musicVideo?.available && musicVideo.music_video_id);
+  const hasMusicVideo = Boolean(
+    !showEmbedFallback &&
+    currentTrack &&
+    musicVideo?.video_id === currentTrack.video_id &&
+    musicVideo.available &&
+    musicVideo.music_video_id
+  );
   const showCustomVideo = !showEmbedFallback && playMode === "video" && (hasMusicVideo || loadingMusicVideo);
 
   let activeVisualMode: VisualMode = "static";
@@ -235,7 +242,6 @@ export default function NowPlayingSheet() {
   }, [activeVisualMode, appleUrl, canvasUrl]);
 
   const showAnimatedCover =
-    nowPlayingOpen &&
     !showCustomVideo &&
     !showEmbedFallback &&
     !reducedMotion &&
@@ -281,6 +287,10 @@ export default function NowPlayingSheet() {
       : showAnimatedCover && coverVideoReady
       ? coverVideoEl
       : null;
+
+  useEffect(() => {
+    setVisualizerVideoElement(backdropVideoElement);
+  }, [backdropVideoElement, setVisualizerVideoElement]);
 
   return (
     <div
@@ -375,8 +385,8 @@ export default function NowPlayingSheet() {
 
           {/* Media Frame */}
           <div
-            key={showCustomVideo ? "media-video" : "media-artwork"}
-            className="relative w-full flex items-center justify-center animate-panel-enter"
+            key={`${currentTrack?.video_id ?? "no-track"}-${showEmbedFallback ? "embed-fallback" : activeVisualMode}`}
+            className="relative w-full flex items-center justify-center track-visual-enter media-stage-transition"
           >
             {!showCustomVideo && !showEmbedFallback && currentTrack && (
               <div
@@ -395,14 +405,12 @@ export default function NowPlayingSheet() {
                 }}
               >
                 {currentTrack.artwork_url ? (
-                  <img
+                  <TrackArtwork
+                    trackId={currentTrack.video_id}
                     src={getArtworkSrc(currentTrack.artwork_url, { maxRes: true })}
                     alt={currentTrack.title}
-                    decoding="async"
-                    className={`h-full w-full object-cover transition-opacity duration-300 ${
-                      showAnimatedCover && coverVideoReady
-                        ? "opacity-0 delay-300"
-                        : "opacity-100"
+                    className={`absolute inset-0 transition-opacity duration-300 ${
+                      showAnimatedCover && coverVideoReady ? "opacity-0 delay-300" : "opacity-100"
                     }`}
                   />
                 ) : (
@@ -457,7 +465,10 @@ export default function NowPlayingSheet() {
                   : "text-center space-y-1.5 max-w-md"
               }
             >
-              <div className={showCustomVideo ? "min-w-0 flex-1 text-left" : "space-y-1"}>
+              <div
+                key={currentTrack.video_id}
+                className={`track-meta-enter ${showCustomVideo ? "min-w-0 flex-1 text-left" : "space-y-1"}`}
+              >
                 <h2
                   className={`font-semibold text-white truncate ${
                     showCustomVideo ? "text-base sm:text-lg" : "text-xl"

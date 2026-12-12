@@ -8,7 +8,9 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   getAnimatedArtwork,
   getLikedSongs,
@@ -40,6 +42,28 @@ declare global {
     YT?: any;
     onYouTubeIframeAPIReady?: () => void;
   }
+}
+
+const sessionHydrationListeners = new Set<() => void>();
+let playerSessionHydrated = false;
+
+function subscribeToSessionHydration(listener: () => void) {
+  sessionHydrationListeners.add(listener);
+  return () => sessionHydrationListeners.delete(listener);
+}
+
+function getSessionHydrationSnapshot() {
+  return playerSessionHydrated;
+}
+
+function getServerSessionHydrationSnapshot() {
+  return false;
+}
+
+function markPlayerSessionHydrated() {
+  if (playerSessionHydrated) return;
+  playerSessionHydrated = true;
+  sessionHydrationListeners.forEach((listener) => listener());
 }
 
 export type RepeatMode = "off" | "all" | "one";
@@ -110,6 +134,8 @@ interface PlayerContextValue {
   videoRef: React.RefObject<HTMLVideoElement>;
   videoElement: HTMLVideoElement | null;
   bindVideoElement: (el: HTMLVideoElement | null) => void;
+  visualizerVideoElement: HTMLVideoElement | null;
+  setVisualizerVideoElement: (el: HTMLVideoElement | null) => void;
   newPlaylistModalOpen: boolean;
   editPlaylistTarget: PlaylistEditTarget | null;
   saveTrackTarget: PlayerTrackItem | null;
@@ -366,6 +392,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
+  const [visualizerVideoElement, setVisualizerVideoElement] = useState<HTMLVideoElement | null>(null);
   const bindVideoElement = useCallback((el: HTMLVideoElement | null) => {
     videoRef.current = el;
     setVideoElement(el);
@@ -387,7 +414,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const scrobbledKeyRef = useRef<string | null>(null);
   const playInstanceRef = useRef(0);
   const hydratedRef = useRef(false);
-  const [sessionHydrated, setSessionHydrated] = useState(false);
+  const sessionHydrated = useSyncExternalStore(
+    subscribeToSessionHydration,
+    getSessionHydrationSnapshot,
+    getServerSessionHydrationSnapshot
+  );
   const restorePendingRef = useRef<{ position: number } | null>(null);
   const radioFetchRef = useRef<Set<string>>(new Set());
   // Actual playback order, so Previous can walk back through shuffled jumps instead of
@@ -638,7 +669,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
       }
       hydratedRef.current = true;
-      setSessionHydrated(true);
+      markPlayerSessionHydrated();
     };
     void hydrate();
     return () => {
@@ -676,6 +707,35 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
   }, [currentTrack]);
 
+  const updateTrackWithTransition = useCallback((update: () => void) => {
+    if (typeof document === "undefined") {
+      update();
+      return;
+    }
+
+    const viewTransitionDocument = document as Document & {
+      startViewTransition?: (callback: () => void) => { finished: Promise<void> };
+    };
+    if (
+      !viewTransitionDocument.startViewTransition ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      update();
+      return;
+    }
+
+    let updateApplied = false;
+    try {
+      const transition = viewTransitionDocument.startViewTransition(() => {
+        updateApplied = true;
+        flushSync(update);
+      });
+      void transition.finished.catch(() => {});
+    } catch {
+      if (!updateApplied) update();
+    }
+  }, []);
+
   const nextTrack = useCallback(() => {
     if (queue.length === 0) return;
     restorePendingRef.current = null;
@@ -707,14 +767,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (rand === currentIndex) {
         rand = (currentIndex + 1) % queue.length;
       }
-      setCurrentIndex(rand);
+      updateTrackWithTransition(() => setCurrentIndex(rand));
       return;
     }
 
     if (currentIndex + 1 < queue.length) {
-      setCurrentIndex(currentIndex + 1);
+      updateTrackWithTransition(() => setCurrentIndex(currentIndex + 1));
     } else if (repeatMode === "all" && queue.length > 0) {
-      setCurrentIndex(0);
+      updateTrackWithTransition(() => setCurrentIndex(0));
     } else if (autoRadio && currentTrack) {
       // Fetch Up Next radio if queue ended naturally
       getWatchQueue(currentTrack.video_id, 20)
@@ -722,8 +782,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           const existingIds = new Set(queue.map((t) => t.video_id));
           const additions = wp.tracks.filter((t) => !existingIds.has(t.video_id));
           if (additions.length > 0) {
-            setQueue((prev) => [...prev, ...additions]);
-            setCurrentIndex(queue.length);
+            updateTrackWithTransition(() => {
+              setQueue((prev) => [...prev, ...additions]);
+              setCurrentIndex(queue.length);
+            });
           } else {
             setIsPlaying(false);
           }
@@ -732,7 +794,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     } else {
       setIsPlaying(false);
     }
-  }, [queue, currentIndex, repeatMode, shuffle, autoRadio, currentTrack, effectiveEngine, playMode, setProgressSafe, rememberPlayedTrack]);
+  }, [queue, currentIndex, repeatMode, shuffle, autoRadio, currentTrack, effectiveEngine, playMode, setProgressSafe, rememberPlayedTrack, updateTrackWithTransition]);
 
   useEffect(() => {
     nextTrackRef.current = nextTrack;
@@ -761,18 +823,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (!previousId) continue;
         const idx = queue.findIndex((t) => t.video_id === previousId);
         if (idx >= 0 && idx !== currentIndex) {
-          setCurrentIndex(idx);
+          updateTrackWithTransition(() => setCurrentIndex(idx));
           return;
         }
       }
     }
 
     if (currentIndex > 0) {
-      setCurrentIndex(currentIndex - 1);
+      updateTrackWithTransition(() => setCurrentIndex(currentIndex - 1));
     } else if (repeatMode === "all" && queue.length > 0) {
-      setCurrentIndex(queue.length - 1);
+      updateTrackWithTransition(() => setCurrentIndex(queue.length - 1));
     }
-  }, [currentIndex, repeatMode, queue, shuffle, effectiveEngine, setProgressSafe]);
+  }, [currentIndex, repeatMode, queue, shuffle, effectiveEngine, setProgressSafe, updateTrackWithTransition]);
 
   // Resolve current audio and the next two queue streams before the browser needs them.
   useEffect(() => {
@@ -1789,10 +1851,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         rememberPlayedTrack();
         ensureAudioAnalyser(audioRef.current);
         setEmbedFallbackForVideo(null);
-        setCurrentIndex(index);
+        updateTrackWithTransition(() => setCurrentIndex(index));
       }
     },
-    [queue.length, rememberPlayedTrack]
+    [queue.length, rememberPlayedTrack, updateTrackWithTransition]
   );
 
   const startRadioForTrack = useCallback(
@@ -1993,6 +2055,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       videoRef,
       videoElement,
       bindVideoElement,
+      visualizerVideoElement,
+      setVisualizerVideoElement,
       newPlaylistModalOpen,
       editPlaylistTarget,
       saveTrackTarget,
@@ -2078,6 +2142,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       audioElement,
       videoElement,
       bindVideoElement,
+      visualizerVideoElement,
+      setVisualizerVideoElement,
       newPlaylistModalOpen,
       editPlaylistTarget,
       saveTrackTarget,
