@@ -61,14 +61,9 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   const [desktopUpdate, setDesktopUpdate] = useState<{ version: string; url: string; kind: string } | null>(null);
   const [showDesktopWindowControls, setShowDesktopWindowControls] = useState(false);
   const [isWindowMaximized, setIsWindowMaximized] = useState(false);
-  const [backdropMounted, setBackdropMounted] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const hasRestoredSession = sessionHydrated;
   const fullVisualizer = hasRestoredSession && nowPlayingOpen && Boolean(currentTrack);
-
-  useEffect(() => {
-    setBackdropMounted(true);
-  }, []);
 
   useEffect(() => {
     const q = searchParams?.get("q");
@@ -164,7 +159,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="relative isolate min-h-screen bg-[#030303] text-[#F1F1F1]">
-      {backdropMounted && currentTrack?.artwork_url && (
+      {currentTrack?.artwork_url && (
         <div className="pointer-events-none fixed inset-0 z-[-1] overflow-hidden" aria-hidden="true">
           <KawarpBackdrop
             artworkUrl={getArtworkSrc(currentTrack.artwork_url, { size: 128 })}
@@ -218,7 +213,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
             }}
             className="flex items-center gap-2"
           >
-            <Image src="/cow-logo.png" alt="" width={28} height={28} priority className="h-7 w-7 object-contain" />
+            <Image src="/cow-logo-cutout.png" alt="" width={28} height={28} priority className="h-7 w-7 object-contain" />
             <span className="text-lg font-semibold tracking-tight text-white">
               moosik
             </span>

@@ -8,7 +8,6 @@ import React, {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -42,28 +41,6 @@ declare global {
     YT?: any;
     onYouTubeIframeAPIReady?: () => void;
   }
-}
-
-const sessionHydrationListeners = new Set<() => void>();
-let playerSessionHydrated = false;
-
-function subscribeToSessionHydration(listener: () => void) {
-  sessionHydrationListeners.add(listener);
-  return () => sessionHydrationListeners.delete(listener);
-}
-
-function getSessionHydrationSnapshot() {
-  return playerSessionHydrated;
-}
-
-function getServerSessionHydrationSnapshot() {
-  return false;
-}
-
-function markPlayerSessionHydrated() {
-  if (playerSessionHydrated) return;
-  playerSessionHydrated = true;
-  sessionHydrationListeners.forEach((listener) => listener());
 }
 
 export type RepeatMode = "off" | "all" | "one";
@@ -414,11 +391,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const scrobbledKeyRef = useRef<string | null>(null);
   const playInstanceRef = useRef(0);
   const hydratedRef = useRef(false);
-  const sessionHydrated = useSyncExternalStore(
-    subscribeToSessionHydration,
-    getSessionHydrationSnapshot,
-    getServerSessionHydrationSnapshot
-  );
+  const [sessionHydrated, setSessionHydrated] = useState(false);
   const restorePendingRef = useRef<{ position: number } | null>(null);
   const radioFetchRef = useRef<Set<string>>(new Set());
   // Actual playback order, so Previous can walk back through shuffled jumps instead of
@@ -669,7 +642,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
       }
       hydratedRef.current = true;
-      markPlayerSessionHydrated();
+      setSessionHydrated(true);
     };
     void hydrate();
     return () => {

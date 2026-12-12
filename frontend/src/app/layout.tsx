@@ -38,11 +38,11 @@ export default function RootLayout({
   return (
     <html lang="en" className={`dark ${figtree.variable} ${jetbrainsMono.variable} ${outfit.variable}`}>
       <body className="bg-[#030303] text-[#F1F1F1] font-sans min-h-screen antialiased">
-        <PlayerProvider>
-          <Suspense fallback={<div className="min-h-screen bg-[#030303]" />}>
+        <Suspense fallback={<div className="min-h-screen bg-[#030303]" />}>
+          <PlayerProvider>
             <YTMShell>{children}</YTMShell>
-          </Suspense>
-        </PlayerProvider>
+          </PlayerProvider>
+        </Suspense>
       </body>
     </html>
   );
