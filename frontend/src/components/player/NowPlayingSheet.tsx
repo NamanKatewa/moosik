@@ -39,6 +39,7 @@ function resolveShelfHref(item: PlayerShelfItem): string {
 
 export default function NowPlayingSheet() {
   const {
+    sessionHydrated,
     queue,
     currentIndex,
     currentTrack,
@@ -78,6 +79,7 @@ export default function NowPlayingSheet() {
     switchLyricsSource,
     togglePlay,
   } = usePlayer();
+  const sheetOpen = sessionHydrated && nowPlayingOpen && Boolean(currentTrack);
 
   type VisualMode = "apple" | "canvas" | "static" | "video";
 
@@ -282,9 +284,9 @@ export default function NowPlayingSheet() {
 
   return (
     <div
-      aria-hidden={!nowPlayingOpen}
+      aria-hidden={!sheetOpen}
       className={`fixed inset-0 z-40 bg-[#030303] pt-16 pb-[72px] transition-[transform,opacity] duration-200 ease-out overflow-hidden ${
-        nowPlayingOpen && currentTrack
+        sheetOpen
           ? "translate-y-0 opacity-100 pointer-events-auto"
           : "translate-y-full opacity-0 pointer-events-none"
       }`}
@@ -295,7 +297,7 @@ export default function NowPlayingSheet() {
         audioElement={showEmbedFallback ? null : audioElement}
         videoElement={backdropVideoElement}
         artworkStageRef={showCustomVideo || showEmbedFallback ? undefined : artworkStageRef}
-        active={nowPlayingOpen && Boolean(currentTrack)}
+        active={sheetOpen}
         isPlaying={isPlaying}
         isBuffering={isBuffering}
       />

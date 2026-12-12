@@ -8,7 +8,6 @@ import { usePlayer } from "./PlayerContext";
 export default function CustomVideoPlayer() {
   const {
     currentTrack,
-    isBuffering,
     videoBuffering,
     videoError,
     videoQuality,
@@ -38,8 +37,10 @@ export default function CustomVideoPlayer() {
   const posterUrl = currentTrack.artwork_url
     ? getArtworkSrc(currentTrack.artwork_url, { maxRes: true })
     : undefined;
+  // Only reflect video-level buffering/loading here; isBuffering tracks the
+  // audio element and can stay true even while the video is playing.
   const showSpinner =
-    (loadingMusicVideo || !activeVideoId || videoBuffering || isBuffering) && !videoError;
+    (loadingMusicVideo || !activeVideoId || videoBuffering) && !videoError;
   const effectiveAspect = videoAspect ?? 16 / 9;
   const stageStyle: React.CSSProperties = {
         aspectRatio: `${effectiveAspect}`,

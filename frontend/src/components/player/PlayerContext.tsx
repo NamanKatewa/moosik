@@ -71,6 +71,7 @@ interface PersistedPlayerState {
 }
 
 interface PlayerContextValue {
+  sessionHydrated: boolean;
   queue: PlayerTrackItem[];
   currentIndex: number;
   currentTrack: PlayerTrackItem | null;
@@ -386,6 +387,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const scrobbledKeyRef = useRef<string | null>(null);
   const playInstanceRef = useRef(0);
   const hydratedRef = useRef(false);
+  const [sessionHydrated, setSessionHydrated] = useState(false);
   const restorePendingRef = useRef<{ position: number } | null>(null);
   const radioFetchRef = useRef<Set<string>>(new Set());
   // Actual playback order, so Previous can walk back through shuffled jumps instead of
@@ -636,6 +638,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
       }
       hydratedRef.current = true;
+      setSessionHydrated(true);
     };
     void hydrate();
     return () => {
@@ -865,8 +868,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     const cachedRelated = relatedCacheRef.current.get(currentTrack.video_id) || null;
     setRelated(cachedRelated);
-    setLoadingLyrics(false);
-    setLyrics(null);
+    // Lyrics are fetched by the effect below; don't clear them here or
+    // that effect will double-run and can leave loadingLyrics stuck true.
     setAnimatedArtwork(null);
     setMusicVideo(null);
     setLoadingMusicVideo(false);
@@ -875,7 +878,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   // Load optional player metadata only while its feature is visible or requested.
   useEffect(() => {
     const track = currentTrack;
-    if (!track || lyrics?.video_id === track.video_id) return;
+    if (!track) {
+      setLoadingLyrics(false);
+      return;
+    }
+    if (lyrics?.video_id === track.video_id) {
+      setLoadingLyrics(false);
+      return;
+    }
     let cancelled = false;
     setLoadingLyrics(true);
     getPlayerLyrics(track.video_id, {
@@ -888,7 +898,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       .catch(() => { if (!cancelled) setLyrics(null); })
       .finally(() => { if (!cancelled) setLoadingLyrics(false); });
     return () => { cancelled = true; };
-  }, [currentTrack, lyrics?.video_id]);
+  }, [currentTrack?.video_id, lyrics?.video_id]);
 
   useEffect(() => {
     const track = currentTrack;
@@ -1031,7 +1041,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
 
     const seekTarget = pendingSeekRef.current;
-    pendingSeekRef.current = null;
+    // Don't clear pendingSeekRef here: getPlaybackTimeSec uses it during the
+    // reload gap so lyrics don't jump to 0. It's cleared once applied below.
 
     if (effectiveEngine === "stream") {
       // Stop embed player if it was active
@@ -1054,6 +1065,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const onCanPlay = () => {
         const restore = restorePendingRef.current;
         if (restore) {
+          pendingSeekRef.current = null;
           const target = audio.duration > 0
             ? Math.min(restore.position, Math.max(0, audio.duration - 1))
             : restore.position;
@@ -1067,8 +1079,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           setIsPlaying(false);
           return;
         }
-        if (seekTarget !== null && seekTarget > 0) {
-          audio.currentTime = seekTarget;
+        const resumeTarget = seekTarget !== null && seekTarget > 0
+          ? seekTarget
+          : (progressRef.current > 0 ? progressRef.current : 0);
+        pendingSeekRef.current = null;
+        if (resumeTarget > 0) {
+          audio.currentTime = resumeTarget;
         }
         if (playMode === "video") {
           const video = videoRef.current;
@@ -1124,6 +1140,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 else ev.target.setVolume(Math.round(volume * 100));
                 const restore = restorePendingRef.current;
                 if (restore) {
+                  pendingSeekRef.current = null;
                   if (restore.position > 0) {
                     ev.target.seekTo(restore.position, true);
                     setProgressSafe(restore.position);
@@ -1133,8 +1150,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                   setIsPlaying(false);
                   return;
                 }
-                if (seekTarget !== null && seekTarget > 0) {
-                  ev.target.seekTo(seekTarget, true);
+                const resumeTarget = seekTarget !== null && seekTarget > 0
+                  ? seekTarget
+                  : (progressRef.current > 0 ? progressRef.current : 0);
+                pendingSeekRef.current = null;
+                if (resumeTarget > 0) {
+                  ev.target.seekTo(resumeTarget, true);
                 }
                 ev.target.playVideo();
                 setIsBuffering(false);
@@ -1172,7 +1193,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             const restore = restorePendingRef.current;
             ytPlayerRef.current.loadVideoById({
               videoId: mediaVideoId,
-              startSeconds: restore ? restore.position : seekTarget || 0,
+              startSeconds: restore ? restore.position : (seekTarget || progressRef.current || 0),
             });
             if (restore) {
               ytPlayerRef.current.pauseVideo();
@@ -1361,6 +1382,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     // Before restored media loads, audio.currentTime is still 0. Keep reporting the saved
     // position so the first autosave cannot overwrite it with 0.
     if (restorePendingRef.current) return restorePendingRef.current.position;
+    // During a mode-switch reload, audio.currentTime resets to 0 until canplay seeks
+    // to the saved position. Keep reporting the target so lyrics don't jump to the start.
+    if (pendingSeekRef.current !== null) return pendingSeekRef.current;
     if (effectiveEngine === "stream" && audioRef.current) {
       return audioRef.current.currentTime || 0;
     }
@@ -1930,6 +1954,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const contextValue = useMemo<PlayerContextValue>(
     () => ({
+      sessionHydrated,
       queue,
       currentIndex,
       currentTrack,
@@ -2016,6 +2041,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       closePlayer,
     }),
     [
+      sessionHydrated,
       queue,
       currentIndex,
       currentTrack,
@@ -2147,6 +2173,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                   videoRef.current.currentTime = e.currentTarget.currentTime;
                 }
                 videoRef.current.play().catch(() => {});
+                setVideoBuffering(false);
+                pausedForVideoRef.current = false;
+              } else if (playMode !== "video" || !activeMusicVideoId) {
+                setVideoBuffering(false);
+                pausedForVideoRef.current = false;
               }
             }
           }}

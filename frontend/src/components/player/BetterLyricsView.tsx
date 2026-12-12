@@ -455,6 +455,9 @@ export default function BetterLyricsView({
     }
   }, [videoId]);
 
+  // Only reset scroll/active line when the track (video_id) changes.
+  // Changing lyrics source for the same video (e.g. switching visual
+  // modes) keeps the current position instead of jumping back to top.
   useEffect(() => {
     lineRefs.current = [];
     lastAutoScrollIdxRef.current = -1;
@@ -466,22 +469,8 @@ export default function BetterLyricsView({
         isProgrammaticScrollRef.current = false;
       });
     }
-  }, [lyrics?.video_id, lyrics?.source_key]);
+  }, [lyrics?.video_id]);
 
-  useEffect(() => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    const measure = () => {
-      if (el.clientHeight > 0) {
-        setViewportHeight(el.clientHeight);
-      }
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [lyrics?.video_id, lyrics?.source_key]);
 
   useEffect(() => {
     return () => {
@@ -677,11 +666,11 @@ export default function BetterLyricsView({
 
   // 60fps imperative loop: only triggers React re-render when active line advances, never per frame
   useEffect(() => {
+    // Note: do not clear the active line index here when syncedLines is
+    // momentarily empty (e.g. switching visual modes reloads the lyrics).
+    // Clearing it made the view scroll back to the top, then jump back
+    // to the current line — the jitter you are seeing.
     if (!lyrics?.has_timestamps || syncedLines.length === 0) {
-      if (activeIdxRef.current !== -1) {
-        activeIdxRef.current = -1;
-        setActiveLineIndex(-1);
-      }
       return;
     }
 
@@ -809,7 +798,7 @@ export default function BetterLyricsView({
     }
   }, [active, activeLineIndex, manualScrollLock, scrollToLine, reducedMotion]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const prev = prevLayoutRef.current;
     const layoutChanged =
       prev.displayMode !== displayMode || prev.viewportHeight !== viewportHeight;
@@ -822,6 +811,39 @@ export default function BetterLyricsView({
       scrollToLine(curIdx, false);
     }
   }, [displayMode, viewportHeight, active, manualScrollLock, scrollToLine]);
+
+  useLayoutEffect(() => {
+    // Re-snap after visual/lyrics mode switches so layout changes don't
+    // leave the view stuck at a stale scroll position.
+    const curIdx = activeIdxRef.current;
+    if (active && curIdx >= 0 && !manualScrollLock) {
+      lastAutoScrollIdxRef.current = curIdx;
+      scrollToLine(curIdx, false);
+    }
+  }, [syncMode, syncTargetId, active, manualScrollLock, scrollToLine]);
+
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const measure = () => {
+      const h = el.clientHeight;
+      if (h > 0) {
+        setViewportHeight((prev) => (prev === h ? prev : h));
+      }
+      // Width/height changes reflow wrapped lyrics, so re-snap to the
+      // active line to avoid ending up at a stale scroll position.
+      const curIdx = activeIdxRef.current;
+      if (active && curIdx >= 0 && !manualScrollLock) {
+        scrollToLine(curIdx, false);
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [active, manualScrollLock, scrollToLine]);
+
 
   const handleUserScrollIntent = useCallback(() => {
     if (scrollAnimRafRef.current) {

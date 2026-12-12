@@ -35,6 +35,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const {
+    sessionHydrated,
     currentTrack,
     isPlaying,
     audioElement,
@@ -61,8 +62,16 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   const [desktopUpdate, setDesktopUpdate] = useState<{ version: string; url: string; kind: string } | null>(null);
   const [showDesktopWindowControls, setShowDesktopWindowControls] = useState(false);
   const [isWindowMaximized, setIsWindowMaximized] = useState(false);
+  // The backdrop depends on client-only state (currentTrack), so it must
+  // not render during SSR to keep the server and client HTML in sync.
+  const [backdropMounted, setBackdropMounted] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const fullVisualizer = nowPlayingOpen && Boolean(currentTrack);
+  const hasRestoredSession = sessionHydrated;
+  const fullVisualizer = hasRestoredSession && nowPlayingOpen && Boolean(currentTrack);
+
+  useEffect(() => {
+    setBackdropMounted(true);
+  }, []);
 
   useEffect(() => {
     const q = searchParams?.get("q");
@@ -140,7 +149,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   const sidebarItemLabelClass = () =>
     railExpanded ? "text-sm truncate" : "text-sm md:text-[10px] truncate";
 
-  const hasBottomBar = Boolean(currentTrack || resolvingQuery);
+  const hasBottomBar = Boolean((hasRestoredSession && currentTrack) || resolvingQuery);
 
   useEffect(() => {
     if (!fullVisualizer) return;
@@ -158,7 +167,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="relative isolate min-h-screen bg-[#030303] text-[#F1F1F1]">
-      {currentTrack?.artwork_url && (
+      {backdropMounted && currentTrack?.artwork_url && (
         <div className="pointer-events-none fixed inset-0 z-[-1] overflow-hidden" aria-hidden="true">
           <KawarpBackdrop
             artworkUrl={getArtworkSrc(currentTrack.artwork_url, { size: 128 })}
