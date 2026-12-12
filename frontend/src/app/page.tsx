@@ -85,9 +85,23 @@ export default function HomePage() {
         }
       });
 
+    let warmupPoll: ReturnType<typeof setInterval> | null = null;
+    warmupPoll = setInterval(() => {
+      getPlayerHome({ fast: true, forceRefresh: true })
+        .then((res) => {
+          if (cancelled) return;
+          if (res.ytm_shelves_ready) {
+            setData(res);
+            if (warmupPoll) clearInterval(warmupPoll);
+          }
+        })
+        .catch(() => {});
+    }, 2000);
+
     return () => {
       cancelled = true;
       if (retryTimer) clearTimeout(retryTimer);
+      if (warmupPoll) clearInterval(warmupPoll);
     };
   }, [retryNonce]);
 

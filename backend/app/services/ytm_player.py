@@ -708,7 +708,7 @@ def _store_track_artists(db: Session, artist: str, track: str, artist_refs: List
         db.rollback()
 
 
-def _db_song_items_from_rows(db: Session, rows, subtitle_fn=None) -> List[PlayerShelfItem]:
+def _db_song_items_from_rows(db: Session, rows, subtitle_fn=None, resolve_missing: bool = True) -> List[PlayerShelfItem]:
     if not rows:
         return []
     meta_keys = list({make_track_meta_key(artist, track) for track, artist, *_ in rows})
@@ -727,8 +727,10 @@ def _db_song_items_from_rows(db: Session, rows, subtitle_fn=None) -> List[Player
         meta = meta_map.get(make_track_meta_key(artist, track))
         # Prefer resolved song metadata ID; if missing, resolve to a song version.
         vid = (meta.ytm_video_id if meta and meta.ytm_video_id else None)
-        if not vid:
+        if not vid and resolve_missing:
             vid = _resolve_song_id_for_history(track, artist, stream_vid)
+        if not vid:
+            vid = stream_vid
         if not vid or _looks_like_video_title(track):
             continue
         raw_artwork = meta.artwork_url if meta and meta.artwork_url else None
@@ -736,11 +738,13 @@ def _db_song_items_from_rows(db: Session, rows, subtitle_fn=None) -> List[Player
         dur_sec = int(dur_ms / 1000) if dur_ms else None
         subtitle_base = subtitle_fn(row) if subtitle_fn else artist
         artist_refs = _load_track_artists_from_meta(meta)
-        if not artist_refs:
+        if not artist_refs and resolve_missing:
             artist_refs = _resolve_song_artists_for_history(track, artist)
             if artist_refs and any(a.get("id") for a in artist_refs):
                 _store_track_artists(db, artist, track, artist_refs)
-        artist_id = next((a.get("id") for a in artist_refs if a.get("id")), None) or _resolve_artist_browse_id(artist)
+        artist_id = next((a.get("id") for a in artist_refs if a.get("id")), None)
+        if not artist_id and resolve_missing:
+            artist_id = _resolve_artist_browse_id(artist)
         artist_name = ", ".join([a.get("name") for a in artist_refs if a.get("name")]) or artist
         subtitle = subtitle_fn(row) if subtitle_fn else artist_name
         items.append(PlayerShelfItem(
@@ -823,7 +827,7 @@ def _fetch_home_shelves_sync() -> List[PlayerShelf]:
         db.close()
 
 
-def _build_self_home_shelves_sync(db: Session) -> List[PlayerShelf]:
+def _build_self_home_shelves_sync(db: Session, include_ytm: bool = True) -> List[PlayerShelf]:
     shelves: List[PlayerShelf] = []
 
     try:
@@ -845,6 +849,9 @@ def _build_self_home_shelves_sync(db: Session) -> List[PlayerShelf]:
         top_artists = _db_top_artists(db, limit=10)
     except Exception as e:
         logger.debug(f"Top artists query failed: {e}")
+
+    if not include_ytm:
+        return shelves
 
     # Self-built "Albums for you" from top listened artists.
     try:
@@ -1273,6 +1280,7 @@ def get_home_feed(db: Session, fast: bool = False) -> PlayerHomeResponse:
                 quick_picks=quick_picks,
                 library_playlists=[],
                 shelves=[],
+                ytm_shelves_ready=False,
             )
 
         is_auth = cached_auth.is_authenticated
@@ -1296,6 +1304,11 @@ def get_home_feed(db: Session, fast: bool = False) -> PlayerHomeResponse:
         missing_playlists = is_auth and YTMService.get_cached_library_playlists(50) is None
         if cached_shelves is None or missing_playlists:
             _YTM_EXECUTOR.submit(warm_home_feed_sync)
+        if cached_shelves is None:
+            try:
+                cached_shelves = _build_self_home_shelves_sync(db, include_ytm=False)
+            except Exception as e:
+                logger.debug(f"Fast local home shelves failed: {e}")
 
         return PlayerHomeResponse(
             is_authenticated=is_auth,
@@ -1304,12 +1317,8 @@ def get_home_feed(db: Session, fast: bool = False) -> PlayerHomeResponse:
             quick_picks=quick_picks,
             library_playlists=cached_playlists,
             shelves=cached_shelves or [],
+            ytm_shelves_ready=cached_shelves is not None,
         )
-
-    with _FEED_LOCK:
-        warm_event = _HOME_WARM_EVENT if _HOME_WARM_IN_FLIGHT else None
-    if warm_event is not None:
-        warm_event.wait(timeout=15.0)
 
     auth_status = YTMService.get_auth_status()
     is_auth = auth_status.is_authenticated
@@ -1343,7 +1352,8 @@ def get_home_feed(db: Session, fast: bool = False) -> PlayerHomeResponse:
         shelves = cached_shelves
     else:
         try:
-            shelves = _build_self_home_shelves_sync(db)
+            shelves = _build_self_home_shelves_sync(db, include_ytm=False)
+            _YTM_EXECUTOR.submit(warm_home_feed_sync)
         except Exception as e:
             logger.warning(f"Failed to build self home shelves: {e}")
             shelves = []
@@ -1358,6 +1368,7 @@ def get_home_feed(db: Session, fast: bool = False) -> PlayerHomeResponse:
         quick_picks=quick_picks,
         library_playlists=library_playlists,
         shelves=shelves,
+        ytm_shelves_ready=cached_shelves is not None,
     )
 
 
