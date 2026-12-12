@@ -761,11 +761,17 @@ export async function exportWrappedPlaylist(
 
 // --- YouTube Music Player & Browser Endpoints ---
 
+export interface PlayerArtistRef {
+  name: string;
+  id?: string | null;
+}
+
 export interface PlayerTrackItem {
   video_id: string;
   title: string;
   artist: string;
   artist_id?: string | null;
+  artists?: PlayerArtistRef[];
   album?: string | null;
   album_id?: string | null;
   duration_seconds?: number | null;

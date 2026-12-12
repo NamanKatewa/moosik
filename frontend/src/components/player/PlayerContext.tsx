@@ -234,13 +234,15 @@ function mergeCanonicalTrack(
   const nextAlbum = current.album || canonical.album;
   const nextAlbumId = current.album_id || canonical.album_id;
   const nextArtistId = current.artist_id || canonical.artist_id;
+  const nextArtists = (current.artists && current.artists.length > 0) ? current.artists : canonical.artists;
   if (
     nextArtwork === current.artwork_url &&
     nextDur === current.duration_seconds &&
     nextDurText === current.duration_text &&
     nextAlbum === current.album &&
     nextAlbumId === current.album_id &&
-    nextArtistId === current.artist_id
+    nextArtistId === current.artist_id &&
+    nextArtists === current.artists
   ) {
     return current;
   }
@@ -252,6 +254,7 @@ function mergeCanonicalTrack(
     album: nextAlbum,
     album_id: nextAlbumId,
     artist_id: nextArtistId,
+    artists: nextArtists,
   };
 }
 

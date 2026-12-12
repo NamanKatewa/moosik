@@ -481,17 +481,22 @@ export default function NowPlayingSheet() {
                   {currentTrack.title}
                 </h2>
                 <p className="text-sm text-[#AAAAAA] truncate">
-                  {currentTrack.artist_id ? (
-                    <Link
-                      href={`/channel/${encodeURIComponent(currentTrack.artist_id)}`}
-                      onClick={() => setNowPlayingOpen(false)}
-                      className="hover:text-white hover:underline"
-                    >
-                      {currentTrack.artist}
-                    </Link>
-                  ) : (
-                    currentTrack.artist
-                  )}
+                  {(currentTrack.artists?.length ? currentTrack.artists : [{ name: currentTrack.artist, id: currentTrack.artist_id }]).map((a, i, arr) => (
+                    <span key={`${a.id || a.name}-${i}`}>
+                      {a.id ? (
+                        <Link
+                          href={`/channel/${encodeURIComponent(a.id)}`}
+                          onClick={() => setNowPlayingOpen(false)}
+                          className="hover:text-white hover:underline"
+                        >
+                          {a.name}
+                        </Link>
+                      ) : (
+                        a.name
+                      )}
+                      {i < arr.length - 1 ? ", " : ""}
+                    </span>
+                  ))}
                   {currentTrack.album && (
                     <>
                       <span aria-hidden="true"> · </span>

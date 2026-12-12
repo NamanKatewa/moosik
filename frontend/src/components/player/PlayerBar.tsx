@@ -599,16 +599,20 @@ export default function PlayerBar() {
               {currentTrack.title}
             </p>
             <div className={`flex items-center gap-1.5 text-xs truncate ${subtleText}`} onClick={(e) => e.stopPropagation()}>
-              {currentTrack.artist_id ? (
-                <Link
-                  href={`/channel/${encodeURIComponent(currentTrack.artist_id)}`}
-                  className="truncate hover:text-white hover:underline"
-                >
-                  {currentTrack.artist}
-                </Link>
-              ) : (
-                <span className="truncate">{currentTrack.artist}</span>
-              )}
+              <span className="truncate">
+                {(currentTrack.artists?.length ? currentTrack.artists : [{ name: currentTrack.artist, id: currentTrack.artist_id }]).map((a, i, arr) => (
+                  <span key={`${a.id || a.name}-${i}`}>
+                    {a.id ? (
+                      <Link href={`/channel/${encodeURIComponent(a.id)}`} className="hover:text-white hover:underline">
+                        {a.name}
+                      </Link>
+                    ) : (
+                      <span>{a.name}</span>
+                    )}
+                    {i < arr.length - 1 ? ", " : ""}
+                  </span>
+                ))}
+              </span>
               {currentTrack.album && (
                 <>
                   <span>·</span>
