@@ -494,7 +494,9 @@ def _build_quick_picks_pool(db: Session, pool_size: int = 96) -> List[Tuple[Play
     pool: List[Tuple[PlayerTrackItem, float]] = []
     for track, artist, stream_vid, dur_ms, plays, recent_plays, last_played in rows:
         meta = meta_map.get(make_track_meta_key(artist, track))
-        vid = (meta.ytm_video_id if meta and meta.ytm_video_id else None) or stream_vid
+        vid = (meta.ytm_video_id if meta and meta.ytm_video_id else None)
+        if not vid:
+            vid = _resolve_song_id_for_history(track, artist, stream_vid)
         if not vid or _looks_like_video_title(track):
             continue
         raw_artwork = meta.artwork_url if meta and meta.artwork_url else None
@@ -591,6 +593,27 @@ def _looks_like_video_title(title: Optional[str]) -> bool:
     return any(h in t for h in _VIDEO_TITLE_HINTS)
 
 
+_SONG_ID_RESOLVE_CACHE: Dict[str, str] = {}
+
+def _resolve_song_id_for_history(title: str, artist: str, fallback_vid: Optional[str]) -> Optional[str]:
+    key = f"{(artist or '').lower()}::{(title or '').lower()}"
+    cached = _SONG_ID_RESOLVE_CACHE.get(key)
+    if cached:
+        return cached
+    try:
+        ytm = _get_ytm(require_auth=False)
+        q = f"{title} {artist}".strip()
+        results = ytm.search(q, filter="songs", limit=1) or []
+        if results:
+            vid = results[0].get("videoId")
+            if vid and not _looks_like_video_title(results[0].get("title") or title):
+                _SONG_ID_RESOLVE_CACHE[key] = vid
+                return vid
+    except Exception:
+        pass
+    return fallback_vid
+
+
 def _db_song_items_from_rows(db: Session, rows, subtitle_fn=None) -> List[PlayerShelfItem]:
     if not rows:
         return []
@@ -608,8 +631,10 @@ def _db_song_items_from_rows(db: Session, rows, subtitle_fn=None) -> List[Player
         stream_vid = row[2]
         dur_ms = row[3] if len(row) > 3 else None
         meta = meta_map.get(make_track_meta_key(artist, track))
-        # Prefer resolved song metadata ID; fall back to stream video id.
-        vid = (meta.ytm_video_id if meta and meta.ytm_video_id else None) or stream_vid
+        # Prefer resolved song metadata ID; if missing, resolve to a song version.
+        vid = (meta.ytm_video_id if meta and meta.ytm_video_id else None)
+        if not vid:
+            vid = _resolve_song_id_for_history(track, artist, stream_vid)
         if not vid or _looks_like_video_title(track):
             continue
         raw_artwork = meta.artwork_url if meta and meta.artwork_url else None

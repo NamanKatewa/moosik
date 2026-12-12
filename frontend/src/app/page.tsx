@@ -305,7 +305,7 @@ export default function HomePage() {
           <div className="flex gap-5 overflow-x-auto pb-2">
             {shelf.items.map((item, idx) => (
               <YTMShelfCard
-                key={`${shelf.title}-${item.browse_id || item.playlist_id || item.video_id || idx}`}
+                key={`${shelf.title}-${item.browse_id || item.playlist_id || item.video_id || "item"}-${idx}`}
                 item={item}
               />
             ))}
