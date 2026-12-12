@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Flame, Smile, TrendingUp, X } from "lucide-react";
 import {
   getMoodPlaylists,
@@ -13,6 +14,9 @@ import { YTMShelfCard, YTMTrackRow } from "@/components/ytm/YTMItems";
 
 export default function ExplorePage() {
   const { playList, playTrack } = usePlayer();
+  const searchParams = useSearchParams();
+  const requestedMood = searchParams.get("mood");
+  const autoOpenedMoodRef = useRef<string | null>(null);
   const [data, setData] = useState<PlayerExploreResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -58,6 +62,22 @@ export default function ExplorePage() {
       setLoadingMood(false);
     }
   };
+
+  useEffect(() => {
+    if (!data || !requestedMood) return;
+    if (autoOpenedMoodRef.current === requestedMood) return;
+    const needle = requestedMood.toLowerCase();
+    for (const cat of data.moods || []) {
+      for (const item of cat.items || []) {
+        const title = (item.title || "").toLowerCase();
+        if (title === needle || title.includes(needle) || needle.includes(title)) {
+          autoOpenedMoodRef.current = requestedMood;
+          void handleOpenMood(item.title, item.params);
+          return;
+        }
+      }
+    }
+  }, [data, requestedMood]);
 
   if (loading) {
     return (

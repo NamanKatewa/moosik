@@ -8,11 +8,11 @@ import { usePlayer } from "@/components/player/PlayerContext";
 import { YTMShelfCard } from "@/components/ytm/YTMItems";
 
 const QUICK_MOODS = [
-  { label: "All", query: "" },
-  { label: "Focus", query: "focus instrumental study music" },
-  { label: "Energize", query: "workout hype music" },
-  { label: "Relax", query: "chill late night music" },
-  { label: "Commute", query: "feel good driving mix" },
+  { label: "All", mood: "" },
+  { label: "Focus", mood: "Focus" },
+  { label: "Energize", mood: "Workout" },
+  { label: "Relax", mood: "Chill" },
+  { label: "Commute", mood: "Commute" },
 ];
 
 function hasHomeContent(res: PlayerHomeResponse | null | undefined): boolean {
@@ -145,10 +145,10 @@ export default function HomePage() {
       {/* YTM Mood Filter Chips */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1">
         {QUICK_MOODS.map((m) =>
-          m.query ? (
+          m.mood ? (
             <Link
               key={m.label}
-              href={`/search?q=${encodeURIComponent(m.query)}`}
+              href={`/explore?mood=${encodeURIComponent(m.mood)}`}
               className="shrink-0 rounded-lg bg-white/10 hover:bg-white/20 px-3.5 py-1.5 text-sm font-medium text-white transition-colors"
             >
               {m.label}
