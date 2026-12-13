@@ -511,7 +511,7 @@ export default function PlayerBar() {
 
   if (!currentTrack && resolvingQuery) {
     return (
-      <div className="fixed bottom-0 inset-x-0 z-50 h-[72px] bg-[#212121] border-t border-white/10 px-4 flex items-center justify-center gap-3 text-xs text-[#AAAAAA]">
+      <div data-player-bar className="fixed bottom-0 inset-x-0 z-50 h-[72px] bg-[#212121] border-t border-white/10 px-4 flex items-center justify-center gap-3 text-xs text-[#AAAAAA]">
         <Loader2 className="h-4 w-4 animate-spin text-white" />
         <span>Loading {resolvingQuery}...</span>
       </div>
@@ -528,6 +528,7 @@ export default function PlayerBar() {
 
   return (
     <div
+      data-player-bar
       className={`fixed bottom-0 inset-x-0 z-50 h-[72px] select-none transition-colors duration-200 cursor-pointer ${
         fullVisualizer
           ? "bg-[#030303]/[0.42] backdrop-blur-md border-t border-white/15 shadow-[0_-4px_24px_rgba(0,0,0,0.28)]"
