@@ -10,6 +10,11 @@ import { useEffect, type RefObject } from "react";
  * the fold until the user asks for more. Shelves taller than the visible band
  * are left to scroll freely, and paging resumes once their bottom edge is
  * reached.
+ *
+ * Input that arrives while a page is still easing is queued instead of being
+ * dropped, so quick successive notches and held arrow keys keep the feed
+ * moving. Kinetic trackpad streams still count as one gesture, so momentum
+ * cannot skip several shelves.
  */
 
 const SECTION_SELECTOR = "[data-home-shelf]";
@@ -17,12 +22,12 @@ const SECTION_SELECTOR = "[data-home-shelf]";
 const END_PAD = 24;
 /** A wheel delta this large is a discrete notch, not trackpad momentum. */
 const DISCRETE_DELTA = 40;
-/** Silence needed before a new trackpad gesture counts as a new request. */
+/** Silence needed before a trackpad gesture counts as a new request. */
 const QUIET_MS = 120;
-/** Swallow input for a moment after the animation settles. */
-const LOCK_MS = 180;
-const MIN_PAGE_MS = 260;
-const MAX_PAGE_MS = 640;
+/** Pages we are willing to queue behind the one currently easing. */
+const MAX_QUEUED_PAGES = 2;
+const MIN_PAGE_MS = 220;
+const MAX_PAGE_MS = 520;
 
 type Metrics = {
   container: HTMLElement;
@@ -138,21 +143,32 @@ function currentRoot(rootRef: RefObject<HTMLElement | null>): HTMLElement | null
   return root && root.isConnected ? root : null;
 }
 
-function homeIsVisible(root: HTMLElement): boolean {
-  const container = findScrollContainer(root);
-  const rect = (container ?? root).getBoundingClientRect();
+/**
+ * Keyboard paging should only run when the feed is actually the thing on
+ * screen. Probe several points in the scrollport: a sheet, dialog or modal
+ * backdrop covers all of them, while a small toast only covers one. Empty
+ * space below the last shelf still belongs to the feed viewport.
+ */
+function feedIsVisible(container: HTMLElement): boolean {
+  if (document.visibilityState === "hidden") return false;
+  const rect = container.getBoundingClientRect();
   if (rect.width < 2 || rect.height < 2) return false;
-  // If a sheet or dialog covers the feed, keyboard paging would scroll a page
-  // the user cannot see.
   const x = Math.min(window.innerWidth - 2, Math.max(2, rect.left + rect.width / 2));
-  const y = Math.min(window.innerHeight - 2, Math.max(2, rect.top + rect.height / 2));
-  const topmost = document.elementFromPoint(x, y);
-  return Boolean(topmost && root.contains(topmost));
+  let hits = 0;
+  for (const ratio of [0.3, 0.5, 0.7]) {
+    const y = Math.min(
+      window.innerHeight - 2,
+      Math.max(2, rect.top + rect.height * ratio)
+    );
+    const topmost = document.elementFromPoint(x, y);
+    if (topmost && container.contains(topmost)) hits += 1;
+  }
+  return hits >= 2;
 }
 
 function isTypingTarget(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
-  if (!el) return false;
+  if (!el || typeof el.tagName !== "string") return false;
   const tag = el.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
   if (el.isContentEditable) return true;
@@ -163,7 +179,15 @@ function isTypingTarget(target: EventTarget | null): boolean {
 export function useHomeSectionPaging(rootRef: RefObject<HTMLElement | null>): void {
   useEffect(() => {
     let frame: number | null = null;
-    let lockedUntil = 0;
+    let animating = false;
+    /** Direction of the page currently easing. */
+    let activeDir: 1 | -1 | 0 = 0;
+    /** Direction and depth of pages requested while one is already easing. */
+    let pendingDir: 1 | -1 | 0 = 0;
+    let pendingSteps = 0;
+    let animContainer: HTMLElement | null = null;
+    let animSign = 1;
+    let expectedTop = 0;
     let lastWheelAt = 0;
     let burstPaged = false;
 
@@ -175,64 +199,126 @@ export function useHomeSectionPaging(rootRef: RefObject<HTMLElement | null>): vo
         cancelAnimationFrame(frame);
         frame = null;
       }
+      animating = false;
     };
 
-    const animateTo = (metrics: Metrics, target: number, duration: number) => {
-      cancelAnimation();
+    let onSettled: () => void = () => {};
+
+    /** Starts an eased jump. Returns false when there was nowhere to go. */
+    const animateTo = (metrics: Metrics, target: number, duration: number): boolean => {
       const { container } = metrics;
       const start = container.scrollTop;
       const limit = Math.max(0, container.scrollHeight - container.clientHeight);
       const end = Math.min(limit, Math.max(0, target));
       const distance = end - start;
-      if (Math.abs(distance) < 1) {
-        lockedUntil = performance.now() + LOCK_MS;
-        return;
-      }
+      cancelAnimation();
+      if (Math.abs(distance) < 1) return false;
+
+      animContainer = container;
       if (reduceMotion()) {
         container.scrollTop = end;
-        lockedUntil = performance.now() + LOCK_MS;
-        return;
+        expectedTop = container.scrollTop;
+        onSettled();
+        return true;
       }
+
+      animating = true;
+      animSign = Math.sign(distance);
       const startedAt = performance.now();
-      lockedUntil = startedAt + duration + LOCK_MS;
       const step = (now: number) => {
         const t = Math.min(1, (now - startedAt) / duration);
         const eased = 1 - Math.pow(1 - t, 3);
         container.scrollTop = start + distance * eased;
+        expectedTop = container.scrollTop;
         if (t < 1) {
           frame = requestAnimationFrame(step);
         } else {
           frame = null;
-          lockedUntil = performance.now() + LOCK_MS;
+          animating = false;
+          onSettled();
         }
       };
       frame = requestAnimationFrame(step);
+      return true;
     };
 
     const durationFor = (from: number, to: number) => {
       const distance = Math.abs(to - from);
       return Math.round(
-        Math.min(MAX_PAGE_MS, Math.max(MIN_PAGE_MS, MIN_PAGE_MS + distance * 0.22))
+        Math.min(MAX_PAGE_MS, Math.max(MIN_PAGE_MS, MIN_PAGE_MS + distance * 0.2))
       );
     };
 
-    const page = (dir: 1 | -1) => {
+    const page = (dir: 1 | -1): boolean => {
       const root = currentRoot(rootRef);
-      if (!root) return;
+      if (!root) return false;
       const metrics = measure(root);
-      if (!metrics) return;
+      if (!metrics) return false;
       const sections = readSections(root, metrics.container);
-      if (!sections.length) return;
+      if (!sections.length) return false;
       const crossing = crossingSection(metrics, sections, dir);
+      let started: boolean;
       if (crossing && !fitsInBand(crossing, metrics)) {
         // Oversized shelf: move about a band and let the next gesture continue.
         const from = metrics.container.scrollTop;
-        animateTo(metrics, from + dir * metrics.band * 0.85, 320);
+        started = animateTo(metrics, from + dir * metrics.band * 0.85, 300);
+      } else {
+        const from = metrics.container.scrollTop;
+        const to = targetFor(metrics, crossing, dir);
+        started = animateTo(metrics, to, durationFor(from, to));
+      }
+      if (started && animating) activeDir = dir;
+      return started;
+    };
+
+    onSettled = () => {
+      activeDir = 0;
+      if (!pendingDir || pendingSteps < 1) return;
+      const dir = pendingDir;
+      pendingSteps -= 1;
+      if (pendingSteps < 1) pendingDir = 0;
+      if (!page(dir)) {
+        pendingDir = 0;
+        pendingSteps = 0;
+      }
+    };
+
+    const requestPage = (dir: 1 | -1) => {
+      if (!animating) {
+        page(dir);
         return;
       }
-      const from = metrics.container.scrollTop;
-      const to = targetFor(metrics, crossing, dir);
-      animateTo(metrics, to, durationFor(from, to));
+      // Reversing mid-flight means "I went too far": stop and go back now
+      // instead of finishing the page and then reversing.
+      if (activeDir && dir !== activeDir) {
+        pendingDir = 0;
+        pendingSteps = 0;
+        cancelAnimation();
+        activeDir = 0;
+        page(dir);
+        return;
+      }
+      if (dir !== pendingDir) {
+        pendingDir = dir;
+        pendingSteps = 1;
+      } else {
+        pendingSteps = Math.min(MAX_QUEUED_PAGES, pendingSteps + 1);
+      }
+    };
+
+    // A native scroll against the direction we are easing means the user took
+    // over (touch drag): stop writing scrollTop from under them. Drift in the
+    // same direction (e.g. Chrome's own smooth wheel animation) is harmless.
+    const onScroll = (event: Event) => {
+      if (!animating || !animContainer) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || target !== animContainer) return;
+      const drift = target.scrollTop - expectedTop;
+      if (drift * animSign < -3) {
+        pendingDir = 0;
+        pendingSteps = 0;
+        cancelAnimation();
+      }
     };
 
     const onWheel = (event: WheelEvent) => {
@@ -259,32 +345,29 @@ export function useHomeSectionPaging(rootRef: RefObject<HTMLElement | null>): vo
       const dir: 1 | -1 = delta > 0 ? 1 : -1;
       const now = performance.now();
 
-      // While a page animation is running, swallow input even over an
-      // oversized shelf so native scrolling cannot fight the animation.
-      if (now < lockedUntil) {
-        event.preventDefault();
-        lastWheelAt = now;
-        return;
-      }
-
-      const crossing = crossingSection(metrics, sections, dir);
-      if (crossing && !fitsInBand(crossing, metrics)) {
-        // Inside a shelf taller than the band: scroll it normally.
-        lastWheelAt = now;
-        return;
+      // Inside a shelf taller than the band native scrolling does the right
+      // thing, but only while no page animation is running.
+      if (!animating) {
+        const crossing = crossingSection(metrics, sections, dir);
+        if (crossing && !fitsInBand(crossing, metrics)) {
+          lastWheelAt = now;
+          return;
+        }
       }
 
       event.preventDefault();
 
-      // A trackpad emits a stream of small events; page once per gesture so
-      // momentum does not skip several shelves. Mouse notches page each time.
       const discrete = event.deltaMode !== 0 || Math.abs(delta) >= DISCRETE_DELTA;
-      if (now - lastWheelAt > QUIET_MS) burstPaged = false;
+      const fresh = now - lastWheelAt > QUIET_MS;
+      if (fresh) burstPaged = false;
       lastWheelAt = now;
-      if (!discrete && burstPaged) return;
-      burstPaged = true;
 
-      page(dir);
+      // Discrete notches are deliberate and always count. Trackpad/kinetic
+      // streams page once per gesture so momentum cannot skip several shelves.
+      if (discrete || !burstPaged) {
+        if (!discrete) burstPaged = true;
+        requestPage(dir);
+      }
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -299,10 +382,11 @@ export function useHomeSectionPaging(rootRef: RefObject<HTMLElement | null>): vo
             : 0;
       if (!dir) return;
       const root = currentRoot(rootRef);
-      if (!root || !homeIsVisible(root)) return;
+      if (!root) return;
+      const container = findScrollContainer(root);
+      if (!container || !feedIsVisible(container)) return;
       event.preventDefault();
-      if (performance.now() < lockedUntil) return;
-      page(dir);
+      requestPage(dir);
     };
 
     // Listen on the window so the handler keeps working when the loading
@@ -310,9 +394,13 @@ export function useHomeSectionPaging(rootRef: RefObject<HTMLElement | null>): vo
     // make the page scrollable after mount.
     window.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       window.removeEventListener("wheel", onWheel);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onScroll, true);
+      pendingDir = 0;
+      pendingSteps = 0;
       cancelAnimation();
     };
   }, [rootRef]);
