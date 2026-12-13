@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -50,6 +50,10 @@ export default function PlaylistDetailPage() {
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+
+  const rawTracks = detail?.tracks || [];
+  const hasMoreTracks = Boolean(detail && rawTracks.length < detail.track_count);
 
   const isOwnedPlaylist = Boolean(
     isYtmAuthed &&
@@ -131,6 +135,27 @@ export default function PlaylistDetailPage() {
     }
   };
 
+  const handleLoadMoreRef = useRef(handleLoadMore);
+  handleLoadMoreRef.current = handleLoadMore;
+
+  // Auto-load the remaining tracks when the sentinel near the end of the
+  // currently loaded list scrolls into view.
+  useEffect(() => {
+    if (!hasMoreTracks) return;
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void handleLoadMoreRef.current();
+        }
+      },
+      { rootMargin: "200px" }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMoreTracks]);
+
   if (loading) {
     return (
       <div className="space-y-6 pt-4">
@@ -153,7 +178,6 @@ export default function PlaylistDetailPage() {
     );
   }
 
-  const rawTracks = detail.tracks || [];
   const playableTracks: PlayerTrackItem[] = rawTracks.map((t) => ({
     video_id: t.video_id,
     title: t.title,
@@ -382,19 +406,7 @@ export default function PlaylistDetailPage() {
               />
             );
           })}
-          {rawTracks.length < detail.track_count && (
-            <div className="flex justify-center pt-4">
-              <button
-                type="button"
-                onClick={() => void handleLoadMore()}
-                disabled={loadingMore}
-                className="inline-flex items-center gap-2 rounded-full border border-white/15 px-4 py-2 text-xs font-medium text-white hover:bg-white/10 disabled:opacity-50"
-              >
-                {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                Load more
-              </button>
-            </div>
-          )}
+          {rawTracks.length < detail.track_count && <div ref={loadMoreSentinelRef} />}
         </div>
       )}
     </div>
