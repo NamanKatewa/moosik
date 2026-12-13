@@ -541,8 +541,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let attempts = 0;
 
-    const loadHomeState = () => {
-      getPlayerHome()
+    const loadHomeState = (forceRefresh = false) => {
+      getPlayerHome(forceRefresh ? { forceRefresh: true } : undefined)
         .then((home) => {
           if (cancelled) return;
           setIsYtmAuthed(home.is_authenticated);
@@ -552,12 +552,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           if (home.is_authenticated) {
             void syncLikedLibrary();
           }
+          // A cold start can answer before the YouTube Music library sync
+          // finishes; poll briefly instead of leaving the sidebar empty.
+          if (home.is_authenticated && (home.library_playlists || []).length === 0 && attempts < 3) {
+            attempts += 1;
+            retryTimer = setTimeout(() => loadHomeState(true), 3000);
+          }
         })
         .catch(() => {
           if (cancelled) return;
           if (attempts < 4) {
             attempts += 1;
-            retryTimer = setTimeout(loadHomeState, 2000);
+            retryTimer = setTimeout(() => loadHomeState(true), 2000);
           }
         });
     };
