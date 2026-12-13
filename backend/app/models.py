@@ -266,6 +266,7 @@ class YTMPlaylistDetail(BaseModel):
     description: Optional[str] = None
     privacy: str
     track_count: int
+    total_track_count: Optional[int] = None
     thumbnail_url: Optional[str] = None
     tracks: List[YTMTrackItem] = Field(default_factory=list)
 

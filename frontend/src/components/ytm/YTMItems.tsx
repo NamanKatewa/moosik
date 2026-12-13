@@ -36,6 +36,7 @@ export function YTMTrackRow({
       className={`group flex items-center justify-between gap-3 px-2.5 py-2 rounded-md transition-colors ${
         active ? "bg-[#212121]" : "hover:bg-white/[0.06]"
       }`}
+      style={{ contentVisibility: "auto", containIntrinsicSize: "0 60px" }}
     >
       <div className="flex items-center gap-3 min-w-0 flex-1">
         {typeof index === "number" && (

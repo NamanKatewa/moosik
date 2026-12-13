@@ -1928,7 +1928,8 @@ def get_browse_playlist(playlist_id: str, limit: int = 200) -> YTMPlaylistDetail
         title=raw.get("title") or "Playlist",
         description=raw.get("description"),
         privacy=raw.get("privacy", "PUBLIC"),
-        track_count=raw.get("trackCount") or len(tracks),
+        track_count=len(tracks),
+        total_track_count=raw.get("trackCount"),
         thumbnail_url=thumb_url,
         tracks=tracks,
     )

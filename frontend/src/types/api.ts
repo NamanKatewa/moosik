@@ -178,6 +178,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/runtime": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Runtime Info */
+        get: operations["read_runtime_info_api_settings_runtime_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/ai-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Ai Status */
+        get: operations["read_ai_status_api_settings_ai_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/ai-test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Ai Test */
+        post: operations["run_ai_test_api_settings_ai_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/backup/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Database Backup */
+        get: operations["export_database_backup_api_settings_backup_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/backup/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Database Backup */
+        post: operations["import_database_backup_api_settings_backup_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/ytm/status": {
         parameters: {
             query?: never;
@@ -240,6 +325,40 @@ export interface paths {
         put?: never;
         /** Setup Ytm Browser Headers */
         post: operations["setup_ytm_browser_headers_api_auth_ytm_browser_headers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/ytm/sync-browser": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sync Ytm Browser */
+        post: operations["sync_ytm_browser_api_auth_ytm_sync_browser_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/ytm/electron-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Setup Ytm Electron Session */
+        post: operations["setup_ytm_electron_session_api_auth_ytm_electron_session_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -341,7 +460,8 @@ export interface paths {
         /** List Library Playlists */
         get: operations["list_library_playlists_api_playlists_get"];
         put?: never;
-        post?: never;
+        /** Create Playlist */
+        post: operations["create_playlist_api_playlists_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -359,7 +479,27 @@ export interface paths {
         get: operations["get_playlist_detail_api_playlists__playlist_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Playlist */
+        delete: operations["delete_playlist_api_playlists__playlist_id__delete"];
+        options?: never;
+        head?: never;
+        /** Edit Playlist */
+        patch: operations["edit_playlist_api_playlists__playlist_id__patch"];
+        trace?: never;
+    };
+    "/api/playlists/{playlist_id}/tracks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Playlist Tracks */
+        post: operations["add_playlist_tracks_api_playlists__playlist_id__tracks_post"];
+        /** Remove Playlist Tracks */
+        delete: operations["remove_playlist_tracks_api_playlists__playlist_id__tracks_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -578,6 +718,483 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/wrapped": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Wrapped */
+        get: operations["read_wrapped_api_wrapped_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/wrapped/enrich": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enrich Wrapped */
+        post: operations["enrich_wrapped_api_wrapped_enrich_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/wrapped/ai": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generate Wrapped Ai */
+        post: operations["generate_wrapped_ai_api_wrapped_ai_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/wrapped/export-playlist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Export Wrapped Playlist */
+        post: operations["export_wrapped_playlist_api_wrapped_export_playlist_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/artwork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Player Artwork
+         * @description Serve resized music artwork via local RAM+disk cache to avoid repeated CDN round-trips.
+         */
+        get: operations["player_artwork_api_player_artwork_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/animated-artwork/{video_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Player Animated Artwork
+         * @description Fetch looping animated album artwork (Apple Music) or Spotify Canvas via artwork.boidu.dev.
+         */
+        get: operations["player_animated_artwork_api_player_animated_artwork__video_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/music-video/{video_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Player Music Video
+         * @description Resolve an official MUSIC_VIDEO_TYPE_OMV counterpart for a track, returning available=False when absent.
+         */
+        get: operations["player_music_video_api_player_music_video__video_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Player Home */
+        get: operations["player_home_api_player_home_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/explore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Player Explore */
+        get: operations["player_explore_api_player_explore_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/mood/{params}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Player Mood Playlists */
+        get: operations["player_mood_playlists_api_player_mood__params__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Player Search */
+        get: operations["player_search_api_player_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Player Resolve Track */
+        get: operations["player_resolve_track_api_player_resolve_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/watch/{video_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Player Watch */
+        get: operations["player_watch_api_player_watch__video_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/related/{video_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Player Related */
+        get: operations["player_related_api_player_related__video_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/lyrics/{video_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Player Lyrics */
+        get: operations["player_lyrics_api_player_lyrics__video_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/lyrics/translate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Player Lyrics Translate */
+        post: operations["player_lyrics_translate_api_player_lyrics_translate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/playlist/{playlist_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Player Playlist Detail */
+        get: operations["player_playlist_detail_api_player_playlist__playlist_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/album/{browse_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Player Album Detail */
+        get: operations["player_album_detail_api_player_album__browse_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/artist/{channel_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Player Artist Detail */
+        get: operations["player_artist_detail_api_player_artist__channel_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/liked": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Player Liked Songs */
+        get: operations["player_liked_songs_api_player_liked_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/rating/{video_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Player Track Rating */
+        get: operations["player_track_rating_api_player_rating__video_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/prefetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Player Prefetch */
+        post: operations["player_prefetch_api_player_prefetch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/stream/{video_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Player Stream Audio
+         * @description Stream audio bytes with HTTP Range support for instant seeking.
+         */
+        get: operations["player_stream_audio_api_player_stream__video_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/stream-status/{video_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Player Stream Status
+         * @description Report the last stream-extraction failure so the UI can show an actionable message.
+         */
+        get: operations["player_stream_status_api_player_stream_status__video_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/video/{video_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Player Stream Video
+         * @description Stream direct video bytes with HTTP Range support for custom <video> playback.
+         */
+        get: operations["player_stream_video_api_player_video__video_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/scrobble": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Player Scrobble */
+        post: operations["player_scrobble_api_player_scrobble_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/player/like": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Player Like Track */
+        post: operations["player_like_track_api_player_like_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/": {
         parameters: {
             query?: never;
@@ -587,6 +1204,23 @@ export interface paths {
         };
         /** Root */
         get: operations["root__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Health */
+        get: operations["health_health_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -608,6 +1242,11 @@ export interface components {
             /** Timezone */
             timezone: string;
         };
+        /** Body_import_database_backup_api_settings_backup_import_post */
+        Body_import_database_backup_api_settings_backup_import_post: {
+            /** File */
+            file: string;
+        };
         /** Body_upload_files_api_ingest_upload_post */
         Body_upload_files_api_ingest_upload_post: {
             /** Files */
@@ -617,6 +1256,14 @@ export interface components {
         BrowserHeadersRequest: {
             /** Headers Raw */
             headers_raw: string;
+        };
+        /** BrowserSyncRequest */
+        BrowserSyncRequest: {
+            /**
+             * Browser
+             * @default auto
+             */
+            browser: string;
         };
         /** CleanupExecutionRequest */
         CleanupExecutionRequest: {
@@ -749,6 +1396,32 @@ export interface components {
             /** Device Code */
             device_code: string;
         };
+        /** EditPlaylistRequest */
+        EditPlaylistRequest: {
+            /** Title */
+            title?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Privacy Status */
+            privacy_status?: string | null;
+        };
+        /** ElectronCookieItem */
+        ElectronCookieItem: {
+            /**
+             * Domain
+             * @default
+             */
+            domain: string;
+            /** Name */
+            name: string;
+            /** Value */
+            value: string;
+        };
+        /** ElectronSessionRequest */
+        ElectronSessionRequest: {
+            /** Cookies */
+            cookies: components["schemas"]["ElectronCookieItem"][];
+        };
         /** GenreSyncStatus */
         GenreSyncStatus: {
             /** Total Artists */
@@ -790,6 +1463,436 @@ export interface components {
             total_in_db: number;
             /** Message */
             message: string;
+        };
+        /** PlayerAlbumDetail */
+        PlayerAlbumDetail: {
+            /** Browse Id */
+            browse_id: string;
+            /** Title */
+            title: string;
+            /** Artist */
+            artist: string;
+            /** Artist Id */
+            artist_id?: string | null;
+            /** Year */
+            year?: string | null;
+            /** Duration */
+            duration?: string | null;
+            /** Artwork Url */
+            artwork_url?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Tracks */
+            tracks?: components["schemas"]["PlayerTrackItem"][];
+        };
+        /** PlayerAnimatedArtworkResponse */
+        PlayerAnimatedArtworkResponse: {
+            /** Video Id */
+            video_id: string;
+            /**
+             * Source
+             * @default none
+             */
+            source: string;
+            /**
+             * Aspect
+             * @default square
+             */
+            aspect: string;
+            /** Video Url */
+            video_url?: string | null;
+            /** Fallback Video Url */
+            fallback_video_url?: string | null;
+            /** Hls Url */
+            hls_url?: string | null;
+            /** Static Url */
+            static_url?: string | null;
+            /** Apple Video Url */
+            apple_video_url?: string | null;
+            /** Apple Fallback Url */
+            apple_fallback_url?: string | null;
+            /** Spotify Canvas Url */
+            spotify_canvas_url?: string | null;
+        };
+        /** PlayerArtistDetail */
+        PlayerArtistDetail: {
+            /** Channel Id */
+            channel_id: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description?: string | null;
+            /** Subscribers */
+            subscribers?: string | null;
+            /** Monthly Listeners */
+            monthly_listeners?: string | null;
+            /** Artwork Url */
+            artwork_url?: string | null;
+            /** Radio Id */
+            radio_id?: string | null;
+            /** Shuffle Id */
+            shuffle_id?: string | null;
+            /** Top Songs */
+            top_songs?: components["schemas"]["PlayerTrackItem"][];
+            /** Albums */
+            albums?: components["schemas"]["PlayerShelfItem"][];
+            /** Singles */
+            singles?: components["schemas"]["PlayerShelfItem"][];
+            /** Related */
+            related?: components["schemas"]["PlayerShelfItem"][];
+        };
+        /** PlayerArtistRef */
+        PlayerArtistRef: {
+            /** Name */
+            name: string;
+            /** Id */
+            id?: string | null;
+        };
+        /** PlayerExploreResponse */
+        PlayerExploreResponse: {
+            /** Top Songs */
+            top_songs?: components["schemas"]["PlayerTrackItem"][];
+            /** Top Videos */
+            top_videos?: components["schemas"]["PlayerTrackItem"][];
+            /** Top Artists */
+            top_artists?: components["schemas"]["PlayerShelfItem"][];
+            /** Moods */
+            moods?: components["schemas"]["PlayerMoodCategory"][];
+        };
+        /** PlayerHomeResponse */
+        PlayerHomeResponse: {
+            /**
+             * Is Authenticated
+             * @default false
+             */
+            is_authenticated: boolean;
+            /** Account Name */
+            account_name?: string | null;
+            /** Account Photo Url */
+            account_photo_url?: string | null;
+            /** Quick Picks */
+            quick_picks?: components["schemas"]["PlayerTrackItem"][];
+            /** Library Playlists */
+            library_playlists?: components["schemas"]["YTMPlaylistSummary"][];
+            /** Shelves */
+            shelves?: components["schemas"]["PlayerShelf"][];
+            /**
+             * Ytm Shelves Ready
+             * @default false
+             */
+            ytm_shelves_ready: boolean;
+        };
+        /** PlayerLikeRequest */
+        PlayerLikeRequest: {
+            /** Video Id */
+            video_id: string;
+            /**
+             * Rating
+             * @default LIKE
+             */
+            rating: string;
+        };
+        /** PlayerLyricsResponse */
+        PlayerLyricsResponse: {
+            /** Video Id */
+            video_id: string;
+            /** Lyrics */
+            lyrics?: string | null;
+            /** Synced Lines */
+            synced_lines?: {
+                [key: string]: unknown;
+            }[] | null;
+            /**
+             * Has Timestamps
+             * @default false
+             */
+            has_timestamps: boolean;
+            /**
+             * Has Word Sync
+             * @default false
+             */
+            has_word_sync: boolean;
+            /**
+             * Sync Type
+             * @default none
+             */
+            sync_type: string;
+            /** Source */
+            source?: string | null;
+            /** Source Key */
+            source_key?: string | null;
+            /** Source Url */
+            source_url?: string | null;
+            /** Language */
+            language?: string | null;
+            /** Songwriters */
+            songwriters?: string[];
+            /** Available Sources */
+            available_sources?: components["schemas"]["PlayerLyricsSourceOption"][];
+        };
+        /** PlayerLyricsSourceOption */
+        PlayerLyricsSourceOption: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /**
+             * Sync Type
+             * @default plain
+             */
+            sync_type: string;
+        };
+        /** PlayerLyricsTranslateRequest */
+        PlayerLyricsTranslateRequest: {
+            /** Lines */
+            lines?: string[];
+            /**
+             * Target Lang
+             * @default en
+             */
+            target_lang: string;
+            /**
+             * Romanize
+             * @default false
+             */
+            romanize: boolean;
+            /** Source Lang */
+            source_lang?: string | null;
+        };
+        /** PlayerLyricsTranslateResponse */
+        PlayerLyricsTranslateResponse: {
+            /** Target Lang */
+            target_lang: string;
+            /** Detected Source Lang */
+            detected_source_lang?: string | null;
+            /** Translations */
+            translations?: string[];
+            /** Romanizations */
+            romanizations?: string[];
+        };
+        /** PlayerMoodCategory */
+        PlayerMoodCategory: {
+            /** Category */
+            category: string;
+            /** Items */
+            items?: components["schemas"]["PlayerMoodItem"][];
+        };
+        /** PlayerMoodItem */
+        PlayerMoodItem: {
+            /** Title */
+            title: string;
+            /** Params */
+            params: string;
+        };
+        /** PlayerMusicVideoResponse */
+        PlayerMusicVideoResponse: {
+            /** Video Id */
+            video_id: string;
+            /**
+             * Available
+             * @default false
+             */
+            available: boolean;
+            /** Music Video Id */
+            music_video_id?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Artist */
+            artist?: string | null;
+            /** Duration Seconds */
+            duration_seconds?: number | null;
+        };
+        /** PlayerPrefetchRequest */
+        PlayerPrefetchRequest: {
+            /** Video Ids */
+            video_ids?: string[];
+            /** Video Video Ids */
+            video_video_ids?: string[];
+            /**
+             * Video Quality
+             * @default 720
+             */
+            video_quality: number;
+        };
+        /** PlayerRelatedResponse */
+        PlayerRelatedResponse: {
+            /** Video Id */
+            video_id: string;
+            /** Sections */
+            sections?: components["schemas"]["PlayerRelatedSection"][];
+        };
+        /** PlayerRelatedSection */
+        PlayerRelatedSection: {
+            /** Title */
+            title: string;
+            /**
+             * Kind
+             * @default items
+             */
+            kind: string;
+            /** Tracks */
+            tracks?: components["schemas"]["PlayerTrackItem"][];
+            /** Items */
+            items?: components["schemas"]["PlayerShelfItem"][];
+            /** Text */
+            text?: string | null;
+        };
+        /** PlayerScrobbleRequest */
+        PlayerScrobbleRequest: {
+            /** Video Id */
+            video_id: string;
+            /** Title */
+            title: string;
+            /** Artist */
+            artist: string;
+            /** Album */
+            album?: string | null;
+            /**
+             * Duration Ms
+             * @default 210000
+             */
+            duration_ms: number;
+            /**
+             * Played Ms
+             * @default 30000
+             */
+            played_ms: number;
+        };
+        /** PlayerScrobbleResponse */
+        PlayerScrobbleResponse: {
+            /** Logged */
+            logged: boolean;
+            /** Reason */
+            reason: string;
+        };
+        /** PlayerSearchResponse */
+        PlayerSearchResponse: {
+            /** Query */
+            query: string;
+            /** Filter */
+            filter: string;
+            /** Songs */
+            songs?: components["schemas"]["PlayerTrackItem"][];
+            /** Videos */
+            videos?: components["schemas"]["PlayerTrackItem"][];
+            /** Albums */
+            albums?: components["schemas"]["PlayerShelfItem"][];
+            /** Playlists */
+            playlists?: components["schemas"]["PlayerShelfItem"][];
+            /** Artists */
+            artists?: components["schemas"]["PlayerShelfItem"][];
+        };
+        /** PlayerShelf */
+        PlayerShelf: {
+            /** Title */
+            title: string;
+            /** Items */
+            items?: components["schemas"]["PlayerShelfItem"][];
+        };
+        /** PlayerShelfItem */
+        PlayerShelfItem: {
+            /** Item Type */
+            item_type: string;
+            /** Title */
+            title: string;
+            /**
+             * Subtitle
+             * @default
+             */
+            subtitle: string;
+            /** Video Id */
+            video_id?: string | null;
+            /** Playlist Id */
+            playlist_id?: string | null;
+            /** Browse Id */
+            browse_id?: string | null;
+            /** Artist Id */
+            artist_id?: string | null;
+            /** Artists */
+            artists?: components["schemas"]["PlayerArtistRef"][];
+            /** Artwork Url */
+            artwork_url?: string | null;
+            /** Duration Seconds */
+            duration_seconds?: number | null;
+            /** Duration Text */
+            duration_text?: string | null;
+        };
+        /** PlayerTrackItem */
+        PlayerTrackItem: {
+            /** Video Id */
+            video_id: string;
+            /** Title */
+            title: string;
+            /** Artist */
+            artist: string;
+            /** Artist Id */
+            artist_id?: string | null;
+            /** Artists */
+            artists?: components["schemas"]["PlayerArtistRef"][];
+            /** Album */
+            album?: string | null;
+            /** Album Id */
+            album_id?: string | null;
+            /** Duration Seconds */
+            duration_seconds?: number | null;
+            /** Duration Text */
+            duration_text?: string | null;
+            /** Artwork Url */
+            artwork_url?: string | null;
+            /**
+             * Is Explicit
+             * @default false
+             */
+            is_explicit: boolean;
+            /** Play Count */
+            play_count?: number | null;
+            /** Like Status */
+            like_status?: string | null;
+            /**
+             * Source
+             * @default ytm
+             */
+            source: string;
+        };
+        /** PlayerWatchResponse */
+        PlayerWatchResponse: {
+            /** Video Id */
+            video_id: string;
+            /** Tracks */
+            tracks?: components["schemas"]["PlayerTrackItem"][];
+            /** Lyrics Browse Id */
+            lyrics_browse_id?: string | null;
+        };
+        /** PlaylistActionResponse */
+        PlaylistActionResponse: {
+            /** Success */
+            success: boolean;
+            /** Playlist Id */
+            playlist_id: string;
+            /** Message */
+            message: string;
+        };
+        /** PlaylistTrackRemoveItem */
+        PlaylistTrackRemoveItem: {
+            /** Video Id */
+            video_id: string;
+            /** Set Video Id */
+            set_video_id: string;
+        };
+        /** PlaylistTracksAddRequest */
+        PlaylistTracksAddRequest: {
+            /** Video Ids */
+            video_ids?: string[];
+            /**
+             * Duplicates Ok
+             * @default false
+             */
+            duplicates_ok: boolean;
+        };
+        /** PlaylistTracksRemoveRequest */
+        PlaylistTracksRemoveRequest: {
+            /** Items */
+            items?: components["schemas"]["PlaylistTrackRemoveItem"][];
         };
         /** SettingItem */
         SettingItem: {
@@ -1074,6 +2177,487 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /** WrappedAIPersona */
+        WrappedAIPersona: {
+            /** Source */
+            source: string;
+            /** Sound Status Title */
+            sound_status_title: string;
+            /** Sound Status Tagline */
+            sound_status_tagline: string;
+            /** Sound Status Description */
+            sound_status_description: string;
+            /** Sound Status Proofs */
+            sound_status_proofs?: string[];
+            /** Listening Place Title */
+            listening_place_title: string;
+            /** Listening Place Scene */
+            listening_place_scene: string;
+            /** Listening Place Why */
+            listening_place_why: string;
+            /** Club Name */
+            club_name: string;
+            /** Club Role */
+            club_role: string;
+            /** Club Description */
+            club_description: string;
+            /** Year Headline */
+            year_headline: string;
+            /** Generated At */
+            generated_at?: string | null;
+        };
+        /** WrappedAlbumItem */
+        WrappedAlbumItem: {
+            /** Rank */
+            rank: number;
+            /** Album */
+            album: string;
+            /** Artist */
+            artist: string;
+            /** Play Count */
+            play_count: number;
+            /** Total Minutes */
+            total_minutes: number;
+            /** Spotify Plays */
+            spotify_plays: number;
+            /** Youtube Plays */
+            youtube_plays: number;
+            /** Release Year */
+            release_year?: number | null;
+            /** Artwork Url */
+            artwork_url?: string | null;
+        };
+        /** WrappedArtistCard */
+        WrappedArtistCard: {
+            /** Rank */
+            rank: number;
+            /** Artist */
+            artist: string;
+            /** Play Count */
+            play_count: number;
+            /** Total Minutes */
+            total_minutes: number;
+            /** Total Hours */
+            total_hours: number;
+            /** Spotify Plays */
+            spotify_plays: number;
+            /** Youtube Plays */
+            youtube_plays: number;
+            /** Active Days */
+            active_days: number;
+            /** Distinct Tracks */
+            distinct_tracks: number;
+            /** First Streamed At */
+            first_streamed_at?: string | null;
+            /** Signature Track */
+            signature_track?: string | null;
+            /**
+             * Signature Track Plays
+             * @default 0
+             */
+            signature_track_plays: number;
+            /**
+             * Listening Power
+             * @default 0
+             */
+            listening_power: number;
+            /** Genres */
+            genres?: string[];
+            /** Artwork Url */
+            artwork_url?: string | null;
+        };
+        /** WrappedArtistSprint */
+        WrappedArtistSprint: {
+            /** Artists */
+            artists?: string[];
+            /** Timeline */
+            timeline?: components["schemas"]["WrappedSprintMonthPoint"][];
+        };
+        /** WrappedEnrichResponse */
+        WrappedEnrichResponse: {
+            /** Year */
+            year: number;
+            /** Tracks Enriched */
+            tracks_enriched: number;
+            /** Genres Enriched */
+            genres_enriched: number;
+            /** Ai Generated */
+            ai_generated: boolean;
+            /** Message */
+            message: string;
+        };
+        /** WrappedEraBucket */
+        WrappedEraBucket: {
+            /** Decade */
+            decade: string;
+            /** Plays */
+            plays: number;
+            /** Percent */
+            percent: number;
+        };
+        /** WrappedExportRequest */
+        WrappedExportRequest: {
+            /** Year */
+            year: number;
+            /** Title */
+            title?: string | null;
+            /**
+             * Limit
+             * @default 25
+             */
+            limit: number;
+            /**
+             * Privacy Status
+             * @default PRIVATE
+             */
+            privacy_status: string;
+        };
+        /** WrappedExportResponse */
+        WrappedExportResponse: {
+            /** Success */
+            success: boolean;
+            /** Playlist Id */
+            playlist_id: string;
+            /** Title */
+            title: string;
+            /** Matched Count */
+            matched_count: number;
+            /** Total Requested */
+            total_requested: number;
+            /** Message */
+            message: string;
+        };
+        /** WrappedFreshness */
+        WrappedFreshness: {
+            /** Year */
+            year: number;
+            /** Total Streams */
+            total_streams: number;
+            /** Qualified Plays */
+            qualified_plays: number;
+            /** Total Minutes */
+            total_minutes: number;
+            /** Total Hours */
+            total_hours: number;
+            /** Unique Tracks */
+            unique_tracks: number;
+            /** Unique Artists */
+            unique_artists: number;
+            /** Spotify Plays */
+            spotify_plays: number;
+            /** Youtube Plays */
+            youtube_plays: number;
+            /** Spotify Hours */
+            spotify_hours: number;
+            /** Youtube Hours */
+            youtube_hours: number;
+            /** Earliest Play */
+            earliest_play?: string | null;
+            /** Latest Play */
+            latest_play?: string | null;
+            /**
+             * Missing Days To Reference
+             * @default 0
+             */
+            missing_days_to_reference: number;
+            /**
+             * Missing Days To Wrapped Cutoff
+             * @default 0
+             */
+            missing_days_to_wrapped_cutoff: number;
+            /**
+             * Reference Date Label
+             * @default
+             */
+            reference_date_label: string;
+            /**
+             * Is Partial Year
+             * @default false
+             */
+            is_partial_year: boolean;
+            /** Gap Note */
+            gap_note?: string | null;
+            /**
+             * Enriched Tracks Count
+             * @default 0
+             */
+            enriched_tracks_count: number;
+            /**
+             * Total Top Tracks Considered
+             * @default 0
+             */
+            total_top_tracks_considered: number;
+        };
+        /** WrappedGenreCard */
+        WrappedGenreCard: {
+            /** Rank */
+            rank: number;
+            /** Genre */
+            genre: string;
+            /** Play Count */
+            play_count: number;
+            /** Artist Count */
+            artist_count: number;
+            /** Share Percent */
+            share_percent: number;
+            /** Sample Artist */
+            sample_artist?: string | null;
+            /** Sample Track */
+            sample_track?: string | null;
+            /** Sample Preview Url */
+            sample_preview_url?: string | null;
+            /** Sample Artwork Url */
+            sample_artwork_url?: string | null;
+        };
+        /** WrappedIntroTrack */
+        WrappedIntroTrack: {
+            /** Track */
+            track: string;
+            /** Artist */
+            artist: string;
+            /** Album */
+            album?: string | null;
+            /** Platform */
+            platform: string;
+            /**
+             * Played At
+             * Format: date-time
+             */
+            played_at: string;
+            /** Artwork Url */
+            artwork_url?: string | null;
+            /** Preview Url */
+            preview_url?: string | null;
+            /** Release Year */
+            release_year?: number | null;
+        };
+        /** WrappedListeningAge */
+        WrappedListeningAge: {
+            /** Listening Age */
+            listening_age: number;
+            /** Weighted Release Year */
+            weighted_release_year: number;
+            /** Previous Year */
+            previous_year?: number | null;
+            /** Previous Year Age */
+            previous_year_age?: number | null;
+            /** Age Delta */
+            age_delta?: number | null;
+            /** Era Label */
+            era_label: string;
+            /** Sample Size Plays */
+            sample_size_plays: number;
+            /** Oldest Standout */
+            oldest_standout?: string | null;
+            /** Newest Standout */
+            newest_standout?: string | null;
+            /** Decades */
+            decades?: components["schemas"]["WrappedEraBucket"][];
+        };
+        /** WrappedQuizOption */
+        WrappedQuizOption: {
+            /** Track */
+            track: string;
+            /** Artist */
+            artist: string;
+            /** Artwork Url */
+            artwork_url?: string | null;
+            /** Preview Url */
+            preview_url?: string | null;
+            /** Play Count */
+            play_count: number;
+        };
+        /** WrappedReceiptArtist */
+        WrappedReceiptArtist: {
+            /** Rank */
+            rank: number;
+            /** Artist */
+            artist: string;
+            /** Play Count */
+            play_count: number;
+            /** Total Minutes */
+            total_minutes: number;
+        };
+        /** WrappedReceiptData */
+        WrappedReceiptData: {
+            /** Top Tracks */
+            top_tracks?: components["schemas"]["WrappedReceiptTrack"][];
+            /** Top Artists */
+            top_artists?: components["schemas"]["WrappedReceiptArtist"][];
+            /** Top Albums */
+            top_albums?: components["schemas"]["WrappedAlbumItem"][];
+            /** Monthly */
+            monthly?: components["schemas"]["WrappedReceiptMonth"][];
+        };
+        /** WrappedReceiptMonth */
+        WrappedReceiptMonth: {
+            /** Month */
+            month: string;
+            /** Plays */
+            plays: number;
+            /** Total Minutes */
+            total_minutes: number;
+            /** Top Artist */
+            top_artist?: string | null;
+            /** Top Track */
+            top_track?: string | null;
+        };
+        /** WrappedReceiptTrack */
+        WrappedReceiptTrack: {
+            /** Rank */
+            rank: number;
+            /** Track */
+            track: string;
+            /** Artist */
+            artist: string;
+            /** Play Count */
+            play_count: number;
+            /** Total Minutes */
+            total_minutes: number;
+            /** Platform Tag */
+            platform_tag: string;
+        };
+        /** WrappedResponse */
+        WrappedResponse: {
+            /** Year */
+            year: number;
+            /** Available Years */
+            available_years?: number[];
+            freshness: components["schemas"]["WrappedFreshness"];
+            intro_track?: components["schemas"]["WrappedIntroTrack"] | null;
+            top_song_quiz: components["schemas"]["WrappedTopSongQuiz"];
+            /** Top Songs Journey */
+            top_songs_journey?: components["schemas"]["WrappedSongJourneyItem"][];
+            /** Top Artists */
+            top_artists?: components["schemas"]["WrappedArtistCard"][];
+            artist_sprint: components["schemas"]["WrappedArtistSprint"];
+            /** Top Genres */
+            top_genres?: components["schemas"]["WrappedGenreCard"][];
+            /** Top Albums */
+            top_albums?: components["schemas"]["WrappedAlbumItem"][];
+            listening_age?: components["schemas"]["WrappedListeningAge"] | null;
+            ai_persona: components["schemas"]["WrappedAIPersona"];
+            /** Standout Days */
+            standout_days?: components["schemas"]["WrappedStandoutDay"][];
+            receipts: components["schemas"]["WrappedReceiptData"];
+            /** Time Machine */
+            time_machine?: components["schemas"]["WrappedTimeMachineYear"][];
+        };
+        /** WrappedSongJourneyItem */
+        WrappedSongJourneyItem: {
+            /** Rank */
+            rank: number;
+            /** Track */
+            track: string;
+            /** Artist */
+            artist: string;
+            /** Album */
+            album?: string | null;
+            /** Play Count */
+            play_count: number;
+            /** Total Minutes */
+            total_minutes: number;
+            /** Spotify Plays */
+            spotify_plays: number;
+            /** Youtube Plays */
+            youtube_plays: number;
+            /** First Discovered At */
+            first_discovered_at?: string | null;
+            /** Peak Month */
+            peak_month?: string | null;
+            /**
+             * Peak Month Plays
+             * @default 0
+             */
+            peak_month_plays: number;
+            /** Release Year */
+            release_year?: number | null;
+            /** Artwork Url */
+            artwork_url?: string | null;
+            /** Preview Url */
+            preview_url?: string | null;
+        };
+        /** WrappedSprintMonthPoint */
+        WrappedSprintMonthPoint: {
+            /** Month */
+            month: string;
+            /** Month Num */
+            month_num: number;
+            /** Ranks */
+            ranks?: {
+                [key: string]: number;
+            };
+            /** Cumulative Minutes */
+            cumulative_minutes?: {
+                [key: string]: number;
+            };
+            /** Monthly Plays */
+            monthly_plays?: {
+                [key: string]: number;
+            };
+        };
+        /** WrappedStandoutDay */
+        WrappedStandoutDay: {
+            /** Label */
+            label: string;
+            /** Date Str */
+            date_str: string;
+            /** Plays */
+            plays: number;
+            /** Minutes */
+            minutes: number;
+            /** Unique Tracks */
+            unique_tracks: number;
+            /** Top Track */
+            top_track: string;
+            /** Top Artist */
+            top_artist: string;
+            /** Detail */
+            detail: string;
+        };
+        /** WrappedTimeMachineYear */
+        WrappedTimeMachineYear: {
+            /** Year */
+            year: number;
+            /** Total Streams */
+            total_streams: number;
+            /** Qualified Plays */
+            qualified_plays: number;
+            /** Total Hours */
+            total_hours: number;
+            /** Spotify Plays */
+            spotify_plays: number;
+            /** Youtube Plays */
+            youtube_plays: number;
+            /** Top Artist */
+            top_artist?: string | null;
+            /** Top Track */
+            top_track?: string | null;
+            /** Top Genre */
+            top_genre?: string | null;
+            /**
+             * Is Partial
+             * @default false
+             */
+            is_partial: boolean;
+            /** Gap Note */
+            gap_note?: string | null;
+        };
+        /** WrappedTopSongQuiz */
+        WrappedTopSongQuiz: {
+            /** Options */
+            options?: components["schemas"]["WrappedQuizOption"][];
+            /**
+             * Winner Track
+             * @default
+             */
+            winner_track: string;
+            /**
+             * Winner Artist
+             * @default
+             */
+            winner_artist: string;
+        };
         /** YTMAuthStatus */
         YTMAuthStatus: {
             /** Is Authenticated */
@@ -1114,6 +2698,8 @@ export interface components {
             privacy: string;
             /** Track Count */
             track_count: number;
+            /** Total Track Count */
+            total_track_count?: number | null;
             /** Thumbnail Url */
             thumbnail_url?: string | null;
             /** Tracks */
@@ -1160,6 +2746,8 @@ export interface components {
              * @default true
              */
             is_available: boolean;
+            /** Like Status */
+            like_status?: string | null;
         };
     };
     responses: never;
@@ -1499,7 +3087,7 @@ export interface operations {
             };
         };
     };
-    get_ytm_status_api_auth_ytm_status_get: {
+    read_runtime_info_api_settings_runtime_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -1514,7 +3102,131 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    read_ai_status_api_settings_ai_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    run_ai_test_api_settings_ai_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    export_database_backup_api_settings_backup_export_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    import_database_backup_api_settings_backup_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_import_database_backup_api_settings_backup_import_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_ytm_status_api_auth_ytm_status_get: {
+        parameters: {
+            query?: {
+                refresh?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": components["schemas"]["YTMAuthStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -1595,6 +3307,72 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["BrowserHeadersRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sync_ytm_browser_api_auth_ytm_sync_browser_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowserSyncRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setup_ytm_electron_session_api_auth_ytm_electron_session_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ElectronSessionRequest"];
             };
         };
         responses: {
@@ -1760,6 +3538,39 @@ export interface operations {
             };
         };
     };
+    create_playlist_api_playlists_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePlaylistRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatePlaylistResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_playlist_detail_api_playlists__playlist_id__get: {
         parameters: {
             query?: never;
@@ -1778,6 +3589,142 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["YTMPlaylistDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_playlist_api_playlists__playlist_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                playlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaylistActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_playlist_api_playlists__playlist_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                playlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditPlaylistRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaylistActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_playlist_tracks_api_playlists__playlist_id__tracks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                playlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaylistTracksAddRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaylistActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_playlist_tracks_api_playlists__playlist_id__tracks_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                playlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaylistTracksRemoveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaylistActionResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2140,7 +4087,901 @@ export interface operations {
             };
         };
     };
+    read_wrapped_api_wrapped_get: {
+        parameters: {
+            query?: {
+                /** @description Target year, e.g. 2026 */
+                year?: number | null;
+                refresh?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WrappedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    enrich_wrapped_api_wrapped_enrich_post: {
+        parameters: {
+            query?: {
+                year?: number;
+                with_ai?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WrappedEnrichResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_wrapped_ai_api_wrapped_ai_post: {
+        parameters: {
+            query?: {
+                year?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WrappedAIPersona"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_wrapped_playlist_api_wrapped_export_playlist_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WrappedExportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WrappedExportResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_artwork_api_player_artwork_get: {
+        parameters: {
+            query: {
+                url: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_animated_artwork_api_player_animated_artwork__video_id__get: {
+        parameters: {
+            query: {
+                title: string;
+                artist: string;
+                album?: string | null;
+                duration?: number | null;
+            };
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayerAnimatedArtworkResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_music_video_api_player_music_video__video_id__get: {
+        parameters: {
+            query?: {
+                title?: string | null;
+                artist?: string | null;
+                duration?: number | null;
+            };
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayerMusicVideoResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_home_api_player_home_get: {
+        parameters: {
+            query?: {
+                fast?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayerHomeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_explore_api_player_explore_get: {
+        parameters: {
+            query?: {
+                country?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayerExploreResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_mood_playlists_api_player_mood__params__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                params: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayerShelfItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_search_api_player_search_get: {
+        parameters: {
+            query: {
+                q: string;
+                filter?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayerSearchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_resolve_track_api_player_resolve_get: {
+        parameters: {
+            query: {
+                artist: string;
+                track: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayerTrackItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_watch_api_player_watch__video_id__get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayerWatchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_related_api_player_related__video_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayerRelatedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_lyrics_api_player_lyrics__video_id__get: {
+        parameters: {
+            query?: {
+                browse_id?: string | null;
+                title?: string | null;
+                artist?: string | null;
+                duration?: number | null;
+                source?: string | null;
+            };
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayerLyricsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_lyrics_translate_api_player_lyrics_translate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlayerLyricsTranslateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayerLyricsTranslateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_playlist_detail_api_player_playlist__playlist_id__get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                playlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YTMPlaylistDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_album_detail_api_player_album__browse_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                browse_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayerAlbumDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_artist_detail_api_player_artist__channel_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayerArtistDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_liked_songs_api_player_liked_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayerTrackItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_track_rating_api_player_rating__video_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_prefetch_api_player_prefetch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlayerPrefetchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_stream_audio_api_player_stream__video_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_stream_status_api_player_stream_status__video_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_stream_video_api_player_video__video_id__get: {
+        parameters: {
+            query?: {
+                quality?: number;
+            };
+            header?: never;
+            path: {
+                video_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_scrobble_api_player_scrobble_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlayerScrobbleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayerScrobbleResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    player_like_track_api_player_like_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlayerLikeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     root__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    health_health_get: {
         parameters: {
             query?: never;
             header?: never;
