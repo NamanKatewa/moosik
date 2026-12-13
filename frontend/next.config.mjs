@@ -12,6 +12,12 @@ const nextConfig = {
   output: "standalone",
   outputFileTracingRoot: frontendRoot,
   turbopack: { root: frontendRoot },
+  experimental: {
+    // Next's rewrite proxy aborts upstream requests after 30s by default, which
+    // surfaces as "socket hang up"/ECONNRESET while the backend is still warming
+    // its YouTube Music caches. Give legitimately slow calls room to finish.
+    proxyTimeout: 120_000,
+  },
   async rewrites() {
     return [{ source: "/api/:path*", destination: `http://127.0.0.1:${process.env.MOOSIK_PORT || "8000"}/api/:path*` }];
   },

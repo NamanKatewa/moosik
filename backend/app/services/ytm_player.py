@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 import yt_dlp
-from sqlalchemy import case, desc, func
+from sqlalchemy import asc, case, desc, func
 from sqlalchemy.orm import Session
 from yt_dlp.cookies import extract_cookies_from_browser
 from ytmusicapi import YTMusic
@@ -274,6 +274,13 @@ _EXPLORE_CACHE: Optional[Tuple[float, str, PlayerExploreResponse]] = None
 _HOME_SHELVES_CACHE: Optional[Tuple[float, int, str, List[PlayerShelf]]] = None
 _HOME_WARM_IN_FLIGHT = False
 _QUICK_PICKS_POOL_CACHE: Dict[int, Tuple[float, List[Tuple[PlayerTrackItem, float]]]] = {}
+# Request-path builds are DB-only, but they still take a few hundred ms. Build once
+# and let concurrent requests share the result instead of hammering SQLite.
+_QUICK_PICKS_BUILD_LOCK = threading.Lock()
+_QUICK_PICKS_ENRICH_LOCK = threading.Lock()
+_QUICK_PICKS_ENRICH_IN_FLIGHT = False
+_LOCAL_SHELVES_CACHE: Optional[Tuple[float, List[PlayerShelf]]] = None
+_LOCAL_SHELVES_BUILD_LOCK = threading.Lock()
 _PLAYLIST_CACHE: "OrderedDict[Tuple[str, int, int], Tuple[float, YTMPlaylistDetail]]" = OrderedDict()
 _ALBUM_CACHE: "OrderedDict[str, Tuple[float, PlayerAlbumDetail]]" = OrderedDict()
 _ARTIST_CACHE: "OrderedDict[str, Tuple[float, PlayerArtistDetail]]" = OrderedDict()
@@ -469,11 +476,17 @@ def _normalize_shelf_item(raw: Dict[str, Any]) -> Optional[PlayerShelfItem]:
 
 
 def invalidate_quick_picks_cache() -> None:
+    global _LOCAL_SHELVES_CACHE
     with _FEED_LOCK:
         _QUICK_PICKS_POOL_CACHE.clear()
+        _LOCAL_SHELVES_CACHE = None
 
 
-def _build_quick_picks_pool(db: Session, pool_size: int = 96) -> List[Tuple[PlayerTrackItem, float]]:
+def _build_quick_picks_pool(
+    db: Session,
+    pool_size: int = 96,
+    pending_enrichment: Optional[List[Tuple[str, str]]] = None,
+) -> List[Tuple[PlayerTrackItem, float]]:
     now_dt = datetime.datetime.utcnow()
     recent_cutoff = now_dt - datetime.timedelta(days=60)
     recent_expr = func.sum(case((Stream.played_at >= recent_cutoff, 1), else_=0))
@@ -507,9 +520,9 @@ def _build_quick_picks_pool(db: Session, pool_size: int = 96) -> List[Tuple[Play
     pool: List[Tuple[PlayerTrackItem, float]] = []
     for track, artist, stream_vid, dur_ms, plays, recent_plays, last_played in rows:
         meta = meta_map.get(make_track_meta_key(artist, track))
-        vid = (meta.ytm_video_id if meta and meta.ytm_video_id else None)
-        if not vid:
-            vid = _resolve_song_id_for_history(track, artist, stream_vid)
+        # Keep the home request path DB-only. A resolved song id from metadata wins;
+        # otherwise reuse the id already recorded with the stream (no YTM search).
+        vid = (meta.ytm_video_id if meta and meta.ytm_video_id else None) or stream_vid
         if not vid or _looks_like_video_title(track):
             continue
         raw_artwork = meta.artwork_url if meta and meta.artwork_url else None
@@ -525,11 +538,9 @@ def _build_quick_picks_pool(db: Session, pool_size: int = 96) -> List[Tuple[Play
 
         weight = math.sqrt(total_plays) * (1.0 + recent_count * 0.45 + recency_boost)
         artist_refs = _load_track_artists_from_meta(meta)
-        if not artist_refs:
-            artist_refs = _resolve_song_artists_for_history(track, artist)
-            if artist_refs and any(a.get("id") for a in artist_refs):
-                _store_track_artists(db, artist, track, artist_refs)
-        artist_id = next((a.get("id") for a in artist_refs if a.get("id")), None) or _resolve_artist_browse_id(artist)
+        if not artist_refs and pending_enrichment is not None:
+            pending_enrichment.append((artist, track))
+        artist_id = next((a.get("id") for a in artist_refs if a.get("id")), None)
         artist_name = ", ".join([a.get("name") for a in artist_refs if a.get("name")]) or artist
         item = PlayerTrackItem(
             video_id=vid,
@@ -594,10 +605,20 @@ def get_quick_picks_from_db(db: Session, limit: int = 18) -> List[PlayerTrackIte
             pool = cached[1]
 
     if pool is None:
-        pool = _build_quick_picks_pool(db)
-        if pool:
+        with _QUICK_PICKS_BUILD_LOCK:
+            # Another request may have finished the build while we waited.
             with _FEED_LOCK:
-                _QUICK_PICKS_POOL_CACHE[pool_key] = (time.time(), pool)
+                cached = _QUICK_PICKS_POOL_CACHE.get(pool_key)
+                if cached and (time.time() - cached[0]) < QUICK_PICKS_CACHE_TTL_SECONDS:
+                    pool = cached[1]
+
+            if pool is None:
+                pending_enrichment: List[Tuple[str, str]] = []
+                pool = _build_quick_picks_pool(db, pending_enrichment=pending_enrichment)
+                if pool:
+                    with _FEED_LOCK:
+                        _QUICK_PICKS_POOL_CACHE[pool_key] = (time.time(), pool)
+                _schedule_quick_picks_enrichment(pending_enrichment)
 
     if not pool:
         return []
@@ -672,6 +693,54 @@ def _resolve_song_artists_for_history(title: str, artist: str) -> List[Dict[str,
     # Fallback: single artist name with resolved browse id.
     aid = _resolve_artist_browse_id(artist)
     return [{"name": artist, "id": aid}] if artist else []
+
+
+def _enrich_quick_picks_artists_sync(entries: List[Tuple[str, str]]) -> None:
+    """Resolve Quick Picks artist links in the background, then persist them.
+
+    Each lookup is a YouTube Music search and a cold library can need dozens, so
+    this never runs on the request path.
+    """
+    global _QUICK_PICKS_ENRICH_IN_FLIGHT
+    from app.database import SessionLocal
+
+    db = SessionLocal()
+    changed = False
+    try:
+        for artist, track in entries:
+            if not artist or not track:
+                continue
+            try:
+                refs = _resolve_song_artists_for_history(track, artist)
+                if refs and any(ref.get("id") for ref in refs):
+                    _store_track_artists(db, artist, track, refs)
+                    changed = True
+            except Exception as e:
+                logger.debug(f"Quick pick artist enrichment failed for '{track}': {e}")
+    finally:
+        db.close()
+        with _QUICK_PICKS_ENRICH_LOCK:
+            _QUICK_PICKS_ENRICH_IN_FLIGHT = False
+
+    if changed:
+        with _FEED_LOCK:
+            _QUICK_PICKS_POOL_CACHE.clear()
+
+
+def _schedule_quick_picks_enrichment(entries: List[Tuple[str, str]]) -> None:
+    global _QUICK_PICKS_ENRICH_IN_FLIGHT
+    unique = list(dict.fromkeys((artist, track) for artist, track in entries if artist and track))
+    if not unique:
+        return
+    with _QUICK_PICKS_ENRICH_LOCK:
+        if _QUICK_PICKS_ENRICH_IN_FLIGHT:
+            return
+        _QUICK_PICKS_ENRICH_IN_FLIGHT = True
+    try:
+        _YTM_EXECUTOR.submit(_enrich_quick_picks_artists_sync, unique)
+    except Exception:
+        with _QUICK_PICKS_ENRICH_LOCK:
+            _QUICK_PICKS_ENRICH_IN_FLIGHT = False
 
 
 def _load_track_artists_from_meta(meta: Optional[TrackMetadata]) -> List[Dict[str, Optional[str]]]:
@@ -761,7 +830,7 @@ def _db_song_items_from_rows(db: Session, rows, subtitle_fn=None, resolve_missin
     return items
 
 
-def _db_recent_song_items(db: Session, limit: int = 16) -> List[PlayerShelfItem]:
+def _db_recent_song_items(db: Session, limit: int = 16, resolve_missing: bool = True) -> List[PlayerShelfItem]:
     rows = (
         db.query(
             Stream.track_clean,
@@ -776,10 +845,10 @@ def _db_recent_song_items(db: Session, limit: int = 16) -> List[PlayerShelfItem]
         .limit(limit)
         .all()
     )
-    return _db_song_items_from_rows(db, rows, subtitle_fn=lambda r: r[1])
+    return _db_song_items_from_rows(db, rows, subtitle_fn=lambda r: r[1], resolve_missing=resolve_missing)
 
 
-def _db_forgotten_favorite_songs(db: Session, limit: int = 16) -> List[PlayerShelfItem]:
+def _db_forgotten_favorite_songs(db: Session, limit: int = 16, resolve_missing: bool = True) -> List[PlayerShelfItem]:
     now_dt = datetime.datetime.utcnow()
     stale_before = now_dt - datetime.timedelta(days=30)
     rows = (
@@ -799,7 +868,7 @@ def _db_forgotten_favorite_songs(db: Session, limit: int = 16) -> List[PlayerShe
         .limit(limit)
         .all()
     )
-    return _db_song_items_from_rows(db, rows, subtitle_fn=lambda r: f"{r[1]} • {int(r[4] or 0)} plays")
+    return _db_song_items_from_rows(db, rows, subtitle_fn=lambda r: f"{r[1]} • {int(r[4] or 0)} plays", resolve_missing=resolve_missing)
 
 
 def _db_top_artists(db: Session, limit: int = 12) -> List[Dict[str, Any]]:
@@ -827,6 +896,24 @@ def _fetch_home_shelves_sync(on_shelf=None) -> List[PlayerShelf]:
         db.close()
 
 
+def _get_local_shelves_cached(db: Session) -> List[PlayerShelf]:
+    """Return self-built (no network) shelves, building them at most once per TTL."""
+    global _LOCAL_SHELVES_CACHE
+    now = time.time()
+    with _FEED_LOCK:
+        if _LOCAL_SHELVES_CACHE and (now - _LOCAL_SHELVES_CACHE[0]) < FEED_CACHE_TTL_SECONDS:
+            return _LOCAL_SHELVES_CACHE[1]
+
+    with _LOCAL_SHELVES_BUILD_LOCK:
+        with _FEED_LOCK:
+            if _LOCAL_SHELVES_CACHE and (time.time() - _LOCAL_SHELVES_CACHE[0]) < FEED_CACHE_TTL_SECONDS:
+                return _LOCAL_SHELVES_CACHE[1]
+        shelves = _build_self_home_shelves_sync(db, include_ytm=False)
+        with _FEED_LOCK:
+            _LOCAL_SHELVES_CACHE = (time.time(), shelves)
+        return shelves
+
+
 def _build_self_home_shelves_sync(db: Session, include_ytm: bool = True, on_shelf=None) -> List[PlayerShelf]:
     shelves: List[PlayerShelf] = []
 
@@ -839,14 +926,14 @@ def _build_self_home_shelves_sync(db: Session, include_ytm: bool = True, on_shel
             on_shelf(list(shelves))
 
     try:
-        jump_back = _db_recent_song_items(db, limit=16)
+        jump_back = _db_recent_song_items(db, limit=16, resolve_missing=False)
         if jump_back:
             publish(PlayerShelf(title="Jump back in", items=jump_back))
     except Exception as e:
         logger.debug(f"Jump back in shelf failed: {e}")
 
     try:
-        forgotten = _db_forgotten_favorite_songs(db, limit=16)
+        forgotten = _db_forgotten_favorite_songs(db, limit=16, resolve_missing=False)
         if forgotten:
             publish(PlayerShelf(title="Forgotten favorites", items=forgotten))
     except Exception as e:
@@ -964,7 +1051,7 @@ def _build_self_home_shelves_sync(db: Session, include_ytm: bool = True, on_shel
             .limit(16)
             .all()
         )
-        items = _db_song_items_from_rows(db, rows, subtitle_fn=lambda r: f"{r[1]} • {int(r[4] or 0)} plays this week")
+        items = _db_song_items_from_rows(db, rows, subtitle_fn=lambda r: f"{r[1]} • {int(r[4] or 0)} plays this week", resolve_missing=False)
         if items:
             publish(PlayerShelf(title="On repeat this week", items=items), first=True)
     except Exception as e:
@@ -998,7 +1085,7 @@ def _build_self_home_shelves_sync(db: Session, include_ytm: bool = True, on_shel
             .limit(16)
             .all()
         )
-        items = _db_song_items_from_rows(db, rows, subtitle_fn=lambda r: r[1])
+        items = _db_song_items_from_rows(db, rows, subtitle_fn=lambda r: r[1], resolve_missing=False)
         if items:
             publish(PlayerShelf(title=label, items=items))
     except Exception as e:
@@ -1319,7 +1406,7 @@ def get_home_feed(db: Session, fast: bool = False) -> PlayerHomeResponse:
             _YTM_EXECUTOR.submit(warm_home_feed_sync)
         if cached_shelves is None:
             try:
-                cached_shelves = _build_self_home_shelves_sync(db, include_ytm=False)
+                cached_shelves = _get_local_shelves_cached(db)
             except Exception as e:
                 logger.debug(f"Fast local home shelves failed: {e}")
 
@@ -1349,23 +1436,25 @@ def get_home_feed(db: Session, fast: bool = False) -> PlayerHomeResponse:
         ):
             cached_shelves = _HOME_SHELVES_CACHE[3]
 
-    playlists_future = (
-        _YTM_EXECUTOR.submit(YTMService.get_library_playlists, 50)
-        if is_auth
-        else None
-    )
     library_playlists: List[YTMPlaylistSummary] = []
-    if playlists_future is not None:
-        try:
-            library_playlists = playlists_future.result()
-        except Exception as e:
-            logger.warning(f"Failed to fetch library playlists for home: {e}")
+    if is_auth:
+        cached_playlists = YTMService.get_cached_library_playlists(50)
+        if cached_playlists is not None:
+            library_playlists = cached_playlists
+        else:
+            # Never hold the home response hostage to a cold YouTube Music call.
+            # Wait briefly, then let the warm task and the frontend poll fill this in.
+            playlists_future = _YTM_EXECUTOR.submit(YTMService.get_library_playlists, 50)
+            try:
+                library_playlists = playlists_future.result(timeout=5.0)
+            except Exception as e:
+                logger.debug(f"Library playlists not ready for home yet: {e}")
 
     if cached_shelves is not None:
         shelves = cached_shelves
     else:
         try:
-            shelves = _build_self_home_shelves_sync(db, include_ytm=False)
+            shelves = _get_local_shelves_cached(db)
             _YTM_EXECUTOR.submit(warm_home_feed_sync)
         except Exception as e:
             logger.warning(f"Failed to build self home shelves: {e}")
