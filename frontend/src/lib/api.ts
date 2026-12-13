@@ -1180,7 +1180,7 @@ export async function getPlayerHome(
 
   if (fast && !forceRefresh) {
     const fastData = await fetchJson<PlayerHomeResponse>("/api/player/home?fast=1");
-    if (fastData.shelves.length > 0) {
+    if (fastData.shelves.length > 0 && fastData.ytm_shelves_ready !== false) {
       _homeCache = { ts: Date.now(), data: fastData };
     }
     return fastData;
@@ -1191,10 +1191,13 @@ export async function getPlayerHome(
   }
   _homePromise = fetchJson<PlayerHomeResponse>("/api/player/home")
     .then((data) => {
+      // Do not cache a warming response: it only has the DB-only shelves and
+      // would hide the YouTube Music shelves from every other caller.
       if (
-        data.shelves.length > 0 ||
-        data.quick_picks.length > 0 ||
-        data.library_playlists.length > 0
+        data.ytm_shelves_ready !== false &&
+        (data.shelves.length > 0 ||
+          data.quick_picks.length > 0 ||
+          data.library_playlists.length > 0)
       ) {
         _homeCache = { ts: Date.now(), data };
       }
