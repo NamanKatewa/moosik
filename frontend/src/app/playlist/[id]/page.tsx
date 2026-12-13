@@ -49,6 +49,7 @@ export default function PlaylistDetailPage() {
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const isOwnedPlaylist = Boolean(
     isYtmAuthed &&
@@ -112,6 +113,21 @@ export default function PlaylistDetailPage() {
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Failed to delete playlist.");
       setDeleting(false);
+    }
+  };
+
+  // Lazily fetch the remaining tracks: the initial load uses the default
+  // (small) limit, and this only asks for the full set when the user asks.
+  const handleLoadMore = async () => {
+    if (!detail || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const res = await getBrowsePlaylist(playlistId, 2000);
+      setDetail(res);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to load more tracks.");
+    } finally {
+      setLoadingMore(false);
     }
   };
 
@@ -366,6 +382,19 @@ export default function PlaylistDetailPage() {
               />
             );
           })}
+          {rawTracks.length < detail.track_count && (
+            <div className="flex justify-center pt-4">
+              <button
+                type="button"
+                onClick={() => void handleLoadMore()}
+                disabled={loadingMore}
+                className="inline-flex items-center gap-2 rounded-full border border-white/15 px-4 py-2 text-xs font-medium text-white hover:bg-white/10 disabled:opacity-50"
+              >
+                {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Load more
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

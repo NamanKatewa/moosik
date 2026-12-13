@@ -1369,13 +1369,13 @@ export async function translatePlayerLyrics(payload: {
   });
 }
 
-export async function getBrowsePlaylist(playlistId: string): Promise<YTMPlaylistDetail> {
+export async function getBrowsePlaylist(playlistId: string, limit: number = 200): Promise<YTMPlaylistDetail> {
   return cachedGet(
     _browsePlaylistCache,
-    `playlist:${playlistId}`,
+    `playlist:${playlistId}:${limit}`,
     120_000,
     32,
-    () => fetchJson<YTMPlaylistDetail>(`/api/player/playlist/${encodeURIComponent(playlistId)}`)
+    () => fetchJson<YTMPlaylistDetail>(`/api/player/playlist/${encodeURIComponent(playlistId)}?limit=${limit}`)
   );
 }
 
@@ -1463,6 +1463,8 @@ export async function ratePlayerTrack(
     body: JSON.stringify({ video_id: videoId, rating }),
   });
   _likedSongsCache.clear();
-  _browsePlaylistCache.delete("playlist:LM");
+  for (const key of Array.from(_browsePlaylistCache.keys())) {
+    if (key.startsWith("playlist:LM:")) _browsePlaylistCache.delete(key);
+  }
 }
 
