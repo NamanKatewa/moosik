@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Music2, Play, RotateCw } from "lucide-react";
 import { getArtworkSrc, getPlayerHome, PlayerHomeResponse } from "@/lib/api";
 import { usePlayer } from "@/components/player/PlayerContext";
 import { YTMShelfCard } from "@/components/ytm/YTMItems";
+import { useHomeSectionPaging } from "@/components/home/useHomeSectionPaging";
 
 function hasHomeContent(res: PlayerHomeResponse | null | undefined): boolean {
   if (!res) return false;
@@ -23,6 +24,8 @@ export default function HomePage() {
   const [loadError, setLoadError] = useState(false);
   const [refreshingPicks, setRefreshingPicks] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useHomeSectionPaging(rootRef);
 
   useEffect(() => {
     let cancelled = false;
@@ -144,7 +147,7 @@ export default function HomePage() {
 
   if (loading) {
     return (
-      <div className="space-y-8 pt-2">
+      <div ref={rootRef} className="space-y-8 pt-2">
         <div className="flex gap-2">
           {[1, 2, 3, 4, 5].map((i) => (
             <div key={i} className="h-8 w-20 rounded-lg bg-[#1A1A1A] animate-pulse" />
@@ -169,7 +172,7 @@ export default function HomePage() {
 
 
   return (
-    <div className="space-y-12 text-[15px]">
+    <div ref={rootRef} className="space-y-12 text-[15px]">
       {!hasHomeContent(data) && (
         <div className="rounded-xl bg-[#0F0F0F] border border-white/10 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
@@ -198,7 +201,7 @@ export default function HomePage() {
 
       {/* Quick Picks (from local moosik listening history) */}
       {data && data.quick_picks.length > 0 && (
-        <section className="space-y-4">
+        <section data-home-shelf className="space-y-4">
           <div className="flex items-center justify-between gap-4">
             <h1 className="text-3xl font-bold tracking-tight text-white">
               Quick picks
@@ -304,7 +307,7 @@ export default function HomePage() {
 
       {/* YouTube Music Home Shelves */}
       {data?.shelves.map((shelf) => (
-        <section key={shelf.title} className="space-y-4">
+        <section key={shelf.title} data-home-shelf className="space-y-4">
           <h2 className="text-2xl font-bold tracking-tight text-white">
             {shelf.title}
           </h2>
