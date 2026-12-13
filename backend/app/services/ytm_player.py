@@ -945,6 +945,65 @@ def _build_self_home_shelves_sync(db: Session, include_ytm: bool = True, on_shel
     except Exception as e:
         logger.debug(f"Top artists query failed: {e}")
 
+    # On repeat this week (last 7 days)
+    try:
+        now_dt = datetime.datetime.utcnow()
+        week_cutoff = now_dt - datetime.timedelta(days=7)
+        rows = (
+            db.query(
+                Stream.track_clean,
+                Stream.artist_clean,
+                func.max(Stream.video_id).label("vid"),
+                func.max(Stream.duration_ms).label("dur_ms"),
+                func.count(Stream.id).label("plays"),
+            )
+            .filter(Stream.is_qualified_play == True, Stream.video_id.isnot(None), Stream.played_at >= week_cutoff)
+            .group_by(Stream.artist_clean, Stream.track_clean)
+            .order_by(desc(func.count(Stream.id)), desc(func.max(Stream.played_at)))
+            .limit(16)
+            .all()
+        )
+        items = _db_song_items_from_rows(db, rows, subtitle_fn=lambda r: f"{r[1]} • {int(r[4] or 0)} plays this week", resolve_missing=False)
+        if items:
+            publish(PlayerShelf(title="On repeat this week", items=items), first=True)
+    except Exception as e:
+        logger.debug(f"On repeat shelf failed: {e}")
+
+    # Time-of-day vibe from your own history
+    try:
+        hour = datetime.datetime.utcnow().hour
+        if 5 <= hour < 12:
+            label, h1, h2 = "Your morning vibe", 5, 12
+        elif 12 <= hour < 18:
+            label, h1, h2 = "Your afternoon vibe", 12, 18
+        elif 18 <= hour < 23:
+            label, h1, h2 = "Your evening vibe", 18, 23
+        else:
+            label, h1, h2 = "Your late night vibe", 23, 5
+        if h1 < h2:
+            hour_filter = (func.strftime('%H', Stream.played_at) >= str(h1).zfill(2)) & (func.strftime('%H', Stream.played_at) < str(h2).zfill(2))
+        else:
+            hour_filter = (func.strftime('%H', Stream.played_at) >= str(h1).zfill(2)) | (func.strftime('%H', Stream.played_at) < str(h2).zfill(2))
+        rows = (
+            db.query(
+                Stream.track_clean, Stream.artist_clean,
+                func.max(Stream.video_id).label("vid"), func.max(Stream.duration_ms).label("dur_ms"),
+                func.count(Stream.id).label("plays"),
+            )
+            .filter(Stream.is_qualified_play == True, Stream.video_id.isnot(None))
+            .filter(hour_filter)
+            .group_by(Stream.artist_clean, Stream.track_clean)
+            .order_by(desc(func.count(Stream.id)), desc(func.max(Stream.played_at)))
+            .limit(16)
+            .all()
+        )
+        items = _db_song_items_from_rows(db, rows, subtitle_fn=lambda r: r[1], resolve_missing=False)
+        if items:
+            publish(PlayerShelf(title=label, items=items))
+    except Exception as e:
+        logger.debug(f"Time-of-day shelf failed: {e}")
+
+    # Everything past here needs YouTube Music; the DB-only build stops now.
     if not include_ytm:
         return shelves
 
@@ -1032,64 +1091,6 @@ def _build_self_home_shelves_sync(db: Session, include_ytm: bool = True, on_shel
             publish(PlayerShelf(title="More from your top artists", items=song_items))
     except Exception as e:
         logger.debug(f"Top artist songs shelf failed: {e}")
-
-    # On repeat this week (last 7 days)
-    try:
-        now_dt = datetime.datetime.utcnow()
-        week_cutoff = now_dt - datetime.timedelta(days=7)
-        rows = (
-            db.query(
-                Stream.track_clean,
-                Stream.artist_clean,
-                func.max(Stream.video_id).label("vid"),
-                func.max(Stream.duration_ms).label("dur_ms"),
-                func.count(Stream.id).label("plays"),
-            )
-            .filter(Stream.is_qualified_play == True, Stream.video_id.isnot(None), Stream.played_at >= week_cutoff)
-            .group_by(Stream.artist_clean, Stream.track_clean)
-            .order_by(desc(func.count(Stream.id)), desc(func.max(Stream.played_at)))
-            .limit(16)
-            .all()
-        )
-        items = _db_song_items_from_rows(db, rows, subtitle_fn=lambda r: f"{r[1]} • {int(r[4] or 0)} plays this week", resolve_missing=False)
-        if items:
-            publish(PlayerShelf(title="On repeat this week", items=items), first=True)
-    except Exception as e:
-        logger.debug(f"On repeat shelf failed: {e}")
-
-    # Time-of-day vibe from your own history
-    try:
-        hour = datetime.datetime.utcnow().hour
-        if 5 <= hour < 12:
-            label, h1, h2 = "Your morning vibe", 5, 12
-        elif 12 <= hour < 18:
-            label, h1, h2 = "Your afternoon vibe", 12, 18
-        elif 18 <= hour < 23:
-            label, h1, h2 = "Your evening vibe", 18, 23
-        else:
-            label, h1, h2 = "Your late night vibe", 23, 5
-        if h1 < h2:
-            hour_filter = (func.strftime('%H', Stream.played_at) >= str(h1).zfill(2)) & (func.strftime('%H', Stream.played_at) < str(h2).zfill(2))
-        else:
-            hour_filter = (func.strftime('%H', Stream.played_at) >= str(h1).zfill(2)) | (func.strftime('%H', Stream.played_at) < str(h2).zfill(2))
-        rows = (
-            db.query(
-                Stream.track_clean, Stream.artist_clean,
-                func.max(Stream.video_id).label("vid"), func.max(Stream.duration_ms).label("dur_ms"),
-                func.count(Stream.id).label("plays"),
-            )
-            .filter(Stream.is_qualified_play == True, Stream.video_id.isnot(None))
-            .filter(hour_filter)
-            .group_by(Stream.artist_clean, Stream.track_clean)
-            .order_by(desc(func.count(Stream.id)), desc(func.max(Stream.played_at)))
-            .limit(16)
-            .all()
-        )
-        items = _db_song_items_from_rows(db, rows, subtitle_fn=lambda r: r[1], resolve_missing=False)
-        if items:
-            publish(PlayerShelf(title=label, items=items))
-    except Exception as e:
-        logger.debug(f"Time-of-day shelf failed: {e}")
 
     # Your top artists (artist cards)
     try:
@@ -1366,7 +1367,6 @@ def warm_home_feed_sync() -> None:
 
 
 def get_home_feed(db: Session, fast: bool = False) -> PlayerHomeResponse:
-    global _HOME_SHELVES_CACHE
     quick_picks = get_quick_picks_from_db(db, limit=16)
 
     if fast:
@@ -1453,15 +1453,16 @@ def get_home_feed(db: Session, fast: bool = False) -> PlayerHomeResponse:
     if cached_shelves is not None:
         shelves = cached_shelves
     else:
+        # Return the DB-only shelves immediately and let warm_home_feed_sync fill
+        # the cache with the full list. Writing these partial shelves to
+        # _HOME_SHELVES_CACHE would make the warm task think the feed is already
+        # complete and skip the YouTube Music shelves for the whole TTL.
         try:
             shelves = _get_local_shelves_cached(db)
             _YTM_EXECUTOR.submit(warm_home_feed_sync)
         except Exception as e:
             logger.warning(f"Failed to build self home shelves: {e}")
             shelves = []
-        if shelves:
-            with _FEED_LOCK:
-                _HOME_SHELVES_CACHE = (time.time(), gen, auth_tag, shelves)
 
     return PlayerHomeResponse(
         is_authenticated=is_auth,

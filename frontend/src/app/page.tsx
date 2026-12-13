@@ -113,8 +113,28 @@ export default function HomePage() {
     setRefreshingPicks(true);
     try {
       const fresh = await getPlayerHome({ forceRefresh: true });
-      setData(fresh);
+      // A cold backend answers with DB-only shelves while it warms the YouTube
+      // Music ones in the background. Never let that partial feed wipe what is
+      // already on screen, and start polling again so the full shelves land.
+      setData((prev) =>
+        prev
+          ? {
+              ...fresh,
+              quick_picks: fresh.quick_picks.length ? fresh.quick_picks : prev.quick_picks,
+              library_playlists: fresh.library_playlists.length
+                ? fresh.library_playlists
+                : prev.library_playlists,
+              shelves:
+                fresh.shelves.length >= prev.shelves.length
+                  ? fresh.shelves
+                  : prev.shelves,
+            }
+          : fresh
+      );
       setLoadError(false);
+      if (!fresh.ytm_shelves_ready) {
+        setRetryNonce((n) => n + 1);
+      }
     } catch {
       // Ignore transient refresh failure
     } finally {
