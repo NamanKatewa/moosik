@@ -51,10 +51,18 @@ export default function PlaylistDetailPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const fullLoadAttemptedRef = useRef<string | null>(null);
 
   const rawTracks = detail?.tracks || [];
-  const hasMoreTracks = Boolean(
-    detail && rawTracks.length < (detail.total_track_count ?? detail.track_count)
+  const knownTotal = detail?.total_track_count ?? detail?.track_count ?? 0;
+  const hasMoreTracks = Boolean(detail && rawTracks.length < knownTotal);
+  // Old/stale backend responses may omit total_track_count and set track_count
+  // to the loaded page size. If we got a full page, try one full fetch.
+  const maybeHasMore = Boolean(
+    detail &&
+      !detail.total_track_count &&
+      rawTracks.length >= 200 &&
+      rawTracks.length === detail.track_count
   );
   const [visibleCount, setVisibleCount] = useState(200);
 
@@ -132,11 +140,15 @@ export default function PlaylistDetailPage() {
   // user scrolls near the end of the currently loaded tracks.
   const handleLoadMore = async () => {
     if (!detail || loadingMore) return;
+    const loadedCountNow = detail.tracks?.length ?? 0;
     const targetCount = detail.total_track_count ?? detail.track_count;
-    if ((detail.tracks?.length ?? 0) >= targetCount) return;
+    if (loadedCountNow >= targetCount && !maybeHasMore) return;
+    if (maybeHasMore && fullLoadAttemptedRef.current === playlistId) return;
+    const requestLimit = detail.total_track_count ?? Math.max(targetCount, 8000);
+    if (maybeHasMore) fullLoadAttemptedRef.current = playlistId;
     setLoadingMore(true);
     try {
-      const res = await getBrowsePlaylist(playlistId, targetCount);
+      const res = await getBrowsePlaylist(playlistId, requestLimit);
       const loadedCount = res.tracks?.length ?? 0;
       setDetail({
         ...res,
@@ -146,6 +158,7 @@ export default function PlaylistDetailPage() {
         total_track_count: loadedCount,
       });
     } catch (err) {
+      if (maybeHasMore) fullLoadAttemptedRef.current = null;
       setActionError(err instanceof Error ? err.message : "Failed to load more tracks.");
     } finally {
       setLoadingMore(false);
@@ -158,14 +171,16 @@ export default function PlaylistDetailPage() {
   // Auto-load more data from the server, or reveal more already-loaded rows,
   // when the user scrolls near the end of the rendered list.
   const canRevealMore = visibleCount < rawTracks.length;
+  const shouldAutoLoadMore =
+    hasMoreTracks || (maybeHasMore && fullLoadAttemptedRef.current !== playlistId);
   useEffect(() => {
-    if (!hasMoreTracks && !canRevealMore) return;
+    if (!shouldAutoLoadMore && !canRevealMore) return;
     const sentinel = loadMoreSentinelRef.current;
     if (!sentinel) return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (!entries.some((entry) => entry.isIntersecting)) return;
-        if (hasMoreTracks) {
+        if (shouldAutoLoadMore) {
           void handleLoadMoreRef.current();
         } else {
           setVisibleCount((c) => Math.min(c + 200, rawTracks.length));
@@ -175,7 +190,7 @@ export default function PlaylistDetailPage() {
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [hasMoreTracks, canRevealMore, rawTracks.length]);
+  }, [shouldAutoLoadMore, canRevealMore, rawTracks.length]);
 
   if (loading) {
     return (
@@ -246,7 +261,7 @@ export default function PlaylistDetailPage() {
           )}
           <p className="text-xs text-[#AAAAAA] tabular-nums">
             Playlist
-            {!hasMoreTracks ? ` · ${playableTracks.length} songs` : ""}
+            {!hasMoreTracks && !maybeHasMore ? ` · ${playableTracks.length} songs` : ""}
             {detail.privacy ? ` · ${detail.privacy.toLowerCase()}` : ""}
           </p>
 
@@ -429,7 +444,7 @@ export default function PlaylistDetailPage() {
               />
             );
           })}
-          {(hasMoreTracks || canRevealMore) && (
+          {(shouldAutoLoadMore || canRevealMore) && (
             <div ref={loadMoreSentinelRef} className="py-3 text-center text-xs text-[#717171]">
               {loadingMore ? "Loading more songs…" : ""}
             </div>
