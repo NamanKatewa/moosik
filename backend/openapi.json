@@ -489,7 +489,7 @@
             "required": false,
             "schema": {
               "type": "string",
-              "default": "Asia/Kolkata",
+              "default": "local",
               "title": "Tz"
             }
           }
@@ -704,6 +704,121 @@
         }
       }
     },
+    "/api/settings/runtime": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Read Runtime Info",
+        "operationId": "read_runtime_info_api_settings_runtime_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/ai-status": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Read Ai Status",
+        "operationId": "read_ai_status_api_settings_ai_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/ai-test": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Run Ai Test",
+        "operationId": "run_ai_test_api_settings_ai_test_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/backup/export": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Export Database Backup",
+        "operationId": "export_database_backup_api_settings_backup_export_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/backup/import": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Import Database Backup",
+        "operationId": "import_database_backup_api_settings_backup_import_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_import_database_backup_api_settings_backup_import_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/ytm/status": {
       "get": {
         "tags": [
@@ -711,6 +826,18 @@
         ],
         "summary": "Get Ytm Status",
         "operationId": "get_ytm_status_api_auth_ytm_status_get",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Refresh"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -718,6 +845,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/YTMAuthStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -817,6 +954,84 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/BrowserHeadersRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/ytm/sync-browser": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Sync Ytm Browser",
+        "operationId": "sync_ytm_browser_api_auth_ytm_sync_browser_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrowserSyncRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/ytm/electron-session": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Setup Ytm Electron Session",
+        "operationId": "setup_ytm_electron_session_api_auth_ytm_electron_session_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ElectronSessionRequest"
               }
             }
           },
@@ -1007,9 +1222,138 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "playlists"
+        ],
+        "summary": "Create Playlist",
+        "operationId": "create_playlist_api_playlists_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePlaylistRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatePlaylistResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/playlists/{playlist_id}": {
+      "patch": {
+        "tags": [
+          "playlists"
+        ],
+        "summary": "Edit Playlist",
+        "operationId": "edit_playlist_api_playlists__playlist_id__patch",
+        "parameters": [
+          {
+            "name": "playlist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Playlist Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditPlaylistRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistActionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "playlists"
+        ],
+        "summary": "Delete Playlist",
+        "operationId": "delete_playlist_api_playlists__playlist_id__delete",
+        "parameters": [
+          {
+            "name": "playlist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Playlist Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistActionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "get": {
         "tags": [
           "playlists"
@@ -1034,6 +1378,108 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/YTMPlaylistDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/playlists/{playlist_id}/tracks": {
+      "post": {
+        "tags": [
+          "playlists"
+        ],
+        "summary": "Add Playlist Tracks",
+        "operationId": "add_playlist_tracks_api_playlists__playlist_id__tracks_post",
+        "parameters": [
+          {
+            "name": "playlist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Playlist Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaylistTracksAddRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistActionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "playlists"
+        ],
+        "summary": "Remove Playlist Tracks",
+        "operationId": "remove_playlist_tracks_api_playlists__playlist_id__tracks_delete",
+        "parameters": [
+          {
+            "name": "playlist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Playlist Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaylistTracksRemoveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistActionResponse"
                 }
               }
             }
@@ -1495,10 +1941,1442 @@
         }
       }
     },
+    "/api/wrapped": {
+      "get": {
+        "tags": [
+          "wrapped"
+        ],
+        "summary": "Read Wrapped",
+        "operationId": "read_wrapped_api_wrapped_get",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Target year, e.g. 2026",
+              "title": "Year"
+            },
+            "description": "Target year, e.g. 2026"
+          },
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Refresh"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrappedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/wrapped/enrich": {
+      "post": {
+        "tags": [
+          "wrapped"
+        ],
+        "summary": "Enrich Wrapped",
+        "operationId": "enrich_wrapped_api_wrapped_enrich_post",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 2026,
+              "title": "Year"
+            }
+          },
+          {
+            "name": "with_ai",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "With Ai"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrappedEnrichResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/wrapped/ai": {
+      "post": {
+        "tags": [
+          "wrapped"
+        ],
+        "summary": "Generate Wrapped Ai",
+        "operationId": "generate_wrapped_ai_api_wrapped_ai_post",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 2026,
+              "title": "Year"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrappedAIPersona"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/wrapped/export-playlist": {
+      "post": {
+        "tags": [
+          "wrapped"
+        ],
+        "summary": "Export Wrapped Playlist",
+        "operationId": "export_wrapped_playlist_api_wrapped_export_playlist_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WrappedExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrappedExportResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/artwork": {
+      "get": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Artwork",
+        "description": "Serve resized music artwork via local RAM+disk cache to avoid repeated CDN round-trips.",
+        "operationId": "player_artwork_api_player_artwork_get",
+        "parameters": [
+          {
+            "name": "url",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "title": "Url"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/animated-artwork/{video_id}": {
+      "get": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Animated Artwork",
+        "description": "Fetch looping animated album artwork (Apple Music) or Spotify Canvas via artwork.boidu.dev.",
+        "operationId": "player_animated_artwork_api_player_animated_artwork__video_id__get",
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Video Id"
+            }
+          },
+          {
+            "name": "title",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Title"
+            }
+          },
+          {
+            "name": "artist",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Artist"
+            }
+          },
+          {
+            "name": "album",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Album"
+            }
+          },
+          {
+            "name": "duration",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Duration"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayerAnimatedArtworkResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/music-video/{video_id}": {
+      "get": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Music Video",
+        "description": "Resolve an official MUSIC_VIDEO_TYPE_OMV counterpart for a track, returning available=False when absent.",
+        "operationId": "player_music_video_api_player_music_video__video_id__get",
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Video Id"
+            }
+          },
+          {
+            "name": "title",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Title"
+            }
+          },
+          {
+            "name": "artist",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Artist"
+            }
+          },
+          {
+            "name": "duration",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Duration"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayerMusicVideoResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/home": {
+      "get": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Home",
+        "operationId": "player_home_api_player_home_get",
+        "parameters": [
+          {
+            "name": "fast",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Fast"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayerHomeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/explore": {
+      "get": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Explore",
+        "operationId": "player_explore_api_player_explore_get",
+        "parameters": [
+          {
+            "name": "country",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "IN",
+              "title": "Country"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayerExploreResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/mood/{params}": {
+      "get": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Mood Playlists",
+        "operationId": "player_mood_playlists_api_player_mood__params__get",
+        "parameters": [
+          {
+            "name": "params",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Params"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PlayerShelfItem"
+                  },
+                  "title": "Response Player Mood Playlists Api Player Mood  Params  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/search": {
+      "get": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Search",
+        "operationId": "player_search_api_player_search_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Q"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "all",
+              "title": "Filter"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayerSearchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/resolve": {
+      "get": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Resolve Track",
+        "operationId": "player_resolve_track_api_player_resolve_get",
+        "parameters": [
+          {
+            "name": "artist",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Artist"
+            }
+          },
+          {
+            "name": "track",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Track"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayerTrackItem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/watch/{video_id}": {
+      "get": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Watch",
+        "operationId": "player_watch_api_player_watch__video_id__get",
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Video Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 25,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayerWatchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/related/{video_id}": {
+      "get": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Related",
+        "operationId": "player_related_api_player_related__video_id__get",
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Video Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayerRelatedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/lyrics/{video_id}": {
+      "get": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Lyrics",
+        "operationId": "player_lyrics_api_player_lyrics__video_id__get",
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Video Id"
+            }
+          },
+          {
+            "name": "browse_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Browse Id"
+            }
+          },
+          {
+            "name": "title",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Title"
+            }
+          },
+          {
+            "name": "artist",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Artist"
+            }
+          },
+          {
+            "name": "duration",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Duration"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayerLyricsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/lyrics/translate": {
+      "post": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Lyrics Translate",
+        "operationId": "player_lyrics_translate_api_player_lyrics_translate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlayerLyricsTranslateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayerLyricsTranslateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/playlist/{playlist_id}": {
+      "get": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Playlist Detail",
+        "operationId": "player_playlist_detail_api_player_playlist__playlist_id__get",
+        "parameters": [
+          {
+            "name": "playlist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Playlist Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 8000,
+              "minimum": 1,
+              "default": 200,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YTMPlaylistDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/album/{browse_id}": {
+      "get": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Album Detail",
+        "operationId": "player_album_detail_api_player_album__browse_id__get",
+        "parameters": [
+          {
+            "name": "browse_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Browse Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayerAlbumDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/artist/{channel_id}": {
+      "get": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Artist Detail",
+        "operationId": "player_artist_detail_api_player_artist__channel_id__get",
+        "parameters": [
+          {
+            "name": "channel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Channel Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayerArtistDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/liked": {
+      "get": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Liked Songs",
+        "operationId": "player_liked_songs_api_player_liked_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PlayerTrackItem"
+                  },
+                  "title": "Response Player Liked Songs Api Player Liked Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/rating/{video_id}": {
+      "get": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Track Rating",
+        "operationId": "player_track_rating_api_player_rating__video_id__get",
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Video Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/prefetch": {
+      "post": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Prefetch",
+        "operationId": "player_prefetch_api_player_prefetch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlayerPrefetchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/stream/{video_id}": {
+      "get": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Stream Audio",
+        "description": "Stream audio bytes with HTTP Range support for instant seeking.",
+        "operationId": "player_stream_audio_api_player_stream__video_id__get",
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Video Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/stream-status/{video_id}": {
+      "get": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Stream Status",
+        "description": "Report the last stream-extraction failure so the UI can show an actionable message.",
+        "operationId": "player_stream_status_api_player_stream_status__video_id__get",
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Video Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/video/{video_id}": {
+      "get": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Stream Video",
+        "description": "Stream direct video bytes with HTTP Range support for custom <video> playback.",
+        "operationId": "player_stream_video_api_player_video__video_id__get",
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Video Id"
+            }
+          },
+          {
+            "name": "quality",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 2160,
+              "minimum": 144,
+              "default": 720,
+              "title": "Quality"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/scrobble": {
+      "post": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Scrobble",
+        "operationId": "player_scrobble_api_player_scrobble_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlayerScrobbleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlayerScrobbleResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/player/like": {
+      "post": {
+        "tags": [
+          "player"
+        ],
+        "summary": "Player Like Track",
+        "operationId": "player_like_track_api_player_like_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlayerLikeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/": {
       "get": {
         "summary": "Root",
         "operationId": "root__get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "summary": "Health",
+        "operationId": "health_health_get",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1543,6 +3421,20 @@
         ],
         "title": "BehaviorResponse"
       },
+      "Body_import_database_backup_api_settings_backup_import_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_import_database_backup_api_settings_backup_import_post"
+      },
       "Body_upload_files_api_ingest_upload_post": {
         "properties": {
           "files": {
@@ -1572,6 +3464,17 @@
           "headers_raw"
         ],
         "title": "BrowserHeadersRequest"
+      },
+      "BrowserSyncRequest": {
+        "properties": {
+          "browser": {
+            "type": "string",
+            "title": "Browser",
+            "default": "auto"
+          }
+        },
+        "type": "object",
+        "title": "BrowserSyncRequest"
       },
       "CleanupExecutionRequest": {
         "properties": {
@@ -1891,6 +3794,84 @@
         ],
         "title": "DeviceTokenRequest"
       },
+      "EditPlaylistRequest": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "privacy_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Privacy Status"
+          }
+        },
+        "type": "object",
+        "title": "EditPlaylistRequest"
+      },
+      "ElectronCookieItem": {
+        "properties": {
+          "domain": {
+            "type": "string",
+            "title": "Domain",
+            "default": ""
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "title": "ElectronCookieItem"
+      },
+      "ElectronSessionRequest": {
+        "properties": {
+          "cookies": {
+            "items": {
+              "$ref": "#/components/schemas/ElectronCookieItem"
+            },
+            "type": "array",
+            "title": "Cookies"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cookies"
+        ],
+        "title": "ElectronSessionRequest"
+      },
       "GenreSyncStatus": {
         "properties": {
           "total_artists": {
@@ -1997,6 +3978,1308 @@
           "message"
         ],
         "title": "IngestResponse"
+      },
+      "PlayerAlbumDetail": {
+        "properties": {
+          "browse_id": {
+            "type": "string",
+            "title": "Browse Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "artist": {
+            "type": "string",
+            "title": "Artist"
+          },
+          "artist_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artist Id"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          },
+          "duration": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration"
+          },
+          "artwork_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artwork Url"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "tracks": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerTrackItem"
+            },
+            "type": "array",
+            "title": "Tracks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "browse_id",
+          "title",
+          "artist"
+        ],
+        "title": "PlayerAlbumDetail"
+      },
+      "PlayerAnimatedArtworkResponse": {
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "title": "Video Id"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "none"
+          },
+          "aspect": {
+            "type": "string",
+            "title": "Aspect",
+            "default": "square"
+          },
+          "video_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Url"
+          },
+          "fallback_video_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Video Url"
+          },
+          "hls_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hls Url"
+          },
+          "static_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Static Url"
+          },
+          "apple_video_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apple Video Url"
+          },
+          "apple_fallback_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apple Fallback Url"
+          },
+          "spotify_canvas_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spotify Canvas Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "video_id"
+        ],
+        "title": "PlayerAnimatedArtworkResponse"
+      },
+      "PlayerArtistDetail": {
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "title": "Channel Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "subscribers": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subscribers"
+          },
+          "monthly_listeners": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Listeners"
+          },
+          "artwork_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artwork Url"
+          },
+          "radio_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Radio Id"
+          },
+          "shuffle_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shuffle Id"
+          },
+          "top_songs": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerTrackItem"
+            },
+            "type": "array",
+            "title": "Top Songs"
+          },
+          "albums": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerShelfItem"
+            },
+            "type": "array",
+            "title": "Albums"
+          },
+          "singles": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerShelfItem"
+            },
+            "type": "array",
+            "title": "Singles"
+          },
+          "related": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerShelfItem"
+            },
+            "type": "array",
+            "title": "Related"
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel_id",
+          "name"
+        ],
+        "title": "PlayerArtistDetail"
+      },
+      "PlayerArtistRef": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "PlayerArtistRef"
+      },
+      "PlayerExploreResponse": {
+        "properties": {
+          "top_songs": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerTrackItem"
+            },
+            "type": "array",
+            "title": "Top Songs"
+          },
+          "top_videos": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerTrackItem"
+            },
+            "type": "array",
+            "title": "Top Videos"
+          },
+          "top_artists": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerShelfItem"
+            },
+            "type": "array",
+            "title": "Top Artists"
+          },
+          "moods": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerMoodCategory"
+            },
+            "type": "array",
+            "title": "Moods"
+          }
+        },
+        "type": "object",
+        "title": "PlayerExploreResponse"
+      },
+      "PlayerHomeResponse": {
+        "properties": {
+          "is_authenticated": {
+            "type": "boolean",
+            "title": "Is Authenticated",
+            "default": false
+          },
+          "account_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Name"
+          },
+          "account_photo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Photo Url"
+          },
+          "quick_picks": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerTrackItem"
+            },
+            "type": "array",
+            "title": "Quick Picks"
+          },
+          "library_playlists": {
+            "items": {
+              "$ref": "#/components/schemas/YTMPlaylistSummary"
+            },
+            "type": "array",
+            "title": "Library Playlists"
+          },
+          "shelves": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerShelf"
+            },
+            "type": "array",
+            "title": "Shelves"
+          },
+          "ytm_shelves_ready": {
+            "type": "boolean",
+            "title": "Ytm Shelves Ready",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "PlayerHomeResponse"
+      },
+      "PlayerLikeRequest": {
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "title": "Video Id"
+          },
+          "rating": {
+            "type": "string",
+            "title": "Rating",
+            "default": "LIKE"
+          }
+        },
+        "type": "object",
+        "required": [
+          "video_id"
+        ],
+        "title": "PlayerLikeRequest"
+      },
+      "PlayerLyricsResponse": {
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "title": "Video Id"
+          },
+          "lyrics": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lyrics"
+          },
+          "synced_lines": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced Lines"
+          },
+          "has_timestamps": {
+            "type": "boolean",
+            "title": "Has Timestamps",
+            "default": false
+          },
+          "has_word_sync": {
+            "type": "boolean",
+            "title": "Has Word Sync",
+            "default": false
+          },
+          "sync_type": {
+            "type": "string",
+            "title": "Sync Type",
+            "default": "none"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "source_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Key"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "songwriters": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Songwriters"
+          },
+          "available_sources": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerLyricsSourceOption"
+            },
+            "type": "array",
+            "title": "Available Sources"
+          }
+        },
+        "type": "object",
+        "required": [
+          "video_id"
+        ],
+        "title": "PlayerLyricsResponse"
+      },
+      "PlayerLyricsSourceOption": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "sync_type": {
+            "type": "string",
+            "title": "Sync Type",
+            "default": "plain"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "PlayerLyricsSourceOption"
+      },
+      "PlayerLyricsTranslateRequest": {
+        "properties": {
+          "lines": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Lines"
+          },
+          "target_lang": {
+            "type": "string",
+            "title": "Target Lang",
+            "default": "en"
+          },
+          "romanize": {
+            "type": "boolean",
+            "title": "Romanize",
+            "default": false
+          },
+          "source_lang": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Lang"
+          }
+        },
+        "type": "object",
+        "title": "PlayerLyricsTranslateRequest"
+      },
+      "PlayerLyricsTranslateResponse": {
+        "properties": {
+          "target_lang": {
+            "type": "string",
+            "title": "Target Lang"
+          },
+          "detected_source_lang": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detected Source Lang"
+          },
+          "translations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Translations"
+          },
+          "romanizations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Romanizations"
+          }
+        },
+        "type": "object",
+        "required": [
+          "target_lang"
+        ],
+        "title": "PlayerLyricsTranslateResponse"
+      },
+      "PlayerMoodCategory": {
+        "properties": {
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerMoodItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "category"
+        ],
+        "title": "PlayerMoodCategory"
+      },
+      "PlayerMoodItem": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "params": {
+            "type": "string",
+            "title": "Params"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "params"
+        ],
+        "title": "PlayerMoodItem"
+      },
+      "PlayerMusicVideoResponse": {
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "title": "Video Id"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available",
+            "default": false
+          },
+          "music_video_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Music Video Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "artist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artist"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "video_id"
+        ],
+        "title": "PlayerMusicVideoResponse"
+      },
+      "PlayerPrefetchRequest": {
+        "properties": {
+          "video_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Video Ids"
+          },
+          "video_video_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Video Video Ids"
+          },
+          "video_quality": {
+            "type": "integer",
+            "maximum": 2160.0,
+            "minimum": 144.0,
+            "title": "Video Quality",
+            "default": 720
+          }
+        },
+        "type": "object",
+        "title": "PlayerPrefetchRequest"
+      },
+      "PlayerRelatedResponse": {
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "title": "Video Id"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerRelatedSection"
+            },
+            "type": "array",
+            "title": "Sections"
+          }
+        },
+        "type": "object",
+        "required": [
+          "video_id"
+        ],
+        "title": "PlayerRelatedResponse"
+      },
+      "PlayerRelatedSection": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "default": "items"
+          },
+          "tracks": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerTrackItem"
+            },
+            "type": "array",
+            "title": "Tracks"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerShelfItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "PlayerRelatedSection"
+      },
+      "PlayerScrobbleRequest": {
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "title": "Video Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "artist": {
+            "type": "string",
+            "title": "Artist"
+          },
+          "album": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Album"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "title": "Duration Ms",
+            "default": 210000
+          },
+          "played_ms": {
+            "type": "integer",
+            "title": "Played Ms",
+            "default": 30000
+          }
+        },
+        "type": "object",
+        "required": [
+          "video_id",
+          "title",
+          "artist"
+        ],
+        "title": "PlayerScrobbleRequest"
+      },
+      "PlayerScrobbleResponse": {
+        "properties": {
+          "logged": {
+            "type": "boolean",
+            "title": "Logged"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "logged",
+          "reason"
+        ],
+        "title": "PlayerScrobbleResponse"
+      },
+      "PlayerSearchResponse": {
+        "properties": {
+          "query": {
+            "type": "string",
+            "title": "Query"
+          },
+          "filter": {
+            "type": "string",
+            "title": "Filter"
+          },
+          "songs": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerTrackItem"
+            },
+            "type": "array",
+            "title": "Songs"
+          },
+          "videos": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerTrackItem"
+            },
+            "type": "array",
+            "title": "Videos"
+          },
+          "albums": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerShelfItem"
+            },
+            "type": "array",
+            "title": "Albums"
+          },
+          "playlists": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerShelfItem"
+            },
+            "type": "array",
+            "title": "Playlists"
+          },
+          "artists": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerShelfItem"
+            },
+            "type": "array",
+            "title": "Artists"
+          }
+        },
+        "type": "object",
+        "required": [
+          "query",
+          "filter"
+        ],
+        "title": "PlayerSearchResponse"
+      },
+      "PlayerShelf": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerShelfItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "PlayerShelf"
+      },
+      "PlayerShelfItem": {
+        "properties": {
+          "item_type": {
+            "type": "string",
+            "title": "Item Type"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "subtitle": {
+            "type": "string",
+            "title": "Subtitle",
+            "default": ""
+          },
+          "video_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Id"
+          },
+          "playlist_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Playlist Id"
+          },
+          "browse_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browse Id"
+          },
+          "artist_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artist Id"
+          },
+          "artists": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerArtistRef"
+            },
+            "type": "array",
+            "title": "Artists"
+          },
+          "artwork_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artwork Url"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "duration_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_type",
+          "title"
+        ],
+        "title": "PlayerShelfItem"
+      },
+      "PlayerTrackItem": {
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "title": "Video Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "artist": {
+            "type": "string",
+            "title": "Artist"
+          },
+          "artist_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artist Id"
+          },
+          "artists": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerArtistRef"
+            },
+            "type": "array",
+            "title": "Artists"
+          },
+          "album": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Album"
+          },
+          "album_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Album Id"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "duration_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Text"
+          },
+          "artwork_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artwork Url"
+          },
+          "is_explicit": {
+            "type": "boolean",
+            "title": "Is Explicit",
+            "default": false
+          },
+          "play_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Play Count"
+          },
+          "like_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Like Status"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "ytm"
+          }
+        },
+        "type": "object",
+        "required": [
+          "video_id",
+          "title",
+          "artist"
+        ],
+        "title": "PlayerTrackItem"
+      },
+      "PlayerWatchResponse": {
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "title": "Video Id"
+          },
+          "tracks": {
+            "items": {
+              "$ref": "#/components/schemas/PlayerTrackItem"
+            },
+            "type": "array",
+            "title": "Tracks"
+          },
+          "lyrics_browse_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lyrics Browse Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "video_id"
+        ],
+        "title": "PlayerWatchResponse"
+      },
+      "PlaylistActionResponse": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success"
+          },
+          "playlist_id": {
+            "type": "string",
+            "title": "Playlist Id"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "success",
+          "playlist_id",
+          "message"
+        ],
+        "title": "PlaylistActionResponse"
+      },
+      "PlaylistTrackRemoveItem": {
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "title": "Video Id"
+          },
+          "set_video_id": {
+            "type": "string",
+            "title": "Set Video Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "video_id",
+          "set_video_id"
+        ],
+        "title": "PlaylistTrackRemoveItem"
+      },
+      "PlaylistTracksAddRequest": {
+        "properties": {
+          "video_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Video Ids"
+          },
+          "duplicates_ok": {
+            "type": "boolean",
+            "title": "Duplicates Ok",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "PlaylistTracksAddRequest"
+      },
+      "PlaylistTracksRemoveRequest": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlaylistTrackRemoveItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "title": "PlaylistTracksRemoveRequest"
       },
       "SettingItem": {
         "properties": {
@@ -2759,6 +6042,1377 @@
         ],
         "title": "ValidationError"
       },
+      "WrappedAIPersona": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "sound_status_title": {
+            "type": "string",
+            "title": "Sound Status Title"
+          },
+          "sound_status_tagline": {
+            "type": "string",
+            "title": "Sound Status Tagline"
+          },
+          "sound_status_description": {
+            "type": "string",
+            "title": "Sound Status Description"
+          },
+          "sound_status_proofs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sound Status Proofs"
+          },
+          "listening_place_title": {
+            "type": "string",
+            "title": "Listening Place Title"
+          },
+          "listening_place_scene": {
+            "type": "string",
+            "title": "Listening Place Scene"
+          },
+          "listening_place_why": {
+            "type": "string",
+            "title": "Listening Place Why"
+          },
+          "club_name": {
+            "type": "string",
+            "title": "Club Name"
+          },
+          "club_role": {
+            "type": "string",
+            "title": "Club Role"
+          },
+          "club_description": {
+            "type": "string",
+            "title": "Club Description"
+          },
+          "year_headline": {
+            "type": "string",
+            "title": "Year Headline"
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "sound_status_title",
+          "sound_status_tagline",
+          "sound_status_description",
+          "listening_place_title",
+          "listening_place_scene",
+          "listening_place_why",
+          "club_name",
+          "club_role",
+          "club_description",
+          "year_headline"
+        ],
+        "title": "WrappedAIPersona"
+      },
+      "WrappedAlbumItem": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "album": {
+            "type": "string",
+            "title": "Album"
+          },
+          "artist": {
+            "type": "string",
+            "title": "Artist"
+          },
+          "play_count": {
+            "type": "integer",
+            "title": "Play Count"
+          },
+          "total_minutes": {
+            "type": "number",
+            "title": "Total Minutes"
+          },
+          "spotify_plays": {
+            "type": "integer",
+            "title": "Spotify Plays"
+          },
+          "youtube_plays": {
+            "type": "integer",
+            "title": "Youtube Plays"
+          },
+          "release_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Year"
+          },
+          "artwork_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artwork Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "album",
+          "artist",
+          "play_count",
+          "total_minutes",
+          "spotify_plays",
+          "youtube_plays"
+        ],
+        "title": "WrappedAlbumItem"
+      },
+      "WrappedArtistCard": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "artist": {
+            "type": "string",
+            "title": "Artist"
+          },
+          "play_count": {
+            "type": "integer",
+            "title": "Play Count"
+          },
+          "total_minutes": {
+            "type": "number",
+            "title": "Total Minutes"
+          },
+          "total_hours": {
+            "type": "number",
+            "title": "Total Hours"
+          },
+          "spotify_plays": {
+            "type": "integer",
+            "title": "Spotify Plays"
+          },
+          "youtube_plays": {
+            "type": "integer",
+            "title": "Youtube Plays"
+          },
+          "active_days": {
+            "type": "integer",
+            "title": "Active Days"
+          },
+          "distinct_tracks": {
+            "type": "integer",
+            "title": "Distinct Tracks"
+          },
+          "first_streamed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Streamed At"
+          },
+          "signature_track": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signature Track"
+          },
+          "signature_track_plays": {
+            "type": "integer",
+            "title": "Signature Track Plays",
+            "default": 0
+          },
+          "listening_power": {
+            "type": "integer",
+            "title": "Listening Power",
+            "default": 0
+          },
+          "genres": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Genres"
+          },
+          "artwork_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artwork Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "artist",
+          "play_count",
+          "total_minutes",
+          "total_hours",
+          "spotify_plays",
+          "youtube_plays",
+          "active_days",
+          "distinct_tracks"
+        ],
+        "title": "WrappedArtistCard"
+      },
+      "WrappedArtistSprint": {
+        "properties": {
+          "artists": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Artists"
+          },
+          "timeline": {
+            "items": {
+              "$ref": "#/components/schemas/WrappedSprintMonthPoint"
+            },
+            "type": "array",
+            "title": "Timeline"
+          }
+        },
+        "type": "object",
+        "title": "WrappedArtistSprint"
+      },
+      "WrappedEnrichResponse": {
+        "properties": {
+          "year": {
+            "type": "integer",
+            "title": "Year"
+          },
+          "tracks_enriched": {
+            "type": "integer",
+            "title": "Tracks Enriched"
+          },
+          "genres_enriched": {
+            "type": "integer",
+            "title": "Genres Enriched"
+          },
+          "ai_generated": {
+            "type": "boolean",
+            "title": "Ai Generated"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "year",
+          "tracks_enriched",
+          "genres_enriched",
+          "ai_generated",
+          "message"
+        ],
+        "title": "WrappedEnrichResponse"
+      },
+      "WrappedEraBucket": {
+        "properties": {
+          "decade": {
+            "type": "string",
+            "title": "Decade"
+          },
+          "plays": {
+            "type": "integer",
+            "title": "Plays"
+          },
+          "percent": {
+            "type": "number",
+            "title": "Percent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "decade",
+          "plays",
+          "percent"
+        ],
+        "title": "WrappedEraBucket"
+      },
+      "WrappedExportRequest": {
+        "properties": {
+          "year": {
+            "type": "integer",
+            "title": "Year"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit",
+            "default": 25
+          },
+          "privacy_status": {
+            "type": "string",
+            "title": "Privacy Status",
+            "default": "PRIVATE"
+          }
+        },
+        "type": "object",
+        "required": [
+          "year"
+        ],
+        "title": "WrappedExportRequest"
+      },
+      "WrappedExportResponse": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success"
+          },
+          "playlist_id": {
+            "type": "string",
+            "title": "Playlist Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "matched_count": {
+            "type": "integer",
+            "title": "Matched Count"
+          },
+          "total_requested": {
+            "type": "integer",
+            "title": "Total Requested"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "success",
+          "playlist_id",
+          "title",
+          "matched_count",
+          "total_requested",
+          "message"
+        ],
+        "title": "WrappedExportResponse"
+      },
+      "WrappedFreshness": {
+        "properties": {
+          "year": {
+            "type": "integer",
+            "title": "Year"
+          },
+          "total_streams": {
+            "type": "integer",
+            "title": "Total Streams"
+          },
+          "qualified_plays": {
+            "type": "integer",
+            "title": "Qualified Plays"
+          },
+          "total_minutes": {
+            "type": "number",
+            "title": "Total Minutes"
+          },
+          "total_hours": {
+            "type": "number",
+            "title": "Total Hours"
+          },
+          "unique_tracks": {
+            "type": "integer",
+            "title": "Unique Tracks"
+          },
+          "unique_artists": {
+            "type": "integer",
+            "title": "Unique Artists"
+          },
+          "spotify_plays": {
+            "type": "integer",
+            "title": "Spotify Plays"
+          },
+          "youtube_plays": {
+            "type": "integer",
+            "title": "Youtube Plays"
+          },
+          "spotify_hours": {
+            "type": "number",
+            "title": "Spotify Hours"
+          },
+          "youtube_hours": {
+            "type": "number",
+            "title": "Youtube Hours"
+          },
+          "earliest_play": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earliest Play"
+          },
+          "latest_play": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Play"
+          },
+          "missing_days_to_reference": {
+            "type": "integer",
+            "title": "Missing Days To Reference",
+            "default": 0
+          },
+          "missing_days_to_wrapped_cutoff": {
+            "type": "integer",
+            "title": "Missing Days To Wrapped Cutoff",
+            "default": 0
+          },
+          "reference_date_label": {
+            "type": "string",
+            "title": "Reference Date Label",
+            "default": ""
+          },
+          "is_partial_year": {
+            "type": "boolean",
+            "title": "Is Partial Year",
+            "default": false
+          },
+          "gap_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap Note"
+          },
+          "enriched_tracks_count": {
+            "type": "integer",
+            "title": "Enriched Tracks Count",
+            "default": 0
+          },
+          "total_top_tracks_considered": {
+            "type": "integer",
+            "title": "Total Top Tracks Considered",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "year",
+          "total_streams",
+          "qualified_plays",
+          "total_minutes",
+          "total_hours",
+          "unique_tracks",
+          "unique_artists",
+          "spotify_plays",
+          "youtube_plays",
+          "spotify_hours",
+          "youtube_hours"
+        ],
+        "title": "WrappedFreshness"
+      },
+      "WrappedGenreCard": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "genre": {
+            "type": "string",
+            "title": "Genre"
+          },
+          "play_count": {
+            "type": "integer",
+            "title": "Play Count"
+          },
+          "artist_count": {
+            "type": "integer",
+            "title": "Artist Count"
+          },
+          "share_percent": {
+            "type": "number",
+            "title": "Share Percent"
+          },
+          "sample_artist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Artist"
+          },
+          "sample_track": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Track"
+          },
+          "sample_preview_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Preview Url"
+          },
+          "sample_artwork_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Artwork Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "genre",
+          "play_count",
+          "artist_count",
+          "share_percent"
+        ],
+        "title": "WrappedGenreCard"
+      },
+      "WrappedIntroTrack": {
+        "properties": {
+          "track": {
+            "type": "string",
+            "title": "Track"
+          },
+          "artist": {
+            "type": "string",
+            "title": "Artist"
+          },
+          "album": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Album"
+          },
+          "platform": {
+            "type": "string",
+            "title": "Platform"
+          },
+          "played_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Played At"
+          },
+          "artwork_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artwork Url"
+          },
+          "preview_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Url"
+          },
+          "release_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Year"
+          }
+        },
+        "type": "object",
+        "required": [
+          "track",
+          "artist",
+          "platform",
+          "played_at"
+        ],
+        "title": "WrappedIntroTrack"
+      },
+      "WrappedListeningAge": {
+        "properties": {
+          "listening_age": {
+            "type": "integer",
+            "title": "Listening Age"
+          },
+          "weighted_release_year": {
+            "type": "integer",
+            "title": "Weighted Release Year"
+          },
+          "previous_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Year"
+          },
+          "previous_year_age": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Year Age"
+          },
+          "age_delta": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Delta"
+          },
+          "era_label": {
+            "type": "string",
+            "title": "Era Label"
+          },
+          "sample_size_plays": {
+            "type": "integer",
+            "title": "Sample Size Plays"
+          },
+          "oldest_standout": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Standout"
+          },
+          "newest_standout": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest Standout"
+          },
+          "decades": {
+            "items": {
+              "$ref": "#/components/schemas/WrappedEraBucket"
+            },
+            "type": "array",
+            "title": "Decades"
+          }
+        },
+        "type": "object",
+        "required": [
+          "listening_age",
+          "weighted_release_year",
+          "era_label",
+          "sample_size_plays"
+        ],
+        "title": "WrappedListeningAge"
+      },
+      "WrappedQuizOption": {
+        "properties": {
+          "track": {
+            "type": "string",
+            "title": "Track"
+          },
+          "artist": {
+            "type": "string",
+            "title": "Artist"
+          },
+          "artwork_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artwork Url"
+          },
+          "preview_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Url"
+          },
+          "play_count": {
+            "type": "integer",
+            "title": "Play Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "track",
+          "artist",
+          "play_count"
+        ],
+        "title": "WrappedQuizOption"
+      },
+      "WrappedReceiptArtist": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "artist": {
+            "type": "string",
+            "title": "Artist"
+          },
+          "play_count": {
+            "type": "integer",
+            "title": "Play Count"
+          },
+          "total_minutes": {
+            "type": "number",
+            "title": "Total Minutes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "artist",
+          "play_count",
+          "total_minutes"
+        ],
+        "title": "WrappedReceiptArtist"
+      },
+      "WrappedReceiptData": {
+        "properties": {
+          "top_tracks": {
+            "items": {
+              "$ref": "#/components/schemas/WrappedReceiptTrack"
+            },
+            "type": "array",
+            "title": "Top Tracks"
+          },
+          "top_artists": {
+            "items": {
+              "$ref": "#/components/schemas/WrappedReceiptArtist"
+            },
+            "type": "array",
+            "title": "Top Artists"
+          },
+          "top_albums": {
+            "items": {
+              "$ref": "#/components/schemas/WrappedAlbumItem"
+            },
+            "type": "array",
+            "title": "Top Albums"
+          },
+          "monthly": {
+            "items": {
+              "$ref": "#/components/schemas/WrappedReceiptMonth"
+            },
+            "type": "array",
+            "title": "Monthly"
+          }
+        },
+        "type": "object",
+        "title": "WrappedReceiptData"
+      },
+      "WrappedReceiptMonth": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "plays": {
+            "type": "integer",
+            "title": "Plays"
+          },
+          "total_minutes": {
+            "type": "number",
+            "title": "Total Minutes"
+          },
+          "top_artist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top Artist"
+          },
+          "top_track": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top Track"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "plays",
+          "total_minutes"
+        ],
+        "title": "WrappedReceiptMonth"
+      },
+      "WrappedReceiptTrack": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "track": {
+            "type": "string",
+            "title": "Track"
+          },
+          "artist": {
+            "type": "string",
+            "title": "Artist"
+          },
+          "play_count": {
+            "type": "integer",
+            "title": "Play Count"
+          },
+          "total_minutes": {
+            "type": "number",
+            "title": "Total Minutes"
+          },
+          "platform_tag": {
+            "type": "string",
+            "title": "Platform Tag"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "track",
+          "artist",
+          "play_count",
+          "total_minutes",
+          "platform_tag"
+        ],
+        "title": "WrappedReceiptTrack"
+      },
+      "WrappedResponse": {
+        "properties": {
+          "year": {
+            "type": "integer",
+            "title": "Year"
+          },
+          "available_years": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Available Years"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/WrappedFreshness"
+          },
+          "intro_track": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WrappedIntroTrack"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "top_song_quiz": {
+            "$ref": "#/components/schemas/WrappedTopSongQuiz"
+          },
+          "top_songs_journey": {
+            "items": {
+              "$ref": "#/components/schemas/WrappedSongJourneyItem"
+            },
+            "type": "array",
+            "title": "Top Songs Journey"
+          },
+          "top_artists": {
+            "items": {
+              "$ref": "#/components/schemas/WrappedArtistCard"
+            },
+            "type": "array",
+            "title": "Top Artists"
+          },
+          "artist_sprint": {
+            "$ref": "#/components/schemas/WrappedArtistSprint"
+          },
+          "top_genres": {
+            "items": {
+              "$ref": "#/components/schemas/WrappedGenreCard"
+            },
+            "type": "array",
+            "title": "Top Genres"
+          },
+          "top_albums": {
+            "items": {
+              "$ref": "#/components/schemas/WrappedAlbumItem"
+            },
+            "type": "array",
+            "title": "Top Albums"
+          },
+          "listening_age": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WrappedListeningAge"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ai_persona": {
+            "$ref": "#/components/schemas/WrappedAIPersona"
+          },
+          "standout_days": {
+            "items": {
+              "$ref": "#/components/schemas/WrappedStandoutDay"
+            },
+            "type": "array",
+            "title": "Standout Days"
+          },
+          "receipts": {
+            "$ref": "#/components/schemas/WrappedReceiptData"
+          },
+          "time_machine": {
+            "items": {
+              "$ref": "#/components/schemas/WrappedTimeMachineYear"
+            },
+            "type": "array",
+            "title": "Time Machine"
+          }
+        },
+        "type": "object",
+        "required": [
+          "year",
+          "freshness",
+          "top_song_quiz",
+          "artist_sprint",
+          "ai_persona",
+          "receipts"
+        ],
+        "title": "WrappedResponse"
+      },
+      "WrappedSongJourneyItem": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank"
+          },
+          "track": {
+            "type": "string",
+            "title": "Track"
+          },
+          "artist": {
+            "type": "string",
+            "title": "Artist"
+          },
+          "album": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Album"
+          },
+          "play_count": {
+            "type": "integer",
+            "title": "Play Count"
+          },
+          "total_minutes": {
+            "type": "number",
+            "title": "Total Minutes"
+          },
+          "spotify_plays": {
+            "type": "integer",
+            "title": "Spotify Plays"
+          },
+          "youtube_plays": {
+            "type": "integer",
+            "title": "Youtube Plays"
+          },
+          "first_discovered_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Discovered At"
+          },
+          "peak_month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Peak Month"
+          },
+          "peak_month_plays": {
+            "type": "integer",
+            "title": "Peak Month Plays",
+            "default": 0
+          },
+          "release_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Year"
+          },
+          "artwork_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artwork Url"
+          },
+          "preview_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "track",
+          "artist",
+          "play_count",
+          "total_minutes",
+          "spotify_plays",
+          "youtube_plays"
+        ],
+        "title": "WrappedSongJourneyItem"
+      },
+      "WrappedSprintMonthPoint": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "month_num": {
+            "type": "integer",
+            "title": "Month Num"
+          },
+          "ranks": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Ranks"
+          },
+          "cumulative_minutes": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Cumulative Minutes"
+          },
+          "monthly_plays": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Monthly Plays"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "month_num"
+        ],
+        "title": "WrappedSprintMonthPoint"
+      },
+      "WrappedStandoutDay": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "date_str": {
+            "type": "string",
+            "title": "Date Str"
+          },
+          "plays": {
+            "type": "integer",
+            "title": "Plays"
+          },
+          "minutes": {
+            "type": "number",
+            "title": "Minutes"
+          },
+          "unique_tracks": {
+            "type": "integer",
+            "title": "Unique Tracks"
+          },
+          "top_track": {
+            "type": "string",
+            "title": "Top Track"
+          },
+          "top_artist": {
+            "type": "string",
+            "title": "Top Artist"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "date_str",
+          "plays",
+          "minutes",
+          "unique_tracks",
+          "top_track",
+          "top_artist",
+          "detail"
+        ],
+        "title": "WrappedStandoutDay"
+      },
+      "WrappedTimeMachineYear": {
+        "properties": {
+          "year": {
+            "type": "integer",
+            "title": "Year"
+          },
+          "total_streams": {
+            "type": "integer",
+            "title": "Total Streams"
+          },
+          "qualified_plays": {
+            "type": "integer",
+            "title": "Qualified Plays"
+          },
+          "total_hours": {
+            "type": "number",
+            "title": "Total Hours"
+          },
+          "spotify_plays": {
+            "type": "integer",
+            "title": "Spotify Plays"
+          },
+          "youtube_plays": {
+            "type": "integer",
+            "title": "Youtube Plays"
+          },
+          "top_artist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top Artist"
+          },
+          "top_track": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top Track"
+          },
+          "top_genre": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top Genre"
+          },
+          "is_partial": {
+            "type": "boolean",
+            "title": "Is Partial",
+            "default": false
+          },
+          "gap_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "year",
+          "total_streams",
+          "qualified_plays",
+          "total_hours",
+          "spotify_plays",
+          "youtube_plays"
+        ],
+        "title": "WrappedTimeMachineYear"
+      },
+      "WrappedTopSongQuiz": {
+        "properties": {
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/WrappedQuizOption"
+            },
+            "type": "array",
+            "title": "Options"
+          },
+          "winner_track": {
+            "type": "string",
+            "title": "Winner Track",
+            "default": ""
+          },
+          "winner_artist": {
+            "type": "string",
+            "title": "Winner Artist",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "WrappedTopSongQuiz"
+      },
       "YTMAuthStatus": {
         "properties": {
           "is_authenticated": {
@@ -2888,6 +7542,17 @@
           "track_count": {
             "type": "integer",
             "title": "Track Count"
+          },
+          "total_track_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Track Count"
           },
           "thumbnail_url": {
             "anyOf": [
@@ -3034,6 +7699,17 @@
             "type": "boolean",
             "title": "Is Available",
             "default": true
+          },
+          "like_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Like Status"
           }
         },
         "type": "object",

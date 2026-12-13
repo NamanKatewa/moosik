@@ -53,7 +53,14 @@ export default function PlaylistDetailPage() {
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
   const rawTracks = detail?.tracks || [];
-  const hasMoreTracks = Boolean(detail && rawTracks.length < detail.track_count);
+  const hasMoreTracks = Boolean(
+    detail && rawTracks.length < (detail.total_track_count ?? detail.track_count)
+  );
+  const [visibleCount, setVisibleCount] = useState(200);
+
+  useEffect(() => {
+    setVisibleCount(200);
+  }, [playlistId]);
 
   const isOwnedPlaylist = Boolean(
     isYtmAuthed &&
@@ -125,10 +132,19 @@ export default function PlaylistDetailPage() {
   // user scrolls near the end of the currently loaded tracks.
   const handleLoadMore = async () => {
     if (!detail || loadingMore) return;
+    const targetCount = detail.total_track_count ?? detail.track_count;
+    if ((detail.tracks?.length ?? 0) >= targetCount) return;
     setLoadingMore(true);
     try {
-      const res = await getBrowsePlaylist(playlistId, detail.track_count);
-      setDetail({ ...res, track_count: res.tracks?.length ?? res.track_count });
+      const res = await getBrowsePlaylist(playlistId, targetCount);
+      const loadedCount = res.tracks?.length ?? 0;
+      setDetail({
+        ...res,
+        track_count: loadedCount,
+        // Mark as complete so we don't keep re-requesting when YT reports a
+        // higher total than the number of actually playable (videoId-bearing) tracks.
+        total_track_count: loadedCount,
+      });
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Failed to load more tracks.");
     } finally {
@@ -139,23 +155,27 @@ export default function PlaylistDetailPage() {
   const handleLoadMoreRef = useRef(handleLoadMore);
   handleLoadMoreRef.current = handleLoadMore;
 
-  // Auto-load the remaining tracks when the sentinel near the end of the
-  // currently loaded list scrolls into view.
+  // Auto-load more data from the server, or reveal more already-loaded rows,
+  // when the user scrolls near the end of the rendered list.
+  const canRevealMore = visibleCount < rawTracks.length;
   useEffect(() => {
-    if (!hasMoreTracks) return;
+    if (!hasMoreTracks && !canRevealMore) return;
     const sentinel = loadMoreSentinelRef.current;
     if (!sentinel) return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        if (hasMoreTracks) {
           void handleLoadMoreRef.current();
+        } else {
+          setVisibleCount((c) => Math.min(c + 200, rawTracks.length));
         }
       },
-      { rootMargin: "200px" }
+      { rootMargin: "400px" }
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [hasMoreTracks]);
+  }, [hasMoreTracks, canRevealMore, rawTracks.length]);
 
   if (loading) {
     return (
@@ -194,6 +214,7 @@ export default function PlaylistDetailPage() {
       (t as { like_status?: string | null }).like_status ??
       (playlistId === "LM" ? "LIKE" : null),
   }));
+  const renderedTracks = playableTracks.slice(0, visibleCount);
 
   return (
     <div className="space-y-8">
@@ -224,7 +245,8 @@ export default function PlaylistDetailPage() {
             </p>
           )}
           <p className="text-xs text-[#AAAAAA] tabular-nums">
-            Playlist · {detail.track_count} songs
+            Playlist
+            {!hasMoreTracks ? ` · ${playableTracks.length} songs` : ""}
             {detail.privacy ? ` · ${detail.privacy.toLowerCase()}` : ""}
           </p>
 
@@ -391,7 +413,7 @@ export default function PlaylistDetailPage() {
         </div>
       ) : (
         <div className="divide-y divide-white/[0.06]">
-          {playableTracks.map((track, idx) => {
+          {renderedTracks.map((track, idx) => {
             const setVid = rawTracks[idx]?.set_video_id;
             return (
               <YTMTrackRow
@@ -407,7 +429,11 @@ export default function PlaylistDetailPage() {
               />
             );
           })}
-          {rawTracks.length < detail.track_count && <div ref={loadMoreSentinelRef} />}
+          {(hasMoreTracks || canRevealMore) && (
+            <div ref={loadMoreSentinelRef} className="py-3 text-center text-xs text-[#717171]">
+              {loadingMore ? "Loading more songs…" : ""}
+            </div>
+          )}
         </div>
       )}
     </div>
