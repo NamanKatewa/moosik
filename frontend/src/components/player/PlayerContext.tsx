@@ -699,9 +699,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
 
     const viewTransitionDocument = document as Document & {
-      startViewTransition?: (callback: () => void) => { finished: Promise<void> };
+      startViewTransition?: (callback: () => void) => {
+        finished: Promise<void>;
+        ready?: Promise<void>;
+      };
     };
     if (
+      document.visibilityState !== "visible" ||
       !viewTransitionDocument.startViewTransition ||
       window.matchMedia("(prefers-reduced-motion: reduce)").matches
     ) {
@@ -715,7 +719,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         updateApplied = true;
         flushSync(update);
       });
+      // `ready` rejects with InvalidStateError when the document is hidden
+      // (minimized window, background tab, Electron window closed to tray).
+      // Both promises need a handler: the callback still runs, so the update
+      // itself is never lost.
       void transition.finished.catch(() => {});
+      void transition.ready?.catch(() => {});
     } catch {
       if (!updateApplied) update();
     }
