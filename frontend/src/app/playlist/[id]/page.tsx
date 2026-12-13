@@ -121,7 +121,8 @@ export default function PlaylistDetailPage() {
   };
 
   // Lazily fetch the remaining tracks: the initial load uses the default
-  // (small) limit, and this only asks for the full set when the user asks.
+  // (small) limit; the sentinel below the loaded list triggers this when the
+  // user scrolls near the end of the currently loaded tracks.
   const handleLoadMore = async () => {
     if (!detail || loadingMore) return;
     setLoadingMore(true);
