@@ -709,7 +709,7 @@ class YTMService:
             title=raw.get("title") or "Untitled Playlist",
             description=raw.get("description"),
             privacy=raw.get("privacy", "PRIVATE"),
-            track_count=len(tracks),
+            track_count=raw.get("trackCount") or len(tracks),
             thumbnail_url=thumb_url,
             tracks=tracks,
         )

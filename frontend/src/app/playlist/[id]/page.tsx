@@ -122,7 +122,7 @@ export default function PlaylistDetailPage() {
     if (!detail || loadingMore) return;
     setLoadingMore(true);
     try {
-      const res = await getBrowsePlaylist(playlistId, 2000);
+      const res = await getBrowsePlaylist(playlistId, detail.track_count);
       setDetail(res);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Failed to load more tracks.");

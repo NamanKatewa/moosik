@@ -248,7 +248,7 @@ async def player_lyrics_translate(req: PlayerLyricsTranslateRequest):
 def player_playlist_detail(
     playlist_id: str,
     background_tasks: BackgroundTasks,
-    limit: int = Query(200, ge=1, le=2000),
+    limit: int = Query(200, ge=1, le=8000),
 ):
     try:
         detail = get_browse_playlist(playlist_id, limit=limit)
