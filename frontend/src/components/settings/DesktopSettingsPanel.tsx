@@ -114,7 +114,7 @@ export default function DesktopSettingsPanel() {
             Local Demucs + Whisper alignment for songs and music videos without word-by-word lyrics. Persists across app updates.
           </p>
         </div>
-        <div className="rounded-lg border border-white/10 bg-[#0f0f0f] p-3 text-xs text-[#aaa]">
+        <div className="rounded-lg border border-white/10 bg-[#0f0f0f] p-3 text-xs text-[#aaa] space-y-2">
           <p>
             Status:{" "}
             {lyricsSyncRuntime.install_job.status === "installing"
@@ -123,11 +123,24 @@ export default function DesktopSettingsPanel() {
                 ? `Installed (${lyricsSyncRuntime.accelerator.toUpperCase()}${lyricsSyncRuntime.installed_version ? ` · v${lyricsSyncRuntime.installed_version}` : ""})`
                 : `Not installed (${lyricsSyncRuntime.estimated_size_label})`}
           </p>
+          {lyricsSyncRuntime.install_job.status === "installing" && (
+            <>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full bg-white transition-all duration-300"
+                  style={{ width: `${Math.max(4, lyricsSyncRuntime.install_job.percent)}%` }}
+                />
+              </div>
+              {lyricsSyncRuntime.install_job.detail && (
+                <p className="text-[11px] text-white/55 tabular-nums truncate">{lyricsSyncRuntime.install_job.detail}</p>
+              )}
+            </>
+          )}
           {lyricsSyncRuntime.update_available && (
-            <p className="mt-1 text-amber-300">Update available: v{lyricsSyncRuntime.target_version}</p>
+            <p className="text-amber-300">Update available: v{lyricsSyncRuntime.target_version}</p>
           )}
           {lyricsSyncRuntime.install_job.status === "error" && (
-            <p className="mt-1 text-red-400">{lyricsSyncRuntime.install_job.error || lyricsSyncRuntime.install_job.message}</p>
+            <p className="text-red-400">{lyricsSyncRuntime.install_job.error || lyricsSyncRuntime.install_job.message}</p>
           )}
         </div>
         <div className="flex flex-wrap gap-2">
