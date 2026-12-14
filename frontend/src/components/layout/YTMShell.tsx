@@ -366,41 +366,37 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
             );
           })}
 
-          <div className="my-3 border-t border-white/10" />
-
-          <div className="px-1 space-y-1">
-            <button
-              type="button"
+          {isYtmAuthed && (
+            <Link
+              href="/playlist/LM"
               onClick={() => {
+                setNowPlayingOpen(false);
                 setMobileMenuOpen(false);
-                openNewPlaylistModal();
               }}
-              className={`flex items-center justify-center gap-2 w-full rounded-full bg-[#212121] hover:bg-[#303030] px-3 h-10 text-xs font-medium text-white transition-colors ${
-                railExpanded ? "mb-2" : ""
-              }`}
+              className={sidebarItemClass(pathname === "/playlist/LM")}
             >
-              <Plus className="h-4 w-4 shrink-0" />
-              {railExpanded && <span>New playlist</span>}
-            </button>
+              <Heart className="h-5 w-5 shrink-0" />
+              {railExpanded && <span className={sidebarItemLabelClass()}>Liked Music</span>}
+            </Link>
+          )}
 
-            {isYtmAuthed && (
-              <Link
-                href="/playlist/LM"
-                onClick={() => {
-                  setNowPlayingOpen(false);
-                  setMobileMenuOpen(false);
-                }}
-                className={sidebarItemClass(pathname === "/playlist/LM")}
-              >
-                <Heart className="h-5 w-5 shrink-0" />
-                {railExpanded && <span className={sidebarItemLabelClass()}>Liked Music</span>}
-              </Link>
-            )}
-          </div>
+          <div className="my-3 border-t border-white/10" />
         </div>
 
         <div className="no-scrollbar flex-1 overflow-y-auto px-2 pb-3 space-y-1">
-          {libraryPlaylists.length > 0 && <div className="mx-1 mb-2 border-t border-white/10" />}
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              openNewPlaylistModal();
+            }}
+            className={`flex items-center justify-center gap-2 w-full rounded-xl bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.08] backdrop-blur-md px-3 h-10 text-xs font-medium text-white/90 hover:text-white transition-all duration-200 ${
+              railExpanded ? "mb-2" : ""
+            }`}
+          >
+            <Plus className="h-4 w-4 shrink-0" />
+            {railExpanded && <span className={sidebarItemLabelClass()}>New playlist</span>}
+          </button>
           {libraryPlaylists.map((pl) => {
             const plHref = `/playlist/${encodeURIComponent(pl.id)}`;
             const active = pathname === plHref;
