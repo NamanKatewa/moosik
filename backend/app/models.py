@@ -279,7 +279,10 @@ class YTMTrackItem(BaseModel):
     video_id: str
     title: str
     artist: str
+    artist_id: Optional[str] = None
+    artists: List[Dict[str, Optional[str]]] = Field(default_factory=list)
     album: Optional[str] = None
+    album_id: Optional[str] = None
     duration_seconds: Optional[int] = None
     set_video_id: Optional[str] = None  # Needed for deletion in ytmusicapi
     thumbnail_url: Optional[str] = None

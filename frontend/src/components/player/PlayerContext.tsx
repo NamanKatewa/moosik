@@ -133,6 +133,7 @@ interface PlayerContextValue {
   addToQueue: (track: PlayerTrackItem) => void;
   playNextInQueue: (track: PlayerTrackItem) => void;
   removeFromQueue: (index: number) => void;
+  reorderQueue: (fromIndex: number, toIndex: number) => void;
   clearQueue: () => void;
   jumpToIndex: (index: number) => void;
   startRadioForTrack: (track: PlayerTrackItem) => Promise<void>;
@@ -1883,6 +1884,33 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [currentIndex]
   );
 
+  const reorderQueue = useCallback(
+    (fromIndex: number, toIndex: number) => {
+      if (fromIndex === toIndex) return;
+      setQueue((prev) => {
+        if (
+          fromIndex < 0 ||
+          fromIndex >= prev.length ||
+          toIndex < 0 ||
+          toIndex >= prev.length
+        ) {
+          return prev;
+        }
+        const next = [...prev];
+        const [moved] = next.splice(fromIndex, 1);
+        next.splice(toIndex, 0, moved);
+        setCurrentIndex((ci) => {
+          if (ci === fromIndex) return toIndex;
+          if (fromIndex < ci && toIndex >= ci) return ci - 1;
+          if (fromIndex > ci && toIndex <= ci) return ci + 1;
+          return ci;
+        });
+        return next;
+      });
+    },
+    []
+  );
+
   const clearQueue = useCallback(() => {
     if (!currentTrack) {
       setQueue([]);
@@ -2126,6 +2154,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       addToQueue,
       playNextInQueue,
       removeFromQueue,
+      reorderQueue,
       clearQueue,
       jumpToIndex,
       startRadioForTrack,
@@ -2213,6 +2242,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       addToQueue,
       playNextInQueue,
       removeFromQueue,
+      reorderQueue,
       clearQueue,
       jumpToIndex,
       startRadioForTrack,

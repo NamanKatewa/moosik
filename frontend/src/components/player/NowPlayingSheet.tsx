@@ -73,6 +73,7 @@ export default function NowPlayingSheet() {
     addToQueue,
     jumpToIndex,
     removeFromQueue,
+    reorderQueue,
     clearQueue,
     startRadioForTrack,
     openSaveToPlaylistModal,
@@ -120,6 +121,8 @@ export default function NowPlayingSheet() {
   const [artworkChoice, setArtworkChoice] = useState<"auto" | "apple" | "canvas" | "static">("auto");
   const [appleFailed, setAppleFailed] = useState(false);
   const [canvasFailed, setCanvasFailed] = useState(false);
+  const [dragQueueIdx, setDragQueueIdx] = useState<number | null>(null);
+  const [dragOverQueueIdx, setDragOverQueueIdx] = useState<number | null>(null);
   const [coverVideoUrl, setCoverVideoUrl] = useState<string | null>(null);
   const [coverVideoEl, setCoverVideoEl] = useState<HTMLVideoElement | null>(null);
   const [coverVideoReady, setCoverVideoReady] = useState(false);
@@ -642,11 +645,42 @@ export default function NowPlayingSheet() {
                       <div
                         ref={active ? activeQueueRowRef : undefined}
                         key={`${item.video_id}-${idx}`}
-                        className={`group flex items-center justify-between gap-3 px-2 py-2.5 rounded-md transition-colors ${
+                        draggable
+                        onDragStart={(e) => {
+                          setDragQueueIdx(idx);
+                          e.dataTransfer.effectAllowed = "move";
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          if (dragOverQueueIdx !== idx) setDragOverQueueIdx(idx);
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverQueueIdx === idx) setDragOverQueueIdx(null);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          if (dragQueueIdx !== null && dragQueueIdx !== idx) {
+                            reorderQueue(dragQueueIdx, idx);
+                          }
+                          setDragQueueIdx(null);
+                          setDragOverQueueIdx(null);
+                        }}
+                        onDragEnd={() => {
+                          setDragQueueIdx(null);
+                          setDragOverQueueIdx(null);
+                        }}
+                        className={`relative group flex items-center justify-between gap-3 px-2 py-2.5 rounded-md transition-colors cursor-grab active:cursor-grabbing ${
                           active ? "bg-[#212121]" : "hover:bg-white/[0.06]"
-                        }`}
+                        } ${dragQueueIdx === idx ? "opacity-40" : ""}`}
                         style={{ contentVisibility: "auto", containIntrinsicSize: "56px" }}
                       >
+                        {dragOverQueueIdx === idx && dragQueueIdx !== null && dragQueueIdx !== idx && (
+                          <div
+                            className={`pointer-events-none absolute inset-x-1 h-0.5 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.8)] z-10 ${
+                              dragQueueIdx < idx ? "bottom-0" : "top-0"
+                            }`}
+                          />
+                        )}
                         <div className="flex items-center gap-3 min-w-0 flex-1 text-left">
                           <button
                             onClick={() => jumpToIndex(idx)}

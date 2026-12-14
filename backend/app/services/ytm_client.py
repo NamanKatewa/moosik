@@ -682,7 +682,15 @@ class YTMService:
 
             artists = t.get("artists", [])
             artist_name = ", ".join([a.get("name", "") for a in artists]) if artists else (t.get("artist") or "Unknown Artist")
-            album_name = t.get("album", {}).get("name") if isinstance(t.get("album"), dict) else None
+            artist_refs = [
+                {"name": a.get("name", ""), "id": a.get("id")}
+                for a in (artists or [])
+                if a.get("name")
+            ]
+            first_artist_id = artist_refs[0]["id"] if artist_refs else None
+            album_obj = t.get("album")
+            album_name = album_obj.get("name") if isinstance(album_obj, dict) else None
+            album_id = album_obj.get("id") if isinstance(album_obj, dict) else None
             
             track_thumbs = t.get("thumbnails", [])
             track_thumb = optimize_thumb_url(
@@ -695,7 +703,10 @@ class YTMService:
                     video_id=vid,
                     title=t.get("title") or "Unknown Track",
                     artist=artist_name,
+                    artist_id=first_artist_id,
+                    artists=artist_refs,
                     album=album_name,
+                    album_id=album_id,
                     duration_seconds=t.get("duration_seconds"),
                     set_video_id=t.get("setVideoId"),
                     thumbnail_url=track_thumb,
