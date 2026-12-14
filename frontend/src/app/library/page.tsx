@@ -6,6 +6,7 @@ import { Heart, Music2, Play, Plus } from "lucide-react";
 import {
   getArtworkSrc,
   getLikedSongs,
+  getPlayerHistory,
   getPlayerHome,
   PlayerHomeResponse,
   PlayerTrackItem,
@@ -15,12 +16,30 @@ import { usePlayer } from "@/components/player/PlayerContext";
 import { YTMTrackRow } from "@/components/ytm/YTMItems";
 
 export default function LibraryPage() {
-  const { playList, playTrack, openNewPlaylistModal, libraryPlaylists } = usePlayer();
+  const { currentTrack, playList, playTrack, openNewPlaylistModal, libraryPlaylists } = usePlayer();
   const [home, setHome] = useState<PlayerHomeResponse | null>(null);
   const [liked, setLiked] = useState<PlayerTrackItem[]>([]);
-  const [tab, setTab] = useState<"playlists" | "liked" | "history">("playlists");
+  const [history, setHistory] = useState<PlayerTrackItem[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [tab, setTab] = useState<"playlists" | "history">("playlists");
   const [loading, setLoading] = useState(true);
   const [retryNonce, setRetryNonce] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingHistory(true);
+    getPlayerHistory(50)
+      .then((histRes) => {
+        if (!cancelled) setHistory(histRes);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingHistory(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack?.video_id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -37,6 +56,13 @@ export default function LibraryPage() {
             const likedRes = (await getLikedSongs(500)).slice(0, 100);
             if (!cancelled) setLiked(likedRes);
           } catch {}
+          setLoadingHistory(true);
+          try {
+            const histRes = await getPlayerHistory(50);
+            if (!cancelled) setHistory(histRes);
+          } catch {} finally {
+            if (!cancelled) setLoadingHistory(false);
+          }
         }
       })
       .catch(() => {
@@ -68,31 +94,32 @@ export default function LibraryPage() {
             <button
               type="button"
               onClick={() => openNewPlaylistModal()}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#212121] hover:bg-[#303030] border border-white/10 px-3.5 py-1.5 text-sm font-medium text-white transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.08] backdrop-blur-md px-4 py-2 text-xs font-medium text-white/90 hover:text-white transition-all duration-200"
             >
               <Plus className="h-4 w-4" />
               <span>New playlist</span>
             </button>
           )}
-          {(
-            [
-              { id: "playlists", label: "Playlists" },
-              { id: "liked", label: "Liked Music" },
-              { id: "history", label: "Your History" },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              onClick={() => setTab(item.id)}
-              className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
-                tab === item.id
-                  ? "bg-white text-[#030303]"
-                  : "bg-white/10 text-white hover:bg-white/20"
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+          <div className="inline-flex items-center gap-0.5 rounded-full bg-white/[0.08] border border-white/10 p-1 text-xs font-medium backdrop-blur-md">
+            {(
+              [
+                { id: "playlists", label: "Playlists" },
+                { id: "history", label: "Your History" },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                onClick={() => setTab(item.id)}
+                className={`rounded-full px-3.5 py-1.5 transition-colors duration-200 ${
+                  tab === item.id
+                    ? "bg-white text-[#030303] font-semibold shadow-sm"
+                    : "text-white/70 hover:text-white"
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -162,8 +189,14 @@ export default function LibraryPage() {
                         ) : (
                           <div className="h-full w-full flex items-center justify-center text-[#717171]">
                             <Music2 className="h-10 w-10" />
-                          </div>
+                            <div className="pointer-events-none absolute bottom-2 right-2 flex h-10 w-10 items-center justify-center rounded-full bg-black/75 text-white opacity-0 group-hover:opacity-100 transition-opacity shadow-lg">
+                          <Play className="h-4 w-4 fill-current ml-0.5" />
+                        </div>
+                      </div>
                         )}
+                        <div className="pointer-events-none absolute bottom-2 right-2 flex h-10 w-10 items-center justify-center rounded-full bg-black/75 text-white opacity-0 group-hover:opacity-100 transition-opacity shadow-lg">
+                          <Play className="h-4 w-4 fill-current ml-0.5" />
+                        </div>
                       </div>
                       <div>
                         <p className="truncate text-sm font-medium text-white group-hover:underline">
@@ -172,6 +205,9 @@ export default function LibraryPage() {
                         <p className="truncate text-xs text-[#AAAAAA] mt-0.5">
                           Playlist · {pl.track_count} songs
                         </p>
+                        <div className="pointer-events-none absolute bottom-2 right-2 flex h-10 w-10 items-center justify-center rounded-full bg-black/75 text-white opacity-0 group-hover:opacity-100 transition-opacity shadow-lg">
+                          <Play className="h-4 w-4 fill-current ml-0.5" />
+                        </div>
                       </div>
                     </Link>
                   ))}
@@ -180,54 +216,15 @@ export default function LibraryPage() {
             </div>
           )}
 
-          {tab === "liked" && (
-            <div className="space-y-4">
-              {!home?.is_authenticated ? (
-                <p className="text-sm text-[#AAAAAA]">
-                  Connect YouTube Music in{" "}
-                  <Link href="/settings?tab=connections" className="text-white underline">
-                    Settings
-                  </Link>{" "}
-                  to view your Liked Music.
-                </p>
-              ) : liked.length === 0 ? (
-                <p className="text-sm text-[#AAAAAA]">No liked tracks found.</p>
-              ) : (
-                <>
-                  <div className="flex items-center justify-between">
-                    <p className="text-sm text-[#AAAAAA]">{liked.length} tracks</p>
-                    <button
-                      onClick={() => playList(liked, 0)}
-                      className="inline-flex items-center gap-2 rounded-full bg-white text-[#030303] px-4 py-1.5 text-xs font-semibold hover:bg-white/90 transition-colors"
-                    >
-                      <Play className="h-3.5 w-3.5 fill-current" />
-                      Play all
-                    </button>
-                  </div>
-                  <div className="divide-y divide-white/[0.06]">
-                    {liked.map((t, idx) => (
-                      <YTMTrackRow
-                        key={`${t.video_id}-${idx}`}
-                        track={t}
-                        index={idx}
-                        onPlay={() => playList(liked, idx)}
-                      />
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-
           {tab === "history" && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <p className="text-sm text-[#AAAAAA]">
-                  Most played tracks from your local moosik database
+                  Recently played tracks
                 </p>
-                {home && home.quick_picks.length > 0 && (
+                {history.length > 0 && (
                   <button
-                    onClick={() => playList(home.quick_picks, 0)}
+                    onClick={() => playList(history, 0)}
                     className="inline-flex items-center gap-2 rounded-full bg-white text-[#030303] px-4 py-1.5 text-xs font-semibold hover:bg-white/90 transition-colors"
                   >
                     <Play className="h-3.5 w-3.5 fill-current" />
@@ -235,16 +232,26 @@ export default function LibraryPage() {
                   </button>
                 )}
               </div>
-              <div className="divide-y divide-white/[0.06]">
-                {home?.quick_picks.map((t, idx) => (
-                  <YTMTrackRow
-                    key={`hist-${t.video_id}-${idx}`}
-                    track={t}
-                    index={idx}
-                    onPlay={() => playTrack(t)}
-                  />
-                ))}
-              </div>
+              {loadingHistory ? (
+                <div className="space-y-2">
+                  {Array.from({ length: 8 }).map((_, i) => (
+                    <div key={i} className="h-14 rounded-lg bg-[#121212] animate-pulse" />
+                  ))}
+                </div>
+              ) : history.length === 0 ? (
+                <p className="text-sm text-[#AAAAAA]">No recent listening history found.</p>
+              ) : (
+                <div className="divide-y divide-white/[0.06]">
+                  {history.map((t, idx) => (
+                    <YTMTrackRow
+                      key={`hist-${t.video_id}-${idx}`}
+                      track={t}
+                      index={idx}
+                      onPlay={() => playList(history, idx)}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </>

@@ -39,6 +39,7 @@ from ..services.ytm_player import (
     get_browse_artist,
     get_browse_playlist,
     get_explore_feed,
+    get_recent_history,
     get_home_feed,
     get_last_stream_error,
     get_liked_tracks,
@@ -139,6 +140,15 @@ def player_home(
     except Exception as e:
         logger.error(f"Error building player home feed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/history", response_model=List[PlayerTrackItem])
+def player_history(limit: int = Query(50, ge=1, le=200)):
+    try:
+        return get_recent_history(limit=limit)
+    except Exception as e:
+        logger.debug(f"Error loading player history: {e}")
+        return []
 
 
 @router.get("/explore", response_model=PlayerExploreResponse)

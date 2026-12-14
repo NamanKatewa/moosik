@@ -172,7 +172,7 @@ export default function PlaylistModals() {
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-4"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
       onClick={closePlaylistModals}
     >
       <div
@@ -180,7 +180,7 @@ export default function PlaylistModals() {
         aria-modal="true"
         aria-labelledby="playlist-modal-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-xl border border-white/15 bg-[#212121] text-white shadow-2xl overflow-hidden"
+        className="w-full max-w-md rounded-2xl border border-white/[0.12] bg-[#0B0B0D]/90 backdrop-blur-xl text-white shadow-2xl overflow-hidden"
       >
         <div className="flex items-center justify-between border-b border-white/10 px-6 py-4">
           <div className="min-w-0">
@@ -256,7 +256,7 @@ export default function PlaylistModals() {
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Enter playlist title"
-                className="w-full rounded-lg border border-white/15 bg-[#121212] px-3.5 py-2.5 text-sm text-white placeholder-[#717171] focus:border-white focus:outline-none"
+                className="w-full rounded-xl border border-white/[0.1] bg-white/[0.06] px-3.5 py-2.5 text-sm text-white placeholder-white/40 focus:border-white/30 focus:bg-white/[0.08] focus:outline-none transition-colors"
               />
             </div>
 
@@ -271,46 +271,36 @@ export default function PlaylistModals() {
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Add a description (optional)"
-                className="w-full resize-none rounded-lg border border-white/15 bg-[#121212] px-3.5 py-2 text-sm text-white placeholder-[#717171] focus:border-white focus:outline-none"
+                className="w-full resize-none rounded-xl border border-white/[0.1] bg-white/[0.06] px-3.5 py-2.5 text-sm text-white placeholder-white/40 focus:border-white/30 focus:bg-white/[0.08] focus:outline-none transition-colors"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="ytm-playlist-privacy" className="block text-xs font-medium text-[#AAAAAA]">
+              <span className="block text-xs font-medium text-white/60">
                 Privacy
-              </label>
-              <select
-                id="ytm-playlist-privacy"
-                value={privacy}
-                onChange={(e) => setPrivacy(e.target.value as PrivacyOption)}
-                className="w-full rounded-lg border border-white/15 bg-[#121212] px-3.5 py-2.5 text-sm text-white focus:border-white focus:outline-none"
-              >
+              </span>
+              <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-white/[0.06] border border-white/[0.08] p-1">
                 {PRIVACY_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label} · {opt.hint}
-                  </option>
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setPrivacy(opt.value)}
+                    title={opt.hint}
+                    className={`rounded-lg py-1.5 text-xs font-medium transition-colors ${
+                      privacy === opt.value
+                        ? "bg-white text-[#030303] font-semibold shadow-sm"
+                        : "text-white/70 hover:text-white hover:bg-white/[0.05]"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
                 ))}
-              </select>
+              </div>
             </div>
 
             {errorMsg && <p className="text-xs text-rose-400">{errorMsg}</p>}
 
-            <div className="flex items-center justify-between pt-2">
-              {!isEditMode ? (
-                <Link
-                  href="/settings?tab=studio"
-                  onClick={() => {
-                    closePlaylistModals();
-                    setNowPlayingOpen(false);
-                  }}
-                  className="inline-flex items-center gap-1.5 text-xs text-[#AAAAAA] hover:text-white transition-colors"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>AI Studio</span>
-                </Link>
-              ) : (
-                <span />
-              )}
+            <div className="flex items-center justify-end pt-2">
 
               <div className="flex items-center gap-2">
                 <button

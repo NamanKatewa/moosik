@@ -1649,6 +1649,63 @@ def _fetch_explore_discover_sync() -> Tuple[List[PlayerTrackItem], List[PlayerSh
     return discover_tracks, discover_artists
 
 
+def get_recent_history(limit: int = 50) -> List[PlayerTrackItem]:
+    """Return chronological recent listening history from the local moosik database."""
+    from ..database import SessionLocal
+    from ..models import Stream
+
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(Stream.track_clean, Stream.artist_clean, Stream.duration_ms)
+            .filter(Stream.track_clean.isnot(None), Stream.track_clean != "")
+            .order_by(Stream.played_at.desc())
+            .limit(limit * 3)
+            .all()
+        )
+    finally:
+        db.close()
+
+    tracks: List[PlayerTrackItem] = []
+    seen = set()
+    candidates: List[Tuple[str, str, Optional[int]]] = []
+    for track_clean, artist_clean, duration_ms in rows:
+        title = (track_clean or "").strip()
+        artist = (artist_clean or "").strip() or "Unknown Artist"
+        key = (title.lower(), artist.lower())
+        if not title or key in seen:
+            continue
+        seen.add(key)
+        candidates.append((title, artist, int(duration_ms / 1000) if duration_ms else None))
+        if len(candidates) >= limit:
+            break
+
+    def _resolve_hist_item(idx: int, title: str, artist: str, dur: Optional[int]) -> PlayerTrackItem:
+        try:
+            ytm = _get_ytm(require_auth=False)
+            res = ytm.search(f"{title} {artist}", filter="songs", limit=1)
+            if res:
+                norm = _normalize_track(res[0])
+                if norm:
+                    return norm
+        except Exception:
+            pass
+        return PlayerTrackItem(
+            video_id=f"local:{idx}:{title[:24]}",
+            title=title,
+            artist=artist,
+            duration_seconds=dur,
+        )
+
+    futures = [
+        _YTM_EXECUTOR.submit(_resolve_hist_item, idx, title, artist, dur)
+        for idx, (title, artist, dur) in enumerate(candidates)
+    ]
+    for f in futures:
+        tracks.append(f.result())
+    return tracks
+
+
 def get_explore_feed(country: str = "IN") -> PlayerExploreResponse:
     global _EXPLORE_CACHE
     with _FEED_LOCK:
