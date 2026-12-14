@@ -330,3 +330,54 @@ export function sampleAudioBands(
     false
   );
 }
+
+export function sampleSpectrumBars(
+  audio: HTMLAudioElement | null,
+  isPlaying: boolean,
+  timeMs: number,
+  outBars: Float32Array
+): boolean {
+  const count = outBars.length;
+  if (count === 0) return false;
+
+  if (!isPlaying) {
+    for (let i = 0; i < count; i++) {
+      outBars[i] *= 0.82;
+    }
+    return false;
+  }
+
+  const cached = getCachedEntry(audio);
+  const entry = cached && cached.ctx.state === "running" ? cached : ensureAudioAnalyser(audio);
+  if (entry && entry.ctx.state === "running") {
+    entry.analyser.getByteFrequencyData(entry.freqData);
+    const maxBin = Math.min(160, entry.freqData.length - 1);
+    const peakScale = 1 / Math.max(0.22, entry.runningPeak);
+
+    for (let i = 0; i < count; i++) {
+      const t0 = i / count;
+      const t1 = (i + 1) / count;
+      const b0 = 1 + Math.floor(Math.pow(t0, 1.55) * (maxBin - 1));
+      const b1 = Math.max(b0 + 1, 1 + Math.floor(Math.pow(t1, 1.55) * (maxBin - 1)));
+      let sum = 0;
+      for (let b = b0; b < b1 && b <= maxBin; b++) {
+        sum += entry.freqData[b] || 0;
+      }
+      const avg = sum / Math.max(1, b1 - b0) / 255;
+      const tilt = 1 + t0 * 0.85;
+      const target = Math.min(1, Math.pow(avg * peakScale * 1.2 * tilt, 0.85));
+      const prev = outBars[i] || 0;
+      outBars[i] = target > prev ? prev * 0.25 + target * 0.75 : prev * 0.72 + target * 0.28;
+    }
+    return true;
+  }
+
+  const t = timeMs * 0.0022;
+  for (let i = 0; i < count; i++) {
+    const pos = i / Math.max(1, count - 1);
+    const target = 0.18 + 0.22 * (0.5 + 0.5 * Math.sin(t + pos * 7.5)) * (0.5 + 0.5 * Math.cos(t * 0.7 - pos * 4.2));
+    const prev = outBars[i] || 0;
+    outBars[i] = prev * 0.75 + target * 0.25;
+  }
+  return false;
+}
