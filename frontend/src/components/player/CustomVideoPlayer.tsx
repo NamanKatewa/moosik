@@ -1,18 +1,15 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
 import { getArtworkSrc, getPlayerVideoUrl } from "@/lib/api";
 import { usePlayer } from "./PlayerContext";
 
-export default function CustomVideoPlayer() {
+export default function CustomVideoPlayer({ isVisible = true }: { isVisible?: boolean }) {
   const {
     currentTrack,
-    videoBuffering,
     videoError,
     videoQuality,
     musicVideo,
-    loadingMusicVideo,
     bindVideoElement,
     syncAudioWithVideoReady,
     pauseAudioForVideoBuffer,
@@ -37,10 +34,6 @@ export default function CustomVideoPlayer() {
   const posterUrl = currentTrack.artwork_url
     ? getArtworkSrc(currentTrack.artwork_url, { maxRes: true })
     : undefined;
-  // Only reflect video-level buffering/loading here; isBuffering tracks the
-  // audio element and can stay true even while the video is playing.
-  const showSpinner =
-    (loadingMusicVideo || !activeVideoId || videoBuffering) && !videoError;
   const effectiveAspect = videoAspect ?? 16 / 9;
   const stageStyle: React.CSSProperties = {
         aspectRatio: `${effectiveAspect}`,
@@ -79,13 +72,21 @@ export default function CustomVideoPlayer() {
             if (vw > 0 && vh > 0) {
               setVideoAspect(vw / vh);
             }
-            syncAudioWithVideoReady();
+            if (isVisible) syncAudioWithVideoReady();
           }}
-          onCanPlay={syncAudioWithVideoReady}
-          onWaiting={pauseAudioForVideoBuffer}
-          onPlaying={syncAudioWithVideoReady}
+          onCanPlay={() => {
+            if (isVisible) syncAudioWithVideoReady();
+          }}
+          onWaiting={() => {
+            if (isVisible) pauseAudioForVideoBuffer();
+          }}
+          onPlaying={() => {
+            if (isVisible) syncAudioWithVideoReady();
+          }}
           onError={() => {
-            recoverAudioFromVideoError("Official music video stream unavailable for this track.");
+            if (isVisible) {
+              recoverAudioFromVideoError("Official music video stream unavailable for this track.");
+            }
           }}
           className="h-full w-full object-contain bg-black"
         />
@@ -112,15 +113,6 @@ export default function CustomVideoPlayer() {
             />
           )}
           <p className="text-sm text-white/90">{videoError}</p>
-        </div>
-      )}
-
-      {/* Centered Buffering Indicator */}
-      {showSpinner && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25">
-          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-black/65 backdrop-blur-sm">
-            <Loader2 className="h-6 w-6 animate-spin text-white" />
-          </div>
         </div>
       )}
 

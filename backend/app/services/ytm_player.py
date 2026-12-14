@@ -1544,6 +1544,111 @@ def _fetch_explore_moods_sync() -> List[PlayerMoodCategory]:
     return moods
 
 
+def _fetch_explore_discover_sync() -> Tuple[List[PlayerTrackItem], List[PlayerShelfItem]]:
+    """Recommend unheard tracks and artists based on the user's listening history."""
+    from sqlalchemy import func
+    from ..database import SessionLocal
+    from ..models import Stream
+
+    db = SessionLocal()
+    try:
+        top_artists_rows = (
+            db.query(Stream.artist_clean, func.count(Stream.id).label("cnt"))
+            .filter(Stream.artist_clean.isnot(None), Stream.artist_clean != "")
+            .group_by(Stream.artist_clean)
+            .order_by(func.count(Stream.id).desc())
+            .limit(8)
+            .all()
+        )
+        heard_artists = {
+            (r[0] or "").strip().lower()
+            for r in db.query(Stream.artist_clean).distinct().all()
+            if r[0]
+        }
+        heard_tracks = {
+            ((r[0] or "").strip().lower(), (r[1] or "").strip().lower())
+            for r in db.query(Stream.track_clean, Stream.artist_clean).distinct().all()
+            if r[0] and r[1]
+        }
+        seed_videos: List[str] = []
+    except Exception as e:
+        logger.debug(f"Discover history query failed: {e}")
+        return [], []
+    finally:
+        db.close()
+
+    if not top_artists_rows and not seed_videos:
+        # Fallback: use YouTube Music charts as seeds when local history is empty
+        try:
+            top_songs, _, _ = _fetch_explore_charts_sync("IN")
+            seed_videos = [t.video_id for t in top_songs[:2] if t.video_id]
+        except Exception:
+            return [], []
+
+    ytm = _get_ytm(require_auth=False)
+    discover_tracks: List[PlayerTrackItem] = []
+    discover_artists: List[PlayerShelfItem] = []
+    seen_video_ids = set()
+    seen_artist_names = set()
+
+    # If no YouTube video_id in history (e.g. Spotify-only history), resolve one from top artist
+    if not seed_videos and top_artists_rows:
+        try:
+            res = ytm.search(top_artists_rows[0][0], filter="songs", limit=3)
+            seed_videos = [r["videoId"] for r in (res or []) if r.get("videoId")]
+        except Exception as e:
+            logger.debug(f"Discover seed search failed: {e}")
+
+    # 1. Pull related tracks from recent seed videos via watch playlist
+    for vid in seed_videos[:2]:
+        try:
+            watch = ytm.get_watch_playlist(videoId=vid, limit=15)
+            for raw in (watch or {}).get("tracks") or []:
+                norm = _normalize_track(raw)
+                if not norm or norm.video_id in seen_video_ids:
+                    continue
+                t_key = (norm.title.strip().lower(), norm.artist.strip().lower())
+                if t_key in heard_tracks:
+                    continue
+                seen_video_ids.add(norm.video_id)
+                discover_tracks.append(norm)
+                if len(discover_tracks) >= 12:
+                    break
+        except Exception as e:
+            logger.debug(f"Discover watch playlist failed for {vid}: {e}")
+        if len(discover_tracks) >= 12:
+            break
+
+    # 2. Find unheard related artists from top seed artists
+    for artist_name, _ in top_artists_rows[:2]:
+        if len(discover_artists) >= 10:
+            break
+        try:
+            res = ytm.search(artist_name, filter="artists", limit=1)
+            browse_id = (res or [{}])[0].get("browseId")
+            if not browse_id:
+                continue
+            artist_data = ytm.get_artist(browse_id)
+            related = ((artist_data or {}).get("related") or {}).get("results") or []
+            for entry in related:
+                name = (entry.get("title") or entry.get("artist") or "").strip()
+                if not name:
+                    continue
+                n_low = name.lower()
+                if n_low in heard_artists or n_low in seen_artist_names:
+                    continue
+                norm_artist = _normalize_shelf_item({**entry, "resultType": "artist"})
+                if norm_artist:
+                    seen_artist_names.add(n_low)
+                    discover_artists.append(norm_artist)
+                    if len(discover_artists) >= 10:
+                        break
+        except Exception as e:
+            logger.debug(f"Discover related artists failed for {artist_name}: {e}")
+
+    return discover_tracks, discover_artists
+
+
 def get_explore_feed(country: str = "IN") -> PlayerExploreResponse:
     global _EXPLORE_CACHE
     with _FEED_LOCK:
@@ -1553,14 +1658,18 @@ def get_explore_feed(country: str = "IN") -> PlayerExploreResponse:
 
     charts_future = _YTM_EXECUTOR.submit(_fetch_explore_charts_sync, country)
     moods_future = _YTM_EXECUTOR.submit(_fetch_explore_moods_sync)
+    discover_future = _YTM_EXECUTOR.submit(_fetch_explore_discover_sync)
     top_songs, top_videos, top_artists = charts_future.result()
     moods = moods_future.result()
+    discover_tracks, discover_artists = discover_future.result()
 
     resp = PlayerExploreResponse(
         top_songs=top_songs,
         top_videos=top_videos,
         top_artists=top_artists,
         moods=moods,
+        discover_tracks=discover_tracks,
+        discover_artists=discover_artists,
     )
     with _FEED_LOCK:
         _EXPLORE_CACHE = (time.time(), country, resp)

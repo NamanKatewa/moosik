@@ -743,6 +743,8 @@ class PlayerExploreResponse(BaseModel):
     top_videos: List[PlayerTrackItem] = Field(default_factory=list)
     top_artists: List[PlayerShelfItem] = Field(default_factory=list)
     moods: List[PlayerMoodCategory] = Field(default_factory=list)
+    discover_tracks: List[PlayerTrackItem] = Field(default_factory=list)
+    discover_artists: List[PlayerShelfItem] = Field(default_factory=list)
 
 
 class PlayerSearchResponse(BaseModel):
