@@ -10,9 +10,7 @@ import {
   Music2,
   Pencil,
   Play,
-  Search,
   Shuffle,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import {
@@ -414,22 +412,6 @@ export default function PlaylistDetailPage() {
             <p className="text-xs text-[#AAAAAA]">
               Use the Save to playlist icon on any track row or Now Playing sheet to add songs here.
             </p>
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-            <Link
-              href="/search"
-              className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#030303] hover:bg-white/90 transition-colors"
-            >
-              <Search className="h-3.5 w-3.5" />
-              Search songs
-            </Link>
-            <Link
-              href="/settings?tab=studio"
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 px-4 py-2 text-xs font-medium text-white hover:bg-white/10 transition-colors"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              AI Studio
-            </Link>
           </div>
         </div>
       ) : (
