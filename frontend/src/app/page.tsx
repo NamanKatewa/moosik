@@ -95,7 +95,7 @@ export default function HomePage() {
           if (cancelled) return;
           setData((current) => ({
             ...res,
-            quick_picks: res.quick_picks.length ? res.quick_picks : current?.quick_picks ?? [],
+            quick_picks: current?.quick_picks?.length ? current.quick_picks : res.quick_picks,
           }));
           if (res.ytm_shelves_ready) {
             if (warmupPoll) clearInterval(warmupPoll);

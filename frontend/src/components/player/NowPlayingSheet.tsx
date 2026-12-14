@@ -455,8 +455,13 @@ export default function NowPlayingSheet() {
               </div>
             )}
 
-            {showCustomVideo && currentTrack && (
-              <CustomVideoPlayer />
+            {currentTrack && (
+              <div
+                className={showCustomVideo ? "w-full flex items-center justify-center" : "hidden"}
+                aria-hidden={!showCustomVideo}
+              >
+                <CustomVideoPlayer isVisible={showCustomVideo} />
+              </div>
             )}
 
             {/* Kept mounted offscreen only for rare audio-stream failure IFrame fallback */}

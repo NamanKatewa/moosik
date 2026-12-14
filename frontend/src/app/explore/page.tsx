@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Flame, Smile, TrendingUp, X } from "lucide-react";
+import { ArrowLeft, Flame, Smile, TrendingUp, X } from "lucide-react";
 import {
   getMoodPlaylists,
   getPlayerExplore,
@@ -94,17 +94,6 @@ export default function ExplorePage() {
 
   return (
     <div className="space-y-10">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-2xl font-bold tracking-tight text-white">Explore</h1>
-        <div className="flex items-center gap-2 text-xs text-[#AAAAAA]">
-          <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#1A1A1A] px-3 py-2 text-white">
-            <TrendingUp className="h-4 w-4" /> Charts
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#1A1A1A] px-3 py-2 text-white">
-            <Smile className="h-4 w-4" /> Moods & genres
-          </span>
-        </div>
-      </div>
 
       {loadError && !data && (
         <div className="rounded-xl bg-[#0F0F0F] border border-white/10 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -130,48 +119,31 @@ export default function ExplorePage() {
       {/* Mood page (full view) */}
       {selectedMood ? (
         <section className="space-y-6">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3.5">
             <button
               onClick={() => {
                 setSelectedMood(null);
                 setMoodPlaylists([]);
               }}
-              className="rounded-full border border-white/15 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/10 transition-colors"
+              aria-label="Back to Explore"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-white transition-colors"
             >
-              Back
+              <ArrowLeft className="h-6 w-6" />
             </button>
-            <h2 className="text-2xl font-bold tracking-tight text-white">{selectedMood}</h2>
+            <h2 className="text-3xl font-bold tracking-tight text-white">{selectedMood}</h2>
           </div>
 
-          {data?.moods?.length ? (
-            <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
-              {data.moods.flatMap((cat) => cat.items || []).slice(0, 24).map((m, idx) => (
-                <button
-                  key={`${m.params}-${idx}`}
-                  onClick={() => handleOpenMood(m.title, m.params)}
-                  className={`shrink-0 rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${
-                    selectedMood === m.title
-                      ? "bg-white text-[#030303]"
-                      : "bg-white/10 text-white hover:bg-white/20"
-                  }`}
-                >
-                  {m.title}
-                </button>
-              ))}
-            </div>
-          ) : null}
-
           {loadingMood ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-6 w-full">
               {Array.from({ length: 10 }).map((_, i) => (
-                <div key={i} className="space-y-2">
-                  <div className="aspect-square rounded-md bg-[#121212] animate-pulse" />
-                  <div className="h-4 w-28 rounded bg-[#121212] animate-pulse" />
+                <div key={i} className="space-y-2.5 w-full">
+                  <div className="aspect-square w-full rounded-lg bg-[#121212] animate-pulse" />
+                  <div className="h-4 w-3/4 rounded bg-[#121212] animate-pulse" />
                 </div>
               ))}
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-6 w-full [&>*]:w-full">
               {moodPlaylists.map((item, idx) => (
                 <YTMShelfCard key={`mood-pl-${idx}`} item={item} />
               ))}
@@ -180,26 +152,22 @@ export default function ExplorePage() {
         </section>
       ) : (
       <>
-      {/* Top Songs */}
-      {data && data.top_songs.length > 0 && (
+      {/* Discover Tracks */}
+      {data && (data as any).discover_tracks?.length > 0 && (
         <section className="space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-xl font-bold tracking-tight text-white flex items-center gap-2">
-              <Flame className="h-5 w-5 text-[#FF0000]" />
-              Top songs
-            </h2>
+            <h2 className="text-2xl font-bold tracking-tight text-white">Discover tracks</h2>
             <button
-              onClick={() => playList(data.top_songs, 0)}
-              className="rounded-full border border-white/20 hover:bg-white/10 px-4 py-1.5 text-xs font-medium text-white transition-colors"
+              onClick={() => playList((data as any).discover_tracks, 0)}
+              className="rounded-full border border-white/15 hover:bg-white/10 px-4 py-1.5 text-xs font-medium text-white transition-colors"
             >
               Play all
             </button>
           </div>
-
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-6 gap-y-1">
-            {data.top_songs.slice(0, 16).map((t, idx) => (
+            {(data as any).discover_tracks.map((t: any, idx: number) => (
               <YTMTrackRow
-                key={`${t.video_id}-${idx}`}
+                key={`discover-${t.video_id}-${idx}`}
                 track={t}
                 index={idx}
                 onPlay={() => playTrack(t)}
@@ -209,13 +177,13 @@ export default function ExplorePage() {
         </section>
       )}
 
-      {/* Top Artists */}
-      {data && data.top_artists.length > 0 && (
+      {/* Discover Artists */}
+      {data && (data as any).discover_artists?.length > 0 && (
         <section className="space-y-4">
-          <h2 className="text-xl font-bold tracking-tight text-white">Top artists</h2>
+          <h2 className="text-2xl font-bold tracking-tight text-white">Artists to explore</h2>
           <div className="flex gap-5 overflow-x-auto pb-2">
-            {data.top_artists.map((artist, idx) => (
-              <YTMShelfCard key={`chart-artist-${idx}`} item={artist} />
+            {(data as any).discover_artists.map((artist: any, idx: number) => (
+              <YTMShelfCard key={`discover-artist-${idx}`} item={artist} />
             ))}
           </div>
         </section>
@@ -223,26 +191,31 @@ export default function ExplorePage() {
 
       {/* Moods & Genres */}
       {data && data.moods.length > 0 && (
-        <section className="space-y-6">
-          <h2 className="text-xl font-bold tracking-tight text-white">Moods & genres</h2>
-          <div className="space-y-6">
-            {data.moods.map((cat) => (
-              <div key={cat.category} className="space-y-3">
-                <h3 className="text-sm font-semibold text-[#AAAAAA]">{cat.category}</h3>
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5">
-                  {cat.items.map((m) => (
-                    <button
-                      key={m.params}
-                      onClick={() => handleOpenMood(m.title, m.params)}
-                      className="rounded-md bg-[#1A1A1A] hover:bg-[#242424] px-3.5 py-2.5 text-left text-sm font-medium text-white truncate transition-colors"
-                    >
-                      {m.title}
-                    </button>
-                  ))}
-                </div>
+        <section className="space-y-8">
+          {data.moods
+            .filter(
+              (cat) =>
+                cat.category.toLowerCase() !== "for you" &&
+                cat.category.toLowerCase() !== "genres"
+            )
+            .map((cat) => (
+            <div key={cat.category} className="space-y-3">
+              <h2 className="text-2xl font-bold tracking-tight text-white">
+                {cat.category}
+              </h2>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                {cat.items.map((m) => (
+                  <button
+                    key={m.params}
+                    onClick={() => handleOpenMood(m.title, m.params)}
+                    className="group flex items-center justify-between rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] hover:border-white/[0.14] px-4 py-3.5 text-left text-sm font-medium text-white/90 hover:text-white transition-all duration-200"
+                  >
+                    <span className="truncate">{m.title}</span>
+                  </button>
+                ))}
               </div>
-            ))}
-          </div>
+            </div>
+          ))}
         </section>
       )}
       </>
