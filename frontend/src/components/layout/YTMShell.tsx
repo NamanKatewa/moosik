@@ -72,6 +72,10 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
     }
   }, [pathname, searchParams]);
 
+  useEffect(() => {
+    setNowPlayingOpen(false);
+  }, [pathname, setNowPlayingOpen]);
+
   useEffect(() => window.moosik?.onUpdateAvailable(setDesktopUpdate), []);
 
   useEffect(() => {
