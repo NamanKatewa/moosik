@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="moosik.png" alt="moosik" width="96" />
+  <img src="frontend/public/logo.png" alt="moosik" width="96" />
   <h1>moosik</h1>
   <p><strong>A music player built to be worth looking at.</strong></p>
   <p>Visualizer, karaoke, music videos, and calm playback. Everything stays local.</p>
@@ -15,11 +15,11 @@
 </div>
 
 <div align="center">
-  <video src="docs/media/hero.mp4" autoplay loop muted playsinline controls width="100%"></video>
+  <img src="docs/media/hero.webp" alt="moosik now playing" width="100%" />
 </div>
 
 <div align="center">
-  <video src="docs/media/home.mp4" autoplay loop muted playsinline controls width="100%"></video>
+  <img src="docs/media/home.webp" alt="moosik home" width="100%" />
 </div>
 
 ---

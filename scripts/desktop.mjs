@@ -76,7 +76,7 @@ if (command === "dev") {
   run(fs.existsSync(python) ? python : "python", [path.join(root, "scripts", "prepare-icons.py")]);
   if (command === "release" && process.env.GITHUB_REF_NAME) {
     const version = process.env.GITHUB_REF_NAME.replace(/^v/, "");
-    run("npm", ["version", version, "--no-git-tag-version"]);
+    run("npm", ["version", version, "--no-git-tag-version", "--allow-same-version"]);
   }
   const stage = path.join(root, "release-resources");
   fs.rmSync(stage, { recursive: true, force: true });
