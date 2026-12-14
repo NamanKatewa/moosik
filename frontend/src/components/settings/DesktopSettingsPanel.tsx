@@ -88,9 +88,14 @@ export default function DesktopSettingsPanel() {
             setMessage("");
             try {
               const res = await window.moosik!.checkForUpdates!();
-              if (res.available && res.url) {
-                setMessage(`moosik ${res.version} is available. Opening download page...`);
-                await window.moosik!.openRelease(res.url);
+              if (res.available) {
+                if (res.canAutoInstall && window.moosik?.downloadUpdate) {
+                  setMessage(`Downloading moosik ${res.version} in app...`);
+                  await window.moosik.downloadUpdate();
+                } else if (res.url) {
+                  setMessage(`moosik ${res.version} is available. Because moosik is a free, unsigned app, install it manually from GitHub.`);
+                  await window.moosik!.openRelease(res.url);
+                }
               } else {
                 setMessage(res.error || res.message || `You are up to date (v${res.currentVersion}).`);
               }
