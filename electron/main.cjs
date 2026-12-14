@@ -181,24 +181,23 @@ function checkForUpdates() {
 
 function startUpdater() {
   autoUpdater.logger = createUpdaterLogger();
-  autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = false;
   autoUpdater.disableWebInstaller = true;
 
-  let lastLoggedPercent = -1;
   autoUpdater.on("checking-for-update", () => appendUpdaterLog("info", "checking for updates"));
-  autoUpdater.on("update-available", (info) => appendUpdaterLog("info", `update available: ${info?.version || "unknown"}`));
-  autoUpdater.on("update-not-available", (info) => appendUpdaterLog("info", `up to date (${info?.version || app.getVersion()})`));
-  autoUpdater.on("download-progress", (progress) => {
-    const percent = Math.floor(Number(progress?.percent) || 0);
-    if (percent >= lastLoggedPercent + 25) {
-      lastLoggedPercent = percent;
-      appendUpdaterLog("info", `download ${Math.min(percent, 100)}%`);
+  autoUpdater.on("update-available", (info) => {
+    const version = info?.version || "latest";
+    appendUpdaterLog("info", `update available: ${version}`);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("desktop:update-available", {
+        version,
+        url: "https://github.com/NamanKatewa/moosik/releases/latest",
+        kind: "Download the latest installer",
+      });
     }
   });
-  autoUpdater.on("update-downloaded", (info) => {
-    appendUpdaterLog("info", `update ${info?.version || "unknown"} downloaded; installs silently on quit`);
-  });
+  autoUpdater.on("update-not-available", (info) => appendUpdaterLog("info", `up to date (${info?.version || app.getVersion()})`));
   autoUpdater.on("error", (error) => appendUpdaterLog("error", `updater error: ${summarizeError(error)}`));
 
   try {

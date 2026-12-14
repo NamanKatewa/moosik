@@ -501,7 +501,26 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
       </main>
 
       <NowPlayingSheet />
-      {desktopUpdate && <div className="fixed bottom-24 right-5 z-[90] max-w-sm rounded-xl border border-white/15 bg-[#151515] p-4 shadow-xl"><p className="text-sm font-medium text-white">moosik {desktopUpdate.version} is available</p><p className="mt-1 text-xs text-[#aaa]">{desktopUpdate.kind} to update.</p><button onClick={() => window.moosik?.openRelease(desktopUpdate.url)} className="mt-3 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-black">Download update</button><button onClick={() => setDesktopUpdate(null)} className="ml-2 rounded-full px-3 py-1.5 text-xs text-[#aaa]">Later</button></div>}
+      {desktopUpdate && (
+        <div className="fixed bottom-24 right-5 z-[90] max-w-sm rounded-2xl border border-white/[0.12] bg-[#0B0B0D]/90 p-5 shadow-2xl backdrop-blur-xl">
+          <p className="text-sm font-semibold text-white">moosik {desktopUpdate.version} is available</p>
+          <p className="mt-1 text-xs text-white/60">{desktopUpdate.kind} to update.</p>
+          <div className="mt-4 flex items-center gap-2">
+            <button
+              onClick={() => window.moosik?.openRelease(desktopUpdate.url)}
+              className="rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-[#030303] hover:bg-white/90 transition-colors"
+            >
+              Download update
+            </button>
+            <button
+              onClick={() => setDesktopUpdate(null)}
+              className="rounded-full px-3.5 py-1.5 text-xs font-medium text-white/65 hover:text-white hover:bg-white/[0.06] transition-colors"
+            >
+              Later
+            </button>
+          </div>
+        </div>
+      )}
       {(newPlaylistModalOpen || editPlaylistTarget || saveTrackTarget) && <PlaylistModals />}
       <OnboardingDialog />
       <PlayerBar />
