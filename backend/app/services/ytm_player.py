@@ -2078,9 +2078,15 @@ def get_browse_playlist(playlist_id: str, limit: int = 200) -> YTMPlaylistDetail
         vid = t.get("videoId")
         if not vid:
             continue
-        artist_name, _ = _extract_artists(t)
+        artist_name, artist_id = _extract_artists(t)
+        artist_refs = [
+            {"name": a.get("name", ""), "id": a.get("id")}
+            for a in (t.get("artists") or [])
+            if isinstance(a, dict) and a.get("name")
+        ]
         album_obj = t.get("album")
         album_name = album_obj.get("name") if isinstance(album_obj, dict) else None
+        album_id = album_obj.get("id") if isinstance(album_obj, dict) else None
         dur_sec = t.get("duration_seconds") or _parse_duration_text(t.get("duration"))
         like_status = _extract_like_status(t) or ("LIKE" if playlist_id == "LM" else None)
         tracks.append(
@@ -2088,7 +2094,10 @@ def get_browse_playlist(playlist_id: str, limit: int = 200) -> YTMPlaylistDetail
                 video_id=vid,
                 title=t.get("title") or "Unknown Track",
                 artist=artist_name,
+                artist_id=artist_id,
+                artists=artist_refs,
                 album=album_name,
+                album_id=album_id,
                 duration_seconds=dur_sec,
                 set_video_id=t.get("setVideoId"),
                 thumbnail_url=_pick_thumb(t.get("thumbnails"), size=160)

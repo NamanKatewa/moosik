@@ -77,12 +77,9 @@ export function YTMTrackRow({
         </button>
 
         <div className="min-w-0 flex-1">
-          <button
-            onClick={handlePlay}
-            className="block max-w-full truncate text-left text-sm font-medium text-white hover:underline"
-          >
+          <p className="truncate text-sm font-medium text-white">
             {track.title}
-          </button>
+          </p>
           <div className="flex items-center gap-1.5 text-xs text-[#AAAAAA] truncate">
             {track.is_explicit && (
               <span className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-[2px] bg-[#717171] text-[9px] font-bold text-[#030303] shrink-0">
@@ -315,7 +312,7 @@ export function YTMShelfCard({ item, fluid = false }: { item: PlayerShelfItem; f
           <button
             type="button"
             onClick={handlePlaySong}
-            className="block max-w-full truncate text-left text-sm font-medium text-white hover:underline"
+            className="block max-w-full truncate text-left text-sm font-medium text-white"
           >
             {item.title}
           </button>

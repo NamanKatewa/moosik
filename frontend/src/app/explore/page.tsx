@@ -10,6 +10,7 @@ import {
   PlayerShelfItem,
 } from "@/lib/api";
 import { usePlayer } from "@/components/player/PlayerContext";
+import BackButton from "@/components/ui/BackButton";
 import { YTMShelfCard, YTMTrackRow } from "@/components/ytm/YTMItems";
 
 export default function ExplorePage() {
@@ -120,16 +121,13 @@ export default function ExplorePage() {
       {selectedMood ? (
         <section className="space-y-6">
           <div className="flex items-center gap-3.5">
-            <button
+            <BackButton
               onClick={() => {
                 setSelectedMood(null);
                 setMoodPlaylists([]);
               }}
-              aria-label="Back to Explore"
-              className="flex h-10 w-10 items-center justify-center rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-white transition-colors"
-            >
-              <ArrowLeft className="h-6 w-6" />
-            </button>
+              ariaLabel="Back to Explore"
+            />
             <h2 className="text-3xl font-bold tracking-tight text-white">{selectedMood}</h2>
           </div>
 

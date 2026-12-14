@@ -4,9 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
+  CopyMinus,
   ListPlus,
   Loader2,
-  MoreVertical,
   Music2,
   Pencil,
   Play,
@@ -24,6 +24,7 @@ import {
   YTMPlaylistDetail,
 } from "@/lib/api";
 import { usePlayer } from "@/components/player/PlayerContext";
+import BackButton from "@/components/ui/BackButton";
 import { YTMTrackRow } from "@/components/ytm/YTMItems";
 
 export default function PlaylistDetailPage() {
@@ -47,6 +48,8 @@ export default function PlaylistDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [dragTrackIdx, setDragTrackIdx] = useState<number | null>(null);
+  const [dragOverTrackIdx, setDragOverTrackIdx] = useState<number | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -118,6 +121,25 @@ export default function PlaylistDetailPage() {
       optimisticUpdateLibraryPlaylist(playlistId, { track_count: prevDetail.track_count });
       setActionError(err instanceof Error ? err.message : "Failed to remove track.");
     }
+  };
+
+  const handleReorderTrack = (fromIndex: number, toIndex: number) => {
+    if (!detail || !isOwnedPlaylist || fromIndex === toIndex) return;
+    setDetail((prev) => {
+      if (!prev) return prev;
+      const tracks = [...(prev.tracks || [])];
+      if (
+        fromIndex < 0 ||
+        fromIndex >= tracks.length ||
+        toIndex < 0 ||
+        toIndex >= tracks.length
+      ) {
+        return prev;
+      }
+      const [moved] = tracks.splice(fromIndex, 1);
+      tracks.splice(toIndex, 0, moved);
+      return { ...prev, tracks };
+    });
   };
 
   const handleDeletePlaylist = async () => {
@@ -194,13 +216,26 @@ export default function PlaylistDetailPage() {
 
   if (loading) {
     return (
-      <div className="space-y-6 pt-4">
-        <div className="flex flex-col sm:flex-row gap-6">
-          <div className="h-52 w-52 rounded-lg bg-[#181818] animate-pulse shrink-0" />
-          <div className="space-y-3 flex-1 pt-4">
-            <div className="h-8 w-64 rounded bg-[#181818] animate-pulse" />
-            <div className="h-4 w-40 rounded bg-[#181818] animate-pulse" />
+      <div className="space-y-8">
+        <div>
+          <BackButton onClick={() => router.push("/library")} ariaLabel="Back to Library" />
+        </div>
+        <div className="flex flex-col sm:flex-row items-start sm:items-end gap-8">
+          <div className="h-52 w-52 sm:h-64 sm:w-64 rounded-2xl bg-white/[0.06] animate-pulse shrink-0" />
+          <div className="space-y-4 flex-1">
+            <div className="h-11 w-72 rounded-xl bg-white/[0.06] animate-pulse" />
+            <div className="h-4 w-44 rounded bg-white/[0.05] animate-pulse" />
+            <div className="flex flex-wrap gap-2.5 pt-2">
+              <div className="h-9 w-24 rounded-full bg-white/[0.08] animate-pulse" />
+              <div className="h-9 w-28 rounded-full bg-white/[0.05] animate-pulse" />
+              <div className="h-9 w-32 rounded-full bg-white/[0.05] animate-pulse" />
+            </div>
           </div>
+        </div>
+        <div className="rounded-2xl border border-white/[0.07] bg-white/[0.03] px-4 py-3 space-y-3">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="h-12 rounded-lg bg-white/[0.04] animate-pulse" />
+          ))}
         </div>
       </div>
     );
@@ -218,7 +253,10 @@ export default function PlaylistDetailPage() {
     video_id: t.video_id,
     title: t.title,
     artist: t.artist,
+    artist_id: (t as { artist_id?: string | null }).artist_id,
+    artists: (t as { artists?: Array<{ name: string; id?: string | null }> }).artists,
     album: t.album,
+    album_id: (t as { album_id?: string | null }).album_id,
     duration_seconds: t.duration_seconds,
     duration_text: t.duration_seconds
       ? `${Math.floor(t.duration_seconds / 60)}:${String(t.duration_seconds % 60).padStart(2, "0")}`
@@ -233,9 +271,13 @@ export default function PlaylistDetailPage() {
 
   return (
     <div className="space-y-8">
+      <div>
+        <BackButton onClick={() => router.push("/library")} ariaLabel="Back to Library" />
+      </div>
+
       {/* Playlist Hero Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-end gap-6">
-        <div className="h-48 w-48 sm:h-56 sm:w-56 shrink-0 overflow-hidden rounded-lg bg-[#181818] shadow-xl">
+      <div className="flex flex-col sm:flex-row items-start sm:items-end gap-8">
+        <div className="h-52 w-52 sm:h-64 sm:w-64 shrink-0 overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.04] shadow-2xl">
           {detail.thumbnail_url ? (
             <img
               src={getArtworkSrc(detail.thumbnail_url, { highRes: true })}
@@ -250,8 +292,8 @@ export default function PlaylistDetailPage() {
           )}
         </div>
 
-        <div className="min-w-0 flex-1 space-y-3">
-          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
+        <div className="min-w-0 flex-1 space-y-4">
+          <h1 className="text-4xl sm:text-5xl font-bold tracking-tight text-white">
             {detail.title}
           </h1>
           {detail.description && (
@@ -265,7 +307,7 @@ export default function PlaylistDetailPage() {
             {detail.privacy ? ` · ${detail.privacy.toLowerCase()}` : ""}
           </p>
 
-          <div className="flex flex-wrap items-center gap-3 pt-2">
+          <div className="flex flex-wrap items-center gap-2.5 pt-2">
             <button
               onClick={() => playList(playableTracks, 0, false)}
               disabled={playableTracks.length === 0}
@@ -278,94 +320,58 @@ export default function PlaylistDetailPage() {
             <button
               onClick={() => playList(playableTracks, 0, true)}
               disabled={playableTracks.length === 0}
-              className="inline-flex items-center gap-2 rounded-full border border-white/25 hover:bg-white/10 px-5 py-2 text-sm font-medium text-white disabled:opacity-40 transition-colors"
+              className="inline-flex items-center gap-2 rounded-full bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] backdrop-blur-md px-4 py-2 text-sm font-medium text-white/90 hover:text-white disabled:opacity-40 transition-all duration-200"
             >
               <Shuffle className="h-4 w-4" />
               Shuffle
             </button>
 
+            <button
+              type="button"
+              onClick={() => playableTracks.forEach((t) => addToQueue(t))}
+              disabled={playableTracks.length === 0}
+              className="inline-flex items-center gap-2 rounded-full bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] backdrop-blur-md px-4 py-2 text-sm font-medium text-white/90 hover:text-white disabled:opacity-40 transition-all duration-200"
+            >
+              <ListPlus className="h-4 w-4" />
+              Add to queue
+            </button>
+
+            <Link
+              href={`/settings?tab=clean&playlist=${encodeURIComponent(detail.id)}`}
+              className="inline-flex items-center gap-2 rounded-full bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] backdrop-blur-md px-4 py-2 text-sm font-medium text-white/90 hover:text-white transition-all duration-200"
+            >
+              <CopyMinus className="h-4 w-4" />
+              Clean duplicates
+            </Link>
+
             {isOwnedPlaylist && (
-              <button
-                type="button"
-                onClick={() =>
-                  openEditPlaylistModal({
-                    id: detail.id,
-                    title: detail.title,
-                    description: detail.description,
-                    privacy: detail.privacy,
-                  })
-                }
-                className="inline-flex items-center gap-2 rounded-full border border-white/25 hover:bg-white/10 px-4 py-2 text-sm font-medium text-white transition-colors"
-              >
-                <Pencil className="h-4 w-4" />
-                Edit
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openEditPlaylistModal({
+                      id: detail.id,
+                      title: detail.title,
+                      description: detail.description,
+                      privacy: detail.privacy,
+                    })
+                  }
+                  className="inline-flex items-center gap-2 rounded-full bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] backdrop-blur-md px-4 py-2 text-sm font-medium text-white/90 hover:text-white transition-all duration-200"
+                >
+                  <Pencil className="h-4 w-4" />
+                  Edit
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteOpen(true)}
+                  className="inline-flex items-center gap-2 rounded-full bg-white/[0.06] hover:bg-rose-500/15 border border-white/[0.1] hover:border-rose-500/30 backdrop-blur-md px-4 py-2 text-sm font-medium text-rose-400 transition-all duration-200"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Delete
+                </button>
+              </>
             )}
-
-            <div className="relative">
-              <button
-                onClick={() => setMenuOpen((o) => !o)}
-                aria-label="Playlist options"
-                className="p-2 rounded-full hover:bg-white/10 text-[#AAAAAA] hover:text-white transition-colors"
-              >
-                <MoreVertical className="h-5 w-5" />
-              </button>
-
-              {menuOpen && (
-                <div className="absolute left-0 mt-1 w-52 rounded-lg bg-[#212121] border border-white/10 shadow-xl py-1 z-20 text-sm">
-                  <button
-                    onClick={() => {
-                      playableTracks.forEach((t) => addToQueue(t));
-                      setMenuOpen(false);
-                    }}
-                    disabled={playableTracks.length === 0}
-                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-white hover:bg-white/10 disabled:opacity-40"
-                  >
-                    <ListPlus className="h-4 w-4 text-[#AAAAAA]" />
-                    Add all to queue
-                  </button>
-                  <Link
-                    href={`/settings?tab=clean&playlist=${encodeURIComponent(detail.id)}`}
-                    onClick={() => setMenuOpen(false)}
-                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-white hover:bg-white/10"
-                  >
-                    <Sparkles className="h-4 w-4 text-[#AAAAAA]" />
-                    Clean duplicates
-                  </Link>
-                  {isOwnedPlaylist && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          openEditPlaylistModal({
-                            id: detail.id,
-                            title: detail.title,
-                            description: detail.description,
-                            privacy: detail.privacy,
-                          });
-                        }}
-                        className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-white hover:bg-white/10"
-                      >
-                        <Pencil className="h-4 w-4 text-[#AAAAAA]" />
-                        Edit playlist
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          setConfirmDeleteOpen(true);
-                        }}
-                        className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-rose-400 hover:bg-white/10"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                        Delete playlist
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
           </div>
         </div>
       </div>
@@ -373,7 +379,7 @@ export default function PlaylistDetailPage() {
       {actionError && <p className="text-xs text-rose-400">{actionError}</p>}
 
       {confirmDeleteOpen && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500/30 bg-rose-500/10 backdrop-blur-md px-5 py-3.5 text-xs">
           <span className="text-rose-100">
             Delete <span className="font-semibold text-white">{detail.title}</span> permanently from YouTube Music?
           </span>
@@ -401,7 +407,7 @@ export default function PlaylistDetailPage() {
 
       {/* Track List or Empty State */}
       {playableTracks.length === 0 ? (
-        <div className="rounded-xl border border-white/10 bg-[#0F0F0F] p-8 text-center space-y-4">
+        <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] backdrop-blur-md p-10 text-center space-y-4">
           <Music2 className="h-8 w-8 text-[#717171] mx-auto" />
           <div className="space-y-1">
             <p className="text-sm font-medium text-white">This playlist has no songs yet</p>
@@ -427,21 +433,61 @@ export default function PlaylistDetailPage() {
           </div>
         </div>
       ) : (
-        <div className="divide-y divide-white/[0.06]">
+        <div className="rounded-2xl border border-white/[0.07] bg-white/[0.03] backdrop-blur-md divide-y divide-white/[0.05] px-4 py-2">
           {renderedTracks.map((track, idx) => {
             const setVid = rawTracks[idx]?.set_video_id;
             return (
-              <YTMTrackRow
+              <div
                 key={`${track.video_id}-${setVid || idx}`}
-                track={track}
-                index={idx}
-                onPlay={() => playList(playableTracks, idx)}
-                onRemoveFromPlaylist={
-                  isOwnedPlaylist && setVid
-                    ? () => handleRemoveTrack(track.video_id, setVid)
-                    : undefined
-                }
-              />
+                draggable={isOwnedPlaylist}
+                onDragStart={(e) => {
+                  if (!isOwnedPlaylist) return;
+                  setDragTrackIdx(idx);
+                  e.dataTransfer.effectAllowed = "move";
+                }}
+                onDragOver={(e) => {
+                  if (!isOwnedPlaylist) return;
+                  e.preventDefault();
+                  if (dragOverTrackIdx !== idx) setDragOverTrackIdx(idx);
+                }}
+                onDragLeave={() => {
+                  if (dragOverTrackIdx === idx) setDragOverTrackIdx(null);
+                }}
+                onDrop={(e) => {
+                  if (!isOwnedPlaylist) return;
+                  e.preventDefault();
+                  if (dragTrackIdx !== null && dragTrackIdx !== idx) {
+                    handleReorderTrack(dragTrackIdx, idx);
+                  }
+                  setDragTrackIdx(null);
+                  setDragOverTrackIdx(null);
+                }}
+                onDragEnd={() => {
+                  setDragTrackIdx(null);
+                  setDragOverTrackIdx(null);
+                }}
+                className={`relative rounded-lg transition-colors ${isOwnedPlaylist ? "cursor-grab active:cursor-grabbing" : ""} ${
+                  dragTrackIdx === idx ? "opacity-40" : ""
+                }`}
+              >
+                {dragOverTrackIdx === idx && dragTrackIdx !== null && dragTrackIdx !== idx && (
+                  <div
+                    className={`pointer-events-none absolute inset-x-1 h-0.5 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.8)] z-10 ${
+                      dragTrackIdx < idx ? "bottom-0" : "top-0"
+                    }`}
+                  />
+                )}
+                <YTMTrackRow
+                  track={track}
+                  index={idx}
+                  onPlay={() => playList(playableTracks, idx)}
+                  onRemoveFromPlaylist={
+                    isOwnedPlaylist && setVid
+                      ? () => handleRemoveTrack(track.video_id, setVid)
+                      : undefined
+                  }
+                />
+              </div>
             );
           })}
           {(shouldAutoLoadMore || canRevealMore) && (
