@@ -152,44 +152,7 @@ export default function ExplorePage() {
         </section>
       ) : (
       <>
-      {/* Discover Tracks */}
-      {data && (data as any).discover_tracks?.length > 0 && (
-        <section className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-2xl font-bold tracking-tight text-white">Discover tracks</h2>
-            <button
-              onClick={() => playList((data as any).discover_tracks, 0)}
-              className="rounded-full border border-white/15 hover:bg-white/10 px-4 py-1.5 text-xs font-medium text-white transition-colors"
-            >
-              Play all
-            </button>
-          </div>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-6 gap-y-1">
-            {(data as any).discover_tracks.map((t: any, idx: number) => (
-              <YTMTrackRow
-                key={`discover-${t.video_id}-${idx}`}
-                track={t}
-                index={idx}
-                onPlay={() => playTrack(t)}
-              />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Discover Artists */}
-      {data && (data as any).discover_artists?.length > 0 && (
-        <section className="space-y-4">
-          <h2 className="text-2xl font-bold tracking-tight text-white">Artists to explore</h2>
-          <div className="flex gap-5 overflow-x-auto pb-2">
-            {(data as any).discover_artists.map((artist: any, idx: number) => (
-              <YTMShelfCard key={`discover-artist-${idx}`} item={artist} />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Moods & Genres */}
+      {/* Moods & Moments */}
       {data && data.moods.length > 0 && (
         <section className="space-y-8">
           {data.moods
@@ -216,6 +179,48 @@ export default function ExplorePage() {
               </div>
             </div>
           ))}
+        </section>
+      )}
+
+      {/* Discover Tracks */}
+      {data && (data as any).discover_tracks?.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-2xl font-bold tracking-tight text-white">Discover tracks</h2>
+            <button
+              onClick={() => playList((data as any).discover_tracks, 0)}
+              className="rounded-full border border-white/15 hover:bg-white/10 px-4 py-1.5 text-xs font-medium text-white transition-colors"
+            >
+              Play all
+            </button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-6 w-full [&>*]:w-full">
+            {(data as any).discover_tracks.slice(0, 10).map((t: any, idx: number) => (
+              <YTMShelfCard
+                key={`discover-${t.video_id}-${idx}`}
+                item={{
+                  item_type: "song",
+                  title: t.title,
+                  subtitle: t.artist,
+                  artists: t.artists,
+                  artwork_url: t.artwork_url,
+                  video_id: t.video_id,
+                }}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Discover Artists */}
+      {data && (data as any).discover_artists?.length > 0 && (
+        <section className="space-y-4">
+          <h2 className="text-2xl font-bold tracking-tight text-white">Artists to explore</h2>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-6 w-full [&>*]:w-full">
+            {(data as any).discover_artists.slice(0, 10).map((artist: any, idx: number) => (
+              <YTMShelfCard key={`discover-artist-${idx}`} item={artist} />
+            ))}
+          </div>
         </section>
       )}
       </>
