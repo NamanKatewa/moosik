@@ -273,6 +273,7 @@ def _run_step_with_progress(
     started = time.monotonic()
     base_mb = _dir_size_mb(watch_dir) if watch_dir else 0.0
     kwargs: Dict[str, Any] = {
+        "stdin": subprocess.DEVNULL,
         "stdout": subprocess.PIPE,
         "stderr": subprocess.STDOUT,
         "text": True,
@@ -337,19 +338,20 @@ def _install_worker(mode: str) -> None:
         _set_job("installing", "bootstrap", 5, "Downloading cross-platform Python manager...", "Fetching uv")
         uv_bin = _ensure_uv()
 
-        _set_job("installing", "python", 15, "Setting up isolated Python 3.11 environment...", "Downloading Python 3.11")
-        _run_step_with_progress(
-            [str(uv_bin), "venv", "--python", "3.11", "--clear", str(VENV_DIR)],
-            env,
-            "Python environment setup",
-            stage="python",
-            message="Setting up isolated Python 3.11 environment...",
-            start_pct=15,
-            end_pct=30,
-            watch_dir=VENV_DIR,
-            expected_delta_mb=45.0,
-        )
         py_bin = get_venv_python()
+        if not py_bin.exists():
+            _set_job("installing", "python", 15, "Setting up isolated Python 3.11 environment...", "Downloading Python 3.11")
+            _run_step_with_progress(
+                [str(uv_bin), "venv", "--python", "3.11", "--clear", str(VENV_DIR)],
+                env,
+                "Python environment setup",
+                stage="python",
+                message="Setting up isolated Python 3.11 environment...",
+                start_pct=15,
+                end_pct=30,
+                watch_dir=VENV_DIR,
+                expected_delta_mb=45.0,
+            )
 
         use_cuda = False
         if mode == "cuda":
@@ -411,6 +413,7 @@ def _install_worker(mode: str) -> None:
         )
 
         preload_code = (
+            "import socket; socket.setdefaulttimeout(30); "
             "from demucs.pretrained import get_model; get_model('htdemucs'); "
             "import torch, stable_whisper; "
             "stable_whisper.load_model('base', device='cpu') if torch.cuda.is_available() "

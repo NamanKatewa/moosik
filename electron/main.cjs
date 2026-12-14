@@ -20,6 +20,7 @@ let apiPort;
 let webPort;
 let updaterTimer = null;
 let pendingUpdate = null;
+let installingUpdate = false;
 
 app.setName(APP_NAME);
 app.setAppUserModelId("com.moosik.desktop");
@@ -489,6 +490,8 @@ ipcMain.handle("moosik:download-update", async () => {
   return { started: true };
 });
 ipcMain.handle("moosik:install-update", () => {
+  if (installingUpdate) return false;
+  installingUpdate = true;
   quitting = true;
   if (updaterTimer) { clearInterval(updaterTimer); updaterTimer = null; }
   appendUpdaterLog("info", "installing downloaded update and restarting");
