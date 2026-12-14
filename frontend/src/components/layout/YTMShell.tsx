@@ -60,6 +60,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchValue, setSearchValue] = useState("");
   const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateInfo | null>(null);
+  const [installingDesktopUpdate, setInstallingDesktopUpdate] = useState(false);
   const [showDesktopWindowControls, setShowDesktopWindowControls] = useState(false);
   const [isWindowMaximized, setIsWindowMaximized] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -534,10 +535,15 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
           <div className="mt-4 flex flex-wrap items-center gap-2">
             {desktopUpdate.status === "downloaded" ? (
               <button
-                onClick={() => void window.moosik?.installUpdate?.()}
-                className="rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-[#030303] hover:bg-white/90 transition-colors"
+                disabled={installingDesktopUpdate}
+                onClick={() => {
+                  if (installingDesktopUpdate) return;
+                  setInstallingDesktopUpdate(true);
+                  void window.moosik?.installUpdate?.();
+                }}
+                className="rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-[#030303] hover:bg-white/90 disabled:opacity-50 transition-colors"
               >
-                Restart &amp; install
+                {installingDesktopUpdate ? "Restarting…" : "Restart & install"}
               </button>
             ) : desktopUpdate.canAutoInstall && desktopUpdate.status !== "error" ? (
               desktopUpdate.status !== "downloading" && (
