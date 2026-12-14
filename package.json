@@ -98,13 +98,15 @@
         "deb"
       ],
       "icon": "build/icons",
-      "category": "AudioVideo"
+      "category": "AudioVideo",
+      "maintainer": "Naman Katewa <naman@moosik.app>"
     },
     "publish": [
       {
         "provider": "github",
         "owner": "NamanKatewa",
-        "repo": "moosik"
+        "repo": "moosik",
+        "releaseType": "release"
       }
     ],
     "afterPack": "scripts/after-pack.cjs"
