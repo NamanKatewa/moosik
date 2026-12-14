@@ -1777,6 +1777,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       syncRatingsFromTracks([track], { skipUserToggled: true });
       setQueue([track]);
       setCurrentIndex(0);
+      setNowPlayingOpen(true);
 
       if (opts?.startRadio !== false && autoRadio) {
         expandQueueWithRadio(track.video_id, 24);
@@ -1827,6 +1828,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setEmbedFallbackForVideo(null);
       syncRatingsFromTracks(tracks, { skipUserToggled: true });
       setQueue(tracks);
+      setNowPlayingOpen(true);
       if (shuffleStart) {
         setShuffle(true);
         setCurrentIndex(Math.floor(Math.random() * tracks.length));
@@ -1942,6 +1944,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       syncRatingsFromTracks([track], { skipUserToggled: true });
       setQueue([track]);
       setCurrentIndex(0);
+      setNowPlayingOpen(true);
       try {
         const wp = await getWatchQueue(track.video_id, 25);
         if (wp.lyrics_browse_id) {
