@@ -18,7 +18,7 @@ from ..config import DATA_DIR
 
 logger = logging.getLogger("moosik.lyrics_runtime")
 
-TARGET_RUNTIME_VERSION = "1.0.0"
+TARGET_RUNTIME_VERSION = "1.0.1"
 TARGET_MODEL_VERSION = "htdemucs+base-v1"
 
 RUNTIME_DIR = DATA_DIR / "lyrics-sync-runtime"
@@ -381,7 +381,16 @@ def _install_worker(mode: str) -> None:
             "install",
             "--python",
             str(py_bin),
-            "--upgrade",
+        ]
+        if use_cuda:
+            # Keep the cu126 PyTorch wheels instead of letting PyPI's newer CPU torch overwrite them.
+            pkgs_cmd += [
+                "--extra-index-url",
+                "https://download.pytorch.org/whl/cu126",
+                "--index-strategy",
+                "unsafe-best-match",
+            ]
+        pkgs_cmd += [
             "demucs",
             "stable-ts",
             "faster-whisper",
