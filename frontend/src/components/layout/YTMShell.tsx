@@ -77,7 +77,10 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
     setNowPlayingOpen(false);
   }, [pathname, setNowPlayingOpen]);
 
-  useEffect(() => window.moosik?.onUpdateAvailable(setDesktopUpdate), []);
+  useEffect(() => {
+    window.moosik?.getPendingUpdate?.().then((u) => { if (u) setDesktopUpdate(u); }).catch(() => {});
+    return window.moosik?.onUpdateAvailable(setDesktopUpdate);
+  }, []);
 
   useEffect(() => {
     const desktop = window.moosik;

@@ -19,6 +19,7 @@ let minimizeToTray = true;
 let apiPort;
 let webPort;
 let updaterTimer = null;
+let pendingUpdate = null;
 
 app.setName(APP_NAME);
 app.setAppUserModelId("com.moosik.desktop");
@@ -189,15 +190,19 @@ function startUpdater() {
   autoUpdater.on("update-available", (info) => {
     const version = info?.version || "latest";
     appendUpdaterLog("info", `update available: ${version}`);
+    pendingUpdate = {
+      version,
+      url: "https://github.com/NamanKatewa/moosik/releases/latest",
+      kind: "Download the latest installer",
+    };
     if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("desktop:update-available", {
-        version,
-        url: "https://github.com/NamanKatewa/moosik/releases/latest",
-        kind: "Download the latest installer",
-      });
+      mainWindow.webContents.send("moosik:update-available", pendingUpdate);
     }
   });
-  autoUpdater.on("update-not-available", (info) => appendUpdaterLog("info", `up to date (${info?.version || app.getVersion()})`));
+  autoUpdater.on("update-not-available", (info) => {
+    pendingUpdate = null;
+    appendUpdaterLog("info", `up to date (${info?.version || app.getVersion()})`);
+  });
   autoUpdater.on("error", (error) => appendUpdaterLog("error", `updater error: ${summarizeError(error)}`));
 
   try {
@@ -408,4 +413,21 @@ ipcMain.handle("moosik:window-toggle-maximize", () => {
 ipcMain.handle("moosik:window-is-maximized", () => mainWindow?.isMaximized() ?? false);
 ipcMain.handle("moosik:open-release", (_event, url) => {
   if (typeof url === "string" && url.startsWith("https://github.com/NamanKatewa/moosik/releases/")) return shell.openExternal(url);
+});
+ipcMain.handle("moosik:get-pending-update", () => pendingUpdate);
+ipcMain.handle("moosik:check-for-updates", async () => {
+  const currentVersion = app.getVersion();
+  if (!app.isPackaged) {
+    return { available: false, currentVersion, message: `Running in development mode (v${currentVersion}).` };
+  }
+  try {
+    const result = await autoUpdater.checkForUpdates();
+    const nextVersion = result?.updateInfo?.version;
+    if (nextVersion && nextVersion !== currentVersion && pendingUpdate) {
+      return { available: true, currentVersion, ...pendingUpdate };
+    }
+    return { available: false, currentVersion, message: `You are up to date (v${currentVersion}).` };
+  } catch (error) {
+    return { available: false, currentVersion, error: summarizeError(error) };
+  }
 });

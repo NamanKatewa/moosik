@@ -19,6 +19,16 @@ declare global {
       isWindowMaximized: () => Promise<boolean>;
       onWindowMaximized: (callback: (isMaximized: boolean) => void) => () => void;
       openRelease: (url: string) => Promise<void>;
+      getPendingUpdate?: () => Promise<{ version: string; url: string; kind: string } | null>;
+      checkForUpdates?: () => Promise<{
+        available: boolean;
+        currentVersion: string;
+        version?: string;
+        url?: string;
+        kind?: string;
+        message?: string;
+        error?: string;
+      }>;
       onUpdateAvailable: (callback: (info: { version: string; url: string; kind: string }) => void) => () => void;
     };
   }
