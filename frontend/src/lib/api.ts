@@ -1209,8 +1209,8 @@ export async function getPlayerHome(
   return _homePromise;
 }
 
-export async function getPlayerHistory(limit: number = 50): Promise<PlayerTrackItem[]> {
-  return fetchJson<PlayerTrackItem[]>(`/api/player/history?limit=${limit}`);
+export async function getPlayerHistory(limit: number = 50, offset: number = 0): Promise<PlayerTrackItem[]> {
+  return fetchJson<PlayerTrackItem[]>(`/api/player/history?limit=${limit}&offset=${offset}`);
 }
 
 export async function getPlayerExplore(country: string = "IN"): Promise<PlayerExploreResponse> {
