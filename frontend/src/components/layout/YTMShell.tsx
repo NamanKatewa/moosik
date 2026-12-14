@@ -246,7 +246,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
             }}
             className="flex items-center gap-2"
           >
-            <Image src="/cow-logo-cutout.png" alt="" width={28} height={28} priority className="h-7 w-7 object-contain" />
+            <Image src="/logo.svg" alt="" width={28} height={28} priority className="h-7 w-7 object-contain" />
             <span className="text-lg font-semibold tracking-tight text-white">
               moosik
             </span>

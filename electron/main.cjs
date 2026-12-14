@@ -296,7 +296,7 @@ async function connectYtm() {
     const finish = async (result) => {
       if (done) return;
       done = true;
-      loginWindow.close();
+      if (!loginWindow.isDestroyed()) loginWindow.close();
       resolve(result);
     };
     const capture = async () => {
