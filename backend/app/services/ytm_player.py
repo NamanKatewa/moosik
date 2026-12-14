@@ -1600,65 +1600,77 @@ def _fetch_explore_discover_sync() -> Tuple[List[PlayerTrackItem], List[PlayerSh
     seen_video_ids = set()
     seen_artist_names = set()
 
-    # If no YouTube video_id in history (e.g. Spotify-only history), resolve one from top artist
-    if not seed_videos and top_artists_rows:
-        try:
-            res = ytm.search(top_artists_rows[0][0], filter="songs", limit=3)
-            seed_videos = [r["videoId"] for r in (res or []) if r.get("videoId")]
-        except Exception as e:
-            logger.debug(f"Discover seed search failed: {e}")
+    def _fetch_tracks_task() -> List[PlayerTrackItem]:
+        local_tracks: List[PlayerTrackItem] = []
+        local_seen = set()
+        seeds = list(seed_videos)
+        if not seeds and top_artists_rows:
+            try:
+                res = ytm.search(top_artists_rows[0][0], filter="songs", limit=3)
+                seeds = [r["videoId"] for r in (res or []) if r.get("videoId")]
+            except Exception as e:
+                logger.debug(f"Discover seed search failed: {e}")
 
-    # 1. Pull related tracks from recent seed videos via watch playlist
-    for vid in seed_videos[:2]:
-        try:
-            watch = ytm.get_watch_playlist(videoId=vid, limit=15)
-            for raw in (watch or {}).get("tracks") or []:
-                norm = _normalize_track(raw)
-                if not norm or norm.video_id in seen_video_ids:
-                    continue
-                t_key = (norm.title.strip().lower(), norm.artist.strip().lower())
-                if t_key in heard_tracks:
-                    continue
-                seen_video_ids.add(norm.video_id)
-                discover_tracks.append(norm)
-                if len(discover_tracks) >= 12:
-                    break
-        except Exception as e:
-            logger.debug(f"Discover watch playlist failed for {vid}: {e}")
-        if len(discover_tracks) >= 12:
-            break
+        for vid in seeds[:2]:
+            try:
+                watch = ytm.get_watch_playlist(videoId=vid, limit=15)
+                for raw in (watch or {}).get("tracks") or []:
+                    norm = _normalize_track(raw)
+                    if not norm or norm.video_id in local_seen:
+                        continue
+                    t_key = (norm.title.strip().lower(), norm.artist.strip().lower())
+                    if t_key in heard_tracks:
+                        continue
+                    local_seen.add(norm.video_id)
+                    local_tracks.append(norm)
+                    if len(local_tracks) >= 12:
+                        break
+            except Exception as e:
+                logger.debug(f"Discover watch playlist failed for {vid}: {e}")
+            if len(local_tracks) >= 12:
+                break
+        return local_tracks
 
-    # 2. Find unheard related artists from top seed artists
-    for artist_name, _ in top_artists_rows[:2]:
-        if len(discover_artists) >= 10:
-            break
+    def _fetch_related_for_artist(artist_name: str) -> List[PlayerShelfItem]:
+        items: List[PlayerShelfItem] = []
         try:
             res = ytm.search(artist_name, filter="artists", limit=1)
             browse_id = (res or [{}])[0].get("browseId")
             if not browse_id:
-                continue
+                return items
             artist_data = ytm.get_artist(browse_id)
             related = ((artist_data or {}).get("related") or {}).get("results") or []
             for entry in related:
-                name = (entry.get("title") or entry.get("artist") or "").strip()
-                if not name:
-                    continue
-                n_low = name.lower()
-                if n_low in heard_artists or n_low in seen_artist_names:
-                    continue
                 norm_artist = _normalize_shelf_item({**entry, "resultType": "artist"})
                 if norm_artist:
-                    seen_artist_names.add(n_low)
-                    discover_artists.append(norm_artist)
-                    if len(discover_artists) >= 10:
-                        break
+                    items.append(norm_artist)
         except Exception as e:
             logger.debug(f"Discover related artists failed for {artist_name}: {e}")
+        return items
+
+    tracks_future = _YTM_EXECUTOR.submit(_fetch_tracks_task)
+    artist_futures = [
+        _YTM_EXECUTOR.submit(_fetch_related_for_artist, artist_name)
+        for artist_name, _ in top_artists_rows[:2]
+    ]
+
+    discover_tracks = tracks_future.result()
+    for fut in artist_futures:
+        for norm_artist in fut.result():
+            n_low = norm_artist.title.strip().lower()
+            if n_low in heard_artists or n_low in seen_artist_names:
+                continue
+            seen_artist_names.add(n_low)
+            discover_artists.append(norm_artist)
+            if len(discover_artists) >= 10:
+                break
+        if len(discover_artists) >= 10:
+            break
 
     return discover_tracks, discover_artists
 
 
-_HISTORY_TRACK_CACHE: Dict[Tuple[str, str], PlayerTrackItem] = {}
+_HISTORY_TRACK_CACHE: "OrderedDict[Tuple[str, str], PlayerTrackItem]" = OrderedDict()
 
 
 def get_recent_history(limit: int = 50, offset: int = 0) -> List[PlayerTrackItem]:
@@ -1696,16 +1708,19 @@ def get_recent_history(limit: int = 50, offset: int = 0) -> List[PlayerTrackItem
 
     def _resolve_hist_item(idx: int, title: str, artist: str, dur: Optional[int]) -> PlayerTrackItem:
         cache_key = (title.lower(), artist.lower())
-        cached = _HISTORY_TRACK_CACHE.get(cache_key)
-        if cached:
-            return cached
+        with _FEED_LOCK:
+            cached = _HISTORY_TRACK_CACHE.get(cache_key)
+            if cached:
+                _HISTORY_TRACK_CACHE.move_to_end(cache_key)
+                return cached
         try:
             ytm = _get_ytm(require_auth=False)
             res = ytm.search(f"{title} {artist}", filter="songs", limit=1)
             if res:
                 norm = _normalize_track(res[0])
                 if norm:
-                    _HISTORY_TRACK_CACHE[cache_key] = norm
+                    with _FEED_LOCK:
+                        _lru_put(_HISTORY_TRACK_CACHE, cache_key, norm, MAX_BROWSE_CACHE_ITEMS)
                     return norm
         except Exception:
             pass
