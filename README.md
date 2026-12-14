@@ -27,7 +27,7 @@
 ## Experience
 
 - **Visualizer.** Real-time audio-reactive visuals that move with what you are playing.
-- **Karaoke.** Synced lyrics designed to be read from across the room or right at your desk.
+- **Karaoke.** Word-by-word synced lyrics designed to be read from across the room or right at your desk, with optional on-device auto-syncing for tracks that lack syllable timing.
 - **Music videos.** Switch seamlessly between artwork, animated canvas, visualizer, and 1080p official music videos.
 - **Calm by default.** A distraction-free layout where every screen feels intentional.
 
@@ -41,6 +41,7 @@
 - **Spotify to YouTube Music.** Import public or private Spotify playlists and transfer them straight into your library.
 - **Playlist Cleanup.** Take snapshots of playlists, spot duplicates, and clean them up safely.
 - **AI Playlists.** Describe a mood, era, or activity in plain English to generate a playlist (supports Gemini, OpenAI, Anthropic, Ollama, and custom endpoints).
+- **Auto-Synced Lyrics (Optional).** Download the local alignment runtime (Demucs + Whisper) on demand from onboarding or **Settings -> Desktop & AI** to generate word-level lyrics on your device. Uses NVIDIA GPU (`cuda`) or Apple Silicon (`mps` for vocal separation) when available with CPU fallback, caches results locally, and persists across app updates.
 - **Everything stays local.** Your library, listening history, and sessions stay on your machine.
 - **Silent updates.** New releases download in the background and install when you quit.
 
@@ -63,11 +64,12 @@ Download the latest release directly or browse [GitHub Releases](https://github.
 No account is required to browse, search, import history, or play public Spotify playlists.
 
 <details>
-<summary><strong>Account &amp; AI setup (optional)</strong></summary>
+<summary><strong>Account, AI &amp; Lyrics Sync setup (optional)</strong></summary>
 
 - **YouTube Music:** Sign in via the private in-app window for your personal library, likes, and playlist editing.
 - **Spotify Sync:** Public playlists work out of the box. Private playlists and Liked Songs use your own Spotify Developer App credentials (**Settings -> Spotify Sync**).
 - **AI:** Optional playlist generation via Gemini, OpenAI, Anthropic, Ollama (local), or any OpenAI-compatible endpoint (**Settings -> Desktop & AI**).
+- **Auto-Synced Lyrics:** Optional on-demand local runtime (~450 MB CPU / ~2.8 GB NVIDIA GPU) stored in your app data folder so it stays intact across updates (**Settings -> Desktop & AI**).
 
 </details>
 
