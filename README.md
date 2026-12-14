@@ -48,13 +48,13 @@
 
 ## Install
 
-Grab the latest build from [GitHub Releases](https://github.com/NamanKatewa/moosik/releases):
+Download the latest release from [GitHub Releases](https://github.com/NamanKatewa/moosik/releases/latest):
 
-| Platform | Package | Notes |
+| Platform | Package | Install notes |
 | :--- | :--- | :--- |
-| **Windows** | `.exe` (x64 NSIS) | Unsigned. If SmartScreen appears, click **More info** -> **Run anyway**. |
-| **macOS** | `.dmg` (Apple Silicon & Intel) | Unsigned. Control-click in Finder -> **Open**, then confirm. |
-| **Linux** | `.AppImage` / `.deb` | `chmod +x` the AppImage before running. |
+| **Windows** | [`.exe` installer](https://github.com/NamanKatewa/moosik/releases/latest) | Run the installer. If Windows SmartScreen appears, click **More info** -> **Run anyway**. |
+| **macOS** | [`.dmg` disk image](https://github.com/NamanKatewa/moosik/releases/latest) | Drag `moosik` to Applications, then Control-click -> **Open** on first launch. |
+| **Linux** | [`.AppImage`](https://github.com/NamanKatewa/moosik/releases/latest) / [`.deb`](https://github.com/NamanKatewa/moosik/releases/latest) | Run `chmod +x moosik-*.AppImage` before launching, or install with `sudo apt install ./moosik_*.deb`. |
 
 ---
 
