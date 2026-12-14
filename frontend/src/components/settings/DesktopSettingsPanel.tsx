@@ -74,6 +74,38 @@ export default function DesktopSettingsPanel() {
       <div className="flex flex-wrap gap-2"><button onClick={() => window.moosik?.openDataFolder()} className="rounded-full border border-white/20 px-4 py-2 text-xs text-white">Open Data Folder</button><button onClick={() => downloadDatabaseBackup().then(() => setMessage("Database backup exported.")).catch((e) => setMessage(e.message))} className="rounded-full border border-white/20 px-4 py-2 text-xs text-white">Export database backup</button><label className="cursor-pointer rounded-full border border-white/20 px-4 py-2 text-xs text-white">Import database backup<input type="file" accept=".db,.sqlite,.sqlite3" className="hidden" onChange={async (e) => { const file = e.target.files?.[0]; if (!file) return; if (!window.confirm("Importing replaces the current database. moosik also saves a recovery copy in the data folder. Continue?")) { e.target.value = ""; return; } setBusy(true); try { const result = await uploadDatabaseBackup(file); setMessage(result.message); setRuntime(await getRuntimeInfo()); } catch (error) { setMessage(error instanceof Error ? error.message : "Import failed."); } finally { setBusy(false); e.target.value = ""; } }} /></label></div>
     </section>
     {window.moosik && <section className="flex items-center justify-between gap-6 py-6"><div><h2 className="text-base font-medium">Minimize to tray when closing</h2><p className="mt-1 text-xs text-[#aaa]">Keep playback running when you close the window. Use the tray menu to quit moosik.</p></div><button type="button" role="switch" aria-checked={minimizeToTray} onClick={async () => setMinimizeToTray(await window.moosik!.setMinimizeToTray(!minimizeToTray))} className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full ${minimizeToTray ? "bg-white" : "bg-[#272727]"}`}><span className={`inline-block h-4 w-4 rounded-full transition-transform ${minimizeToTray ? "translate-x-6 bg-black" : "translate-x-1 bg-[#aaa]"}`} /></button></section>}
+    {window.moosik?.checkForUpdates && (
+      <section className="flex items-center justify-between gap-6 py-6">
+        <div>
+          <h2 className="text-base font-medium">App updates</h2>
+          <p className="mt-1 text-xs text-[#aaa]">Check for newer desktop releases on GitHub.</p>
+        </div>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setMessage("");
+            try {
+              const res = await window.moosik!.checkForUpdates!();
+              if (res.available && res.url) {
+                setMessage(`moosik ${res.version} is available. Opening download page...`);
+                await window.moosik!.openRelease(res.url);
+              } else {
+                setMessage(res.error || res.message || `You are up to date (v${res.currentVersion}).`);
+              }
+            } catch (err) {
+              setMessage(err instanceof Error ? err.message : "Could not check for updates.");
+            } finally {
+              setBusy(false);
+            }
+          }}
+          className="rounded-full border border-white/20 px-4 py-2 text-xs text-white disabled:opacity-50"
+        >
+          Check for updates
+        </button>
+      </section>
+    )}
     {lyricsSyncRuntime && (
       <section className="space-y-4 py-6">
         <div>

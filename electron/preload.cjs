@@ -21,6 +21,8 @@ contextBridge.exposeInMainWorld("moosik", {
     return () => ipcRenderer.removeListener("moosik:window-maximized", handler);
   },
   openRelease: (url) => ipcRenderer.invoke("moosik:open-release", url),
+  getPendingUpdate: () => ipcRenderer.invoke("moosik:get-pending-update"),
+  checkForUpdates: () => ipcRenderer.invoke("moosik:check-for-updates"),
   onUpdateAvailable: (callback) => {
     const handler = (_event, info) => callback(info);
     ipcRenderer.on("moosik:update-available", handler);
