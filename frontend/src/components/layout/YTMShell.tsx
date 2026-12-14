@@ -26,6 +26,7 @@ import { usePlayer } from "@/components/player/PlayerContext";
 import PlayerBar from "@/components/player/PlayerBar";
 import NowPlayingSheet from "@/components/player/NowPlayingSheet";
 import OnboardingDialog from "@/components/layout/OnboardingDialog";
+import LyricsSyncSetupModal from "@/components/layout/LyricsSyncSetupModal";
 import KawarpBackdrop from "@/components/player/KawarpBackdrop";
 import { getArtworkSrc, getBrowsePlaylist, PlayerTrackItem } from "@/lib/api";
 
@@ -523,6 +524,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
       )}
       {(newPlaylistModalOpen || editPlaylistTarget || saveTrackTarget) && <PlaylistModals />}
       <OnboardingDialog />
+      <LyricsSyncSetupModal />
       <PlayerBar />
     </div>
   );

@@ -970,6 +970,34 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return () => { cancelled = true; };
   }, [currentTrack?.video_id, lyrics?.video_id]);
 
+  // Poll while background Demucs + stable-ts auto-sync is running and hot-swap when ready.
+  useEffect(() => {
+    const track = currentTrack;
+    if (!track || !lyrics || lyrics.video_id !== track.video_id) return;
+    if (lyrics.auto_sync_status !== "syncing") return;
+    let cancelled = false;
+    const timer = setInterval(() => {
+      getPlayerLyrics(track.video_id, {
+        browseId: lyricsBrowseMapRef.current.get(track.video_id) || null,
+        title: track.title,
+        artist: track.artist,
+        durationSeconds: track.duration_seconds,
+        bypassCache: true,
+      })
+        .then((res) => {
+          if (cancelled) return;
+          if (res.auto_sync_status !== "syncing") {
+            setLyrics(res);
+          }
+        })
+        .catch(() => {});
+    }, 2500);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [currentTrack?.video_id, lyrics?.video_id, lyrics?.auto_sync_status]);
+
   useEffect(() => {
     const track = currentTrack;
     if (!track || animatedArtwork) return;

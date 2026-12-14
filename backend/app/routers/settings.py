@@ -7,11 +7,17 @@ from pathlib import Path
 from typing import Dict, List
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from ..config import ARTWORK_CACHE_DIR, BACKEND_PORT, DATA_DIR, DB_PATH, DEFAULT_TIMEZONE
 from ..database import dispose_db_engine, get_db, init_db
 from ..models import GenreSyncStatus, Setting, SettingItem, SettingsResponse, Stream
 from ..services.ai_provider import get_ai_status_info, test_ai_connection
+from ..services.lyrics_runtime_service import (
+    get_runtime_status as get_lyrics_runtime_status,
+    start_install_or_update as start_lyrics_runtime_install,
+    uninstall_runtime as uninstall_lyrics_runtime,
+)
 from ..services.musicbrainz import get_genre_sync_status, sync_genres_worker
 from ..services.spotify_api import SpotifyService
 from ..services.stats import invalidate_stats_cache
@@ -78,6 +84,29 @@ def read_ai_status(db: Session = Depends(get_db)):
 def run_ai_test(db: Session = Depends(get_db)):
     try:
         return test_ai_connection(db)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+class LyricsSyncInstallRequest(BaseModel):
+    mode: str = "auto"
+
+
+@router.get("/lyrics-sync-runtime")
+def read_lyrics_sync_runtime():
+    return get_lyrics_runtime_status()
+
+
+@router.post("/lyrics-sync-runtime/install")
+def install_lyrics_sync_runtime(payload: LyricsSyncInstallRequest = LyricsSyncInstallRequest()):
+    mode = payload.mode if payload.mode in ("auto", "cpu", "cuda") else "auto"
+    return start_lyrics_runtime_install(mode=mode)
+
+
+@router.delete("/lyrics-sync-runtime")
+def delete_lyrics_sync_runtime():
+    try:
+        return uninstall_lyrics_runtime()
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 

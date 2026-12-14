@@ -9,8 +9,15 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
+from ..database import SessionLocal
 from ..models import PlayerLyricsResponse, PlayerLyricsSourceOption
 from ..normalizer.cleaner import clean_artist_name, clean_track_title
+from .lyrics_sync_service import (
+    get_cached_synced_lines,
+    is_auto_sync_available,
+    is_syncing,
+    schedule_auto_sync,
+)
 from .ytm_player import _get_ytm
 
 logger = logging.getLogger("moosik.lyrics_service")
@@ -23,6 +30,7 @@ MAX_TRANSLATE_CACHE_ITEMS = 256
 _LYRICS_CACHE: "OrderedDict[str, Tuple[float, Dict[str, PlayerLyricsResponse]]]" = OrderedDict()
 _TRANSLATE_CACHE: "OrderedDict[Tuple[str, ...], Tuple[float, Dict[str, Any]]]" = OrderedDict()
 _LYRICS_IN_FLIGHT: Dict[str, asyncio.Task[Dict[str, PlayerLyricsResponse]]] = {}
+_VIDEO_TYPE_CACHE: Dict[str, bool] = {}
 _LYRICS_HTTP_CLIENT: Optional[httpx.AsyncClient] = None
 
 # Synced against upstream github.com/better-lyrics/better-lyrics
@@ -786,7 +794,62 @@ async def get_rich_lyrics_for_video(
     if selected is None:
         selected = ordered[0]
 
-    return selected.model_copy(update={"available_sources": options})
+    # Return transparently replaced auto-synced richsync if cached in SQLite
+    if not preferred_source:
+        def _read_db_cache() -> Optional[Tuple[List[Dict[str, Any]], Optional[str]]]:
+            db = SessionLocal()
+            try:
+                return get_cached_synced_lines(db, video_id)
+            finally:
+                db.close()
+
+        cached_auto = await asyncio.to_thread(_read_db_cache)
+        if cached_auto is not None:
+            synced_lines, lang = cached_auto
+            return selected.model_copy(
+                update={
+                    "synced_lines": synced_lines,
+                    "has_timestamps": True,
+                    "has_word_sync": True,
+                    "sync_type": "richsync",
+                    "language": lang or selected.language,
+                    "available_sources": options,
+                    "auto_sync_status": "ready",
+                }
+            )
+
+    needs_sync = (
+        not preferred_source
+        and selected.sync_type not in ("none", "richsync")
+    )
+
+    auto_sync_status = "idle"
+    if needs_sync:
+        plain_lines: List[str] = []
+        if selected.synced_lines:
+            plain_lines = [
+                str(ln.get("text") or "").strip()
+                for ln in selected.synced_lines
+                if str(ln.get("text") or "").strip() and not ln.get("is_instrumental")
+            ]
+        elif selected.lyrics:
+            plain_lines = [ln.strip() for ln in selected.lyrics.splitlines() if ln.strip()]
+
+        if plain_lines:
+            if is_syncing(video_id):
+                auto_sync_status = "syncing"
+            elif is_auto_sync_available():
+                scheduled = schedule_auto_sync(
+                    video_id=video_id,
+                    lines=plain_lines,
+                    baseline_lines=selected.synced_lines,
+                    language=selected.language,
+                )
+                auto_sync_status = "syncing" if scheduled else "unavailable"
+            else:
+                auto_sync_status = "unavailable"
+
+    return selected.model_copy(update={"available_sources": options, "auto_sync_status": auto_sync_status})
 
 
 def _clean_romanization(text: str) -> str:

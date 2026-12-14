@@ -36,9 +36,10 @@ export default function CustomVideoPlayer({ isVisible = true }: { isVisible?: bo
     : undefined;
   const effectiveAspect = videoAspect ?? 16 / 9;
   const stageStyle: React.CSSProperties = {
-        aspectRatio: `${effectiveAspect}`,
-        width: `min(100%, calc(clamp(240px, calc(100dvh - 285px), 760px) * ${effectiveAspect}))`,
-      };
+    aspectRatio: `${effectiveAspect}`,
+    width: `min(100cqw, calc(100cqh * ${effectiveAspect}))`,
+    height: `min(100cqh, calc(100cqw / ${effectiveAspect}))`,
+  };
 
   return (
     <div

@@ -21,6 +21,7 @@ interface BetterLyricsViewProps {
   getPlaybackTimeSec: () => number;
   onSeek: (seconds: number) => void;
   onSwitchSource: (sourceKey: string) => Promise<void>;
+  singleLineBottom?: boolean;
 }
 
 interface PreparedSyncedLine {
@@ -265,7 +266,16 @@ const LyricLineRow = React.memo(function LyricLineRow({
           transformOrigin: isSecondaryAgent ? "right center" : "left center",
         }}
       >
-        {useSingLead ? (
+        {line.is_instrumental ? (
+          <span
+            className={`inline-flex items-center gap-2 tracking-[0.35em] ${
+              isActive ? "animate-pulse text-white" : "text-white/45"
+            }`}
+            aria-label="Instrumental break"
+          >
+            •••
+          </span>
+        ) : useSingLead ? (
           <span
             style={
               isActive && hasTimestamps
@@ -349,8 +359,12 @@ export default function BetterLyricsView({
   getPlaybackTimeSec,
   onSeek,
   onSwitchSource,
+  singleLineBottom = false,
 }: BetterLyricsViewProps) {
-  const lyrics = lyricsProp && lyricsProp.video_id === videoId ? lyricsProp : null;
+  const lyrics =
+    lyricsProp && (lyricsProp.video_id === syncTargetId || lyricsProp.video_id === videoId)
+      ? lyricsProp
+      : null;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const lineRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const wordSpanRefs = useRef<Array<HTMLSpanElement | null>>([]);
@@ -879,17 +893,13 @@ export default function BetterLyricsView({
     [onSeek, syncOffsetMs]
   );
 
-  if (loading && !lyrics) {
-    return (
-      <div className="flex h-full min-h-[240px] items-center justify-center gap-2.5 text-sm text-[#AAAAAA]">
-        <Loader2 className="h-4 w-4 animate-spin text-white" />
-        <span>Fetching synced lyrics...</span>
-      </div>
-    );
+  // Show nothing while loading or while background auto-sync is still generating richsync.
+  if (loading || lyrics?.auto_sync_status === "syncing") {
+    return singleLineBottom ? <div className="min-h-[76px]" /> : null;
   }
 
   if (!lyrics || (!lyrics.lyrics && syncedLines.length === 0)) {
-    return (
+    return singleLineBottom ? <div className="min-h-[76px]" /> : (
       <div className="flex h-full min-h-[240px] flex-col items-center justify-center gap-2 text-center px-4">
         <p className="text-sm text-[#AAAAAA]">No lyrics found for this track.</p>
         <p className="text-xs text-[#6F6F6F]">
@@ -910,80 +920,57 @@ export default function BetterLyricsView({
     typeof syncedLines[0]?.start_ms === "number" &&
     syncedLines[0].start_ms! > 1200;
 
+  if (singleLineBottom) {
+    const activePrepared = activeLineIndex >= 0 ? preparedSyncedLines[activeLineIndex] : null;
+    if (!hasSynced || !activePrepared) {
+      return <div className="min-h-[88px]" />;
+    }
+    const { line } = activePrepared;
+    return (
+      <div className="w-full min-h-[88px] flex items-center justify-center px-4 text-center font-lyrics">
+        <div
+          key={`${lyrics.video_id}-${activeLineIndex}`}
+          className="text-[28px] sm:text-[36px] lg:text-[42px] leading-[1.18] font-bold tracking-[-0.025em] text-white animate-in fade-in zoom-in-95 duration-200"
+        >
+          {line.is_instrumental ? (
+            <span
+              className="inline-flex items-center gap-2 tracking-[0.35em] animate-pulse text-white/80"
+              aria-label="Instrumental break"
+            >
+              •••
+            </span>
+          ) : line.parts && line.parts.length > 0 ? (
+            <span className="whitespace-pre-wrap">
+              {line.parts.map((part, pIdx) => (
+                <span
+                  key={pIdx}
+                  ref={(el) => {
+                    if (wordSpanRefs) wordSpanRefs.current[pIdx] = el;
+                  }}
+                  className={`inline-block whitespace-pre-wrap ${
+                    part.is_background ? "text-[0.82em] opacity-85" : ""
+                  }`}
+                  style={{
+                    backgroundImage: WORD_FILL_IDLE,
+                    WebkitBackgroundClip: "text",
+                    backgroundClip: "text",
+                    color: "transparent",
+                  }}
+                >
+                  {part.text}
+                </span>
+              ))}
+            </span>
+          ) : (
+            <span>{line.text}</span>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="relative flex h-full flex-col overflow-hidden font-lyrics">
-      <div className="mb-2 shrink-0 px-1">
-        <div className="flex items-center justify-end">
-          <button
-            type="button"
-            onClick={() => setShowSyncPanel((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-              showSyncPanel || syncOffsetMs !== 0
-                ? "border-white/20 bg-white/10 text-white"
-                : "border-white/10 bg-white/[0.04] text-white/70 hover:text-white hover:bg-white/[0.08]"
-            }`}
-            aria-expanded={showSyncPanel}
-            aria-label="Toggle lyrics sync controls"
-            title="Lyrics sync"
-          >
-            <span>Sync{syncOffsetMs !== 0 ? ` ${syncOffsetMs > 0 ? "+" : "−"}${(Math.abs(syncOffsetMs) / 1000).toFixed(1)}s` : ""}</span>
-            <ChevronDown className={`h-3 w-3 transition-transform ${showSyncPanel ? "rotate-180" : ""}`} />
-          </button>
-        </div>
-
-        {showSyncPanel && (
-          <div className="mt-2 rounded-lg border border-white/10 bg-white/[0.035] px-3 py-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-white/70">
-                {syncMode === "video" ? "Video lyrics sync" : "Song lyrics sync"}
-              </span>
-              <div className="flex items-center gap-1">
-                <button type="button" onClick={() => adjustSyncOffset(-500)} aria-label="Lyrics 0.5 seconds earlier" className="rounded-full p-1.5 text-white/70 hover:bg-white/10 hover:text-white"><Minus className="h-3.5 w-3.5" /></button>
-                <input
-                  type="text"
-                  value={syncOffsetInput}
-                  onChange={(event) => setSyncOffsetInput(event.target.value)}
-                  onBlur={() => {
-                    const parsed = parseSyncOffsetDraft(syncOffsetInput);
-                    if (parsed !== null) {
-                      saveSyncOffset(parsed);
-                    } else {
-                      setSyncOffsetInput(formatSyncOffset(syncOffsetMs));
-                    }
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      const parsed = parseSyncOffsetDraft(syncOffsetInput);
-                      if (parsed !== null) saveSyncOffset(parsed);
-                    }
-                  }}
-                  aria-label="Lyrics sync offset in seconds"
-                  className="min-w-[4.5rem] text-center text-xs tabular-nums text-white bg-transparent outline-none"
-                />
-                <button type="button" onClick={() => adjustSyncOffset(500)} aria-label="Lyrics 0.5 seconds later" className="rounded-full p-1.5 text-white/70 hover:bg-white/10 hover:text-white"><Plus className="h-3.5 w-3.5" /></button>
-                <button
-                  type="button"
-                  onClick={() => saveSyncOffset(0)}
-                  disabled={syncOffsetMs === 0}
-                  className={`ml-1 w-12 text-right text-[11px] text-white/50 hover:text-white ${syncOffsetMs === 0 ? "pointer-events-none opacity-0" : ""}`}
-                >
-                  Reset
-                </button>
-              </div>
-            </div>
-            <input
-              type="range"
-              min={-SYNC_OFFSET_MAX_MS}
-              max={SYNC_OFFSET_MAX_MS}
-              step={100}
-              value={Math.max(-SYNC_OFFSET_MAX_MS, Math.min(SYNC_OFFSET_MAX_MS, syncOffsetMs))}
-              onChange={(event) => saveSyncOffset(Number(event.target.value))}
-              aria-label={`${syncMode === "video" ? "Video" : "Song"} lyrics sync offset`}
-              className="mt-1.5 h-1 w-full cursor-pointer accent-white"
-            />
-          </div>
-        )}
-      </div>
       {/* Top Lyrics Controls: Display Modes & Source Switcher */}
       {(modeOptions.length > 1 || sources.length > 0 || translating) && (
         <div className="relative z-20 flex items-center justify-between gap-2 pb-2 px-1 shrink-0">

@@ -914,6 +914,7 @@ export interface PlayerLyricsResponse {
   language?: string | null;
   songwriters?: string[];
   available_sources?: PlayerLyricsSourceOption[];
+  auto_sync_status?: "idle" | "syncing" | "ready" | "unavailable" | string;
 }
 
 export interface PlayerLyricsTranslateResponse {
@@ -1270,10 +1271,12 @@ export async function getPlayerLyrics(
         artist?: string | null;
         durationSeconds?: number | null;
         source?: string | null;
+        bypassCache?: boolean;
       }
 ): Promise<PlayerLyricsResponse> {
   const params = new URLSearchParams();
   let sourceKey = "";
+  let bypassCache = false;
   if (typeof opts === "string") {
     if (opts) params.set("browse_id", opts);
   } else if (opts) {
@@ -1287,16 +1290,25 @@ export async function getPlayerLyrics(
       params.set("source", opts.source);
       sourceKey = opts.source;
     }
+    bypassCache = Boolean(opts.bypassCache);
   }
   const qs = params.toString() ? `?${params.toString()}` : "";
   const cacheKey = `lyrics:${videoId}|${sourceKey}`;
+  if (bypassCache) {
+    _lyricsCache.delete(cacheKey);
+  }
   return cachedGet(
     _lyricsCache,
     cacheKey,
     300_000,
     64,
     () => fetchJson<PlayerLyricsResponse>(`/api/player/lyrics/${encodeURIComponent(videoId)}${qs}`)
-  );
+  ).then((res) => {
+    if (res.auto_sync_status === "syncing") {
+      _lyricsCache.delete(cacheKey);
+    }
+    return res;
+  });
 }
 
 export async function getAnimatedArtwork(
@@ -1471,4 +1483,50 @@ export async function ratePlayerTrack(
     if (key.startsWith("playlist:LM:")) _browsePlaylistCache.delete(key);
   }
 }
+
+export interface LyricsSyncInstallJob {
+  status: "idle" | "installing" | "ready" | "error";
+  stage: string;
+  percent: number;
+  message: string;
+  error?: string | null;
+}
+
+export interface LyricsSyncRuntimeStatus {
+  installed: boolean;
+  external_runtime_installed: boolean;
+  in_process_available: boolean;
+  update_available: boolean;
+  installed_version?: string | null;
+  installed_model_version?: string | null;
+  target_version: string;
+  target_model_version: string;
+  has_nvidia_gpu: boolean;
+  is_apple_silicon: boolean;
+  accelerator: "cuda" | "mps" | "cpu";
+  estimated_size_label: string;
+  runtime_dir: string;
+  install_job: LyricsSyncInstallJob;
+}
+
+export async function getLyricsSyncRuntimeStatus(): Promise<LyricsSyncRuntimeStatus> {
+  return fetchJson<LyricsSyncRuntimeStatus>("/api/settings/lyrics-sync-runtime");
+}
+
+export async function installLyricsSyncRuntime(
+  mode: "auto" | "cpu" | "cuda" = "auto"
+): Promise<LyricsSyncInstallJob> {
+  return fetchJson<LyricsSyncInstallJob>("/api/settings/lyrics-sync-runtime/install", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode }),
+  });
+}
+
+export async function uninstallLyricsSyncRuntime(): Promise<LyricsSyncRuntimeStatus> {
+  return fetchJson<LyricsSyncRuntimeStatus>("/api/settings/lyrics-sync-runtime", {
+    method: "DELETE",
+  });
+}
+
 

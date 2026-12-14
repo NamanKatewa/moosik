@@ -2,19 +2,13 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { BookmarkPlus, ListPlus, Loader2, Music2, Play, Radio, Trash2, X } from "lucide-react";
+import { BookmarkPlus, ListMusic, ListPlus, Loader2, Music2, Play, Radio, Trash2, X } from "lucide-react";
 import { getArtworkSrc, PlayerShelfItem } from "@/lib/api";
 import BetterLyricsView from "./BetterLyricsView";
 import CustomVideoPlayer from "./CustomVideoPlayer";
 import KawarpBackdrop from "./KawarpBackdrop";
-import { NowPlayingTab, usePlayer } from "./PlayerContext";
+import { usePlayer } from "./PlayerContext";
 import TrackArtwork from "./TrackArtwork";
-
-const RIGHT_TABS: ReadonlyArray<{ id: NowPlayingTab; label: string }> = [
-  { id: "upnext", label: "UP NEXT" },
-  { id: "lyrics", label: "LYRICS" },
-  { id: "related", label: "RELATED" },
-];
 
 function resolveShelfHref(item: PlayerShelfItem): string {
   if (item.playlist_id) {
@@ -52,7 +46,6 @@ export default function NowPlayingSheet() {
     autoRadio,
     shuffle,
     nowPlayingOpen,
-    nowPlayingTab,
     lyrics,
     loadingLyrics,
     animatedArtwork,
@@ -68,7 +61,6 @@ export default function NowPlayingSheet() {
     setPlayMode,
     setAutoRadio,
     setNowPlayingOpen,
-    setNowPlayingTab,
     playTrack,
     addToQueue,
     jumpToIndex,
@@ -108,14 +100,7 @@ export default function NowPlayingSheet() {
     animate: boolean;
   }>({ left: 0, width: 0, ready: false, animate: false });
 
-  const prevTabIndexRef = useRef<number>(
-    Math.max(0, RIGHT_TABS.findIndex((t) => t.id === nowPlayingTab))
-  );
-  const activeRightTabIndex = Math.max(
-    0,
-    RIGHT_TABS.findIndex((t) => t.id === nowPlayingTab)
-  );
-  const [tabDirection, setTabDirection] = useState<"left" | "right" | "none">("none");
+  const [drawerTab, setDrawerTab] = useState<"upnext" | "related" | null>(null);
 
   const [reducedMotion, setReducedMotion] = useState(false);
   const [artworkChoice, setArtworkChoice] = useState<"auto" | "apple" | "canvas" | "static">("auto");
@@ -151,6 +136,12 @@ export default function NowPlayingSheet() {
     setCoverVideoEl(null);
     visualPillMeasuredRef.current = false;
   }, [currentTrack?.video_id]);
+
+  useEffect(() => {
+    if (!sheetOpen) {
+      setDrawerTab(null);
+    }
+  }, [sheetOpen]);
 
   const showEmbedFallback = effectiveEngine === "embed";
   const appleUrl =
@@ -228,19 +219,11 @@ export default function NowPlayingSheet() {
     return () => ro.disconnect();
   }, [activeVisualMode, visualOptionsKey, showEmbedFallback, visualOptions.length, nowPlayingOpen, reducedMotion]);
 
-  useEffect(() => {
-    const prevIdx = prevTabIndexRef.current;
-    if (activeRightTabIndex !== prevIdx) {
-      setTabDirection(activeRightTabIndex > prevIdx ? "right" : "left");
-      prevTabIndexRef.current = activeRightTabIndex;
-    }
-  }, [activeRightTabIndex]);
-
   // Keep the playing row visible in Up Next, even when a shuffle jump lands far down a long queue.
   useEffect(() => {
-    if (!nowPlayingOpen || nowPlayingTab !== "upnext") return;
+    if (!nowPlayingOpen || drawerTab !== "upnext") return;
     activeQueueRowRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [nowPlayingOpen, nowPlayingTab, currentIndex]);
+  }, [nowPlayingOpen, drawerTab, currentIndex]);
 
   useEffect(() => {
     setCoverVideoReady(false);
@@ -327,18 +310,10 @@ export default function NowPlayingSheet() {
       />
 
       <div
-        className={`relative mx-auto h-full px-4 sm:px-8 grid grid-cols-1 lg:grid-cols-12 overflow-y-auto lg:overflow-hidden ${
-          showCustomVideo
-            ? "max-w-[1600px] py-4 gap-6"
-            : "max-w-7xl py-6 gap-8"
-        }`}
+        className="relative mx-auto h-full w-full max-w-none px-4 sm:px-8 py-3 flex flex-col items-center justify-between gap-2 overflow-hidden"
       >
-        {/* Left Stage: Song Artwork or Direct Custom Video */}
-        <div
-          className={`flex flex-col items-center justify-center ${
-            showCustomVideo ? "lg:col-span-7 gap-3.5" : "lg:col-span-6 gap-5"
-          }`}
-        >
+        {/* Centered Media Stage: Song Artwork / Canvas / Direct Custom Video */}
+        <div className="flex flex-col items-center justify-center w-full flex-1 min-h-0 gap-3">
           {/* Visual Media Mode Switcher (only shows actually available options) */}
           {!showEmbedFallback && visualOptions.length > 1 && (
             <div
@@ -400,17 +375,26 @@ export default function NowPlayingSheet() {
           {/* Media Frame */}
           <div
             key={`${currentTrack?.video_id ?? "no-track"}-${showEmbedFallback ? "embed-fallback" : activeVisualMode}`}
-            className="relative w-full flex items-center justify-center track-visual-enter media-stage-transition"
+            style={{ containerType: "size" }}
+            className="relative w-full flex-1 min-h-0 flex items-center justify-center track-visual-enter media-stage-transition"
           >
             {!showCustomVideo && !showEmbedFallback && currentTrack && (
               <div
                 ref={artworkStageRef}
-                style={{ willChange: "transform", clipPath: "inset(0 round 0.5rem)" }}
-                className={`relative isolate w-full rounded-lg overflow-hidden bg-[#121212] shadow-2xl cursor-pointer ${
-                  showAnimatedCover && activeVisualMode === "canvas"
-                    ? "max-w-[300px] sm:max-w-[340px] aspect-[9/16] max-h-[62vh]"
-                    : "max-w-[380px] sm:max-w-[420px] aspect-square"
-                }`}
+                style={{
+                  willChange: "transform",
+                  clipPath: "inset(0 round 0.5rem)",
+                  ...(showAnimatedCover && activeVisualMode === "canvas"
+                    ? {
+                        width: "min(100cqw, calc(100cqh * 9 / 16))",
+                        height: "min(100cqh, calc(100cqw * 16 / 9))",
+                      }
+                    : {
+                        width: "min(100cqw, 100cqh)",
+                        height: "min(100cqw, 100cqh)",
+                      }),
+                }}
+                className="relative isolate rounded-lg overflow-hidden bg-[#121212] shadow-2xl cursor-pointer"
                 onClick={togglePlay}
                 role="button"
                 tabIndex={0}
@@ -460,7 +444,12 @@ export default function NowPlayingSheet() {
 
             {currentTrack && (
               <div
-                className={showCustomVideo ? "w-full flex items-center justify-center" : "hidden"}
+                style={showCustomVideo ? { containerType: "size" } : undefined}
+                className={
+                  showCustomVideo
+                    ? "w-full h-full flex items-center justify-center"
+                    : "hidden"
+                }
                 aria-hidden={!showCustomVideo}
               >
                 <CustomVideoPlayer isVisible={showCustomVideo} />
@@ -484,22 +473,22 @@ export default function NowPlayingSheet() {
             <div
               className={
                 showCustomVideo
-                  ? "w-full flex flex-wrap items-center justify-between gap-3 px-1"
-                  : "text-center space-y-1.5 max-w-md"
+                  ? "w-full max-w-6xl shrink-0 px-2 pb-12 sm:pb-2 sm:pr-44 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5"
+                  : "w-full max-w-2xl shrink-0 px-2 flex flex-col items-center text-center gap-2"
               }
             >
               <div
                 key={currentTrack.video_id}
-                className={`track-meta-enter ${showCustomVideo ? "min-w-0 flex-1 text-left" : "space-y-1"}`}
+                className={`track-meta-enter ${showCustomVideo ? "min-w-0 flex-1 text-left space-y-0.5" : "w-full space-y-1"}`}
               >
                 <h2
-                  className={`font-semibold text-white truncate ${
-                    showCustomVideo ? "text-base sm:text-lg" : "text-xl"
+                  className={`font-semibold text-white leading-snug break-words ${
+                    showCustomVideo ? "text-base sm:text-lg" : "text-lg sm:text-xl"
                   }`}
                 >
                   {currentTrack.title}
                 </h2>
-                <p className="text-sm text-[#AAAAAA] truncate">
+                <p className="text-sm text-[#AAAAAA] leading-snug break-words">
                   {(currentTrack.artists?.length ? currentTrack.artists : [{ name: currentTrack.artist, id: currentTrack.artist_id }]).map((a, i, arr) => (
                     <span key={`${a.id || a.name}-${i}`}>
                       {a.id ? (
@@ -535,8 +524,8 @@ export default function NowPlayingSheet() {
                 </p>
               </div>
               <div
-                className={`flex items-center gap-2 shrink-0 ${
-                  showCustomVideo ? "" : "pt-1 justify-center"
+                className={`flex flex-wrap items-center gap-2 shrink-0 ${
+                  showCustomVideo ? "" : "pt-0.5 justify-center"
                 }`}
               >
                 <button
@@ -558,48 +547,46 @@ export default function NowPlayingSheet() {
           )}
         </div>
 
-        {/* Right Column: Up Next / Lyrics / Related */}
-        <div
-          className={`flex flex-col min-h-[420px] lg:h-full overflow-hidden ${
-            showCustomVideo ? "lg:col-span-5" : "lg:col-span-6"
-          }`}
-        >
-          <div className="relative grid grid-cols-3 border-b border-white/10 text-xs font-medium tracking-wider shrink-0">
-            {RIGHT_TABS.map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setNowPlayingTab(tab.id)}
-                className={`py-3 text-center transition-colors duration-200 ${
-                  nowPlayingTab === tab.id
-                    ? "text-white font-semibold"
-                    : "text-[#AAAAAA] hover:text-white"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute bottom-0 left-0 h-[2px] w-1/3 bg-white transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
-              style={{
-                transform: `translate3d(${activeRightTabIndex * 100}%, 0, 0)`,
-              }}
+        {/* Bottom Lyrics Strip (shown in artwork/canvas modes, hidden in video mode) */}
+        {currentTrack && !showCustomVideo && (
+          <div className="w-full max-w-3xl shrink-0 pb-2 px-2 sm:px-16">
+            <BetterLyricsView
+              key={currentTrack.video_id}
+              videoId={currentTrack.video_id}
+              syncMode={showCustomVideo ? "video" : "song"}
+              syncTargetId={showCustomVideo ? musicVideo?.music_video_id || currentTrack.video_id : currentTrack.video_id}
+              lyrics={lyrics}
+              loading={loadingLyrics}
+              isPlaying={isPlaying}
+              active={nowPlayingOpen}
+              seekNonce={seekNonce}
+              getPlaybackTimeSec={getPlaybackTimeSec}
+              onSeek={seek}
+              onSwitchSource={switchLyricsSource}
+              singleLineBottom
             />
           </div>
+        )}
 
-          <div
-            key={nowPlayingTab}
-            className={`flex-1 pt-3 ${
-              nowPlayingTab === "lyrics" ? "overflow-hidden" : "overflow-y-auto pr-1"
-            } ${
-              tabDirection === "right"
-                ? "animate-tab-from-right"
-                : tabDirection === "left"
-                ? "animate-tab-from-left"
-                : ""
-            }`}
-          >
-            {nowPlayingTab === "upnext" && (
+        {/* Bottom-Right Floating Up Next & Related Overlay + Pills */}
+        <div className="fixed bottom-24 right-4 sm:right-6 z-40 flex flex-col items-end gap-2">
+          {drawerTab !== null && (
+            <div className="w-[360px] max-w-[calc(100vw-2rem)] h-[56vh] max-h-[520px] rounded-2xl border border-white/15 bg-[#0B0B0E]/92 backdrop-blur-2xl shadow-2xl flex flex-col overflow-hidden">
+              <div className="flex items-center justify-between border-b border-white/10 px-4 py-2.5 shrink-0">
+                <span className="text-xs font-semibold uppercase tracking-wider text-white">
+                  {drawerTab === "upnext" ? "Up next" : "Related"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDrawerTab(null)}
+                  aria-label="Close panel"
+                  className="rounded-full p-1 text-white/60 hover:bg-white/10 hover:text-white transition-colors"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="flex-1 p-3 overflow-y-auto">
+                {drawerTab === "upnext" && (
               <div className="space-y-3">
                 <div className="flex items-center justify-between px-2 py-1 text-xs text-[#AAAAAA]">
                   <div className="flex items-center gap-2">
@@ -751,24 +738,7 @@ export default function NowPlayingSheet() {
               </div>
             )}
 
-            {nowPlayingTab === "lyrics" && currentTrack && (
-              <BetterLyricsView
-                key={currentTrack.video_id}
-                videoId={currentTrack.video_id}
-                syncMode={showCustomVideo ? "video" : "song"}
-                syncTargetId={showCustomVideo ? musicVideo?.music_video_id || currentTrack.video_id : currentTrack.video_id}
-                lyrics={lyrics}
-                loading={loadingLyrics}
-                isPlaying={isPlaying}
-                active={nowPlayingOpen && nowPlayingTab === "lyrics"}
-                seekNonce={seekNonce}
-                getPlaybackTimeSec={getPlaybackTimeSec}
-                onSeek={seek}
-                onSwitchSource={switchLyricsSource}
-              />
-            )}
-
-            {nowPlayingTab === "related" && (
+            {drawerTab === "related" && (
               <div className="space-y-5 pb-6 px-1">
                 {loadingRelated && !related ? (
                   <div className="flex items-center gap-2.5 px-2 py-8 text-sm text-[#AAAAAA]">
@@ -950,6 +920,34 @@ export default function NowPlayingSheet() {
                 )}
               </div>
             )}
+              </div>
+            </div>
+          )}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setDrawerTab((prev) => (prev === "upnext" ? null : "upnext"))}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium backdrop-blur-md transition-colors ${
+                drawerTab === "upnext"
+                  ? "border-white bg-white text-[#030303] font-semibold"
+                  : "border-white/15 bg-black/55 text-white/85 hover:bg-white/15 hover:text-white"
+              }`}
+            >
+              <ListMusic className="h-3.5 w-3.5" />
+              <span>Up next</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDrawerTab((prev) => (prev === "related" ? null : "related"))}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium backdrop-blur-md transition-colors ${
+                drawerTab === "related"
+                  ? "border-white bg-white text-[#030303] font-semibold"
+                  : "border-white/15 bg-black/55 text-white/85 hover:bg-white/15 hover:text-white"
+              }`}
+            >
+              <Radio className="h-3.5 w-3.5" />
+              <span>Related</span>
+            </button>
           </div>
         </div>
       </div>
