@@ -275,7 +275,7 @@ export default function PlaylistDetailPage() {
 
       {/* Playlist Hero Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-end gap-8">
-        <div className="h-52 w-52 sm:h-64 sm:w-64 shrink-0 overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.04] shadow-2xl">
+        <div className="h-56 w-56 sm:h-72 sm:w-72 shrink-0 overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.04] shadow-2xl">
           {detail.thumbnail_url ? (
             <img
               src={getArtworkSrc(detail.thumbnail_url, { highRes: true })}
@@ -291,7 +291,10 @@ export default function PlaylistDetailPage() {
         </div>
 
         <div className="min-w-0 flex-1 space-y-4">
-          <h1 className="text-4xl sm:text-5xl font-bold tracking-tight text-white">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-white/45">
+            Playlist
+          </p>
+          <h1 className="text-4xl sm:text-6xl font-bold tracking-tight text-white">
             {detail.title}
           </h1>
           {detail.description && (
@@ -415,7 +418,7 @@ export default function PlaylistDetailPage() {
           </div>
         </div>
       ) : (
-        <div className="rounded-2xl border border-white/[0.07] bg-white/[0.03] backdrop-blur-md divide-y divide-white/[0.05] px-4 py-2">
+        <div className="rounded-2xl border border-white/[0.07] bg-white/[0.03] backdrop-blur-md p-4 sm:p-5 space-y-2">
           {renderedTracks.map((track, idx) => {
             const setVid = rawTracks[idx]?.set_video_id;
             return (
@@ -448,7 +451,7 @@ export default function PlaylistDetailPage() {
                   setDragTrackIdx(null);
                   setDragOverTrackIdx(null);
                 }}
-                className={`relative rounded-lg transition-colors ${isOwnedPlaylist ? "cursor-grab active:cursor-grabbing" : ""} ${
+                className={`relative rounded-xl px-2 py-1.5 transition-colors hover:bg-white/[0.04] ${isOwnedPlaylist ? "cursor-grab active:cursor-grabbing" : ""} ${
                   dragTrackIdx === idx ? "opacity-40" : ""
                 }`}
               >

@@ -2196,20 +2196,47 @@ def get_browse_artist(channel_id: str) -> PlayerArtistDetail:
 
     top_songs: List[PlayerTrackItem] = []
     songs_section = raw.get("songs") or {}
-    for t in songs_section.get("results", []):
-        norm = _normalize_track(t, fallback_artwork=artwork_row)
-        if norm:
-            top_songs.append(norm)
+    songs_browse_id = songs_section.get("browseId")
+    if songs_browse_id:
+        try:
+            pl_id = str(songs_browse_id)
+            if pl_id.startswith("VL"):
+                pl_id = pl_id[2:]
+            songs_pl = ytm.get_playlist(pl_id, limit=10)
+            for t in (songs_pl or {}).get("tracks") or []:
+                norm = _normalize_track(t, fallback_artwork=artwork_row)
+                if norm:
+                    top_songs.append(norm)
+                if len(top_songs) >= 10:
+                    break
+        except Exception as e:
+            logger.debug(f"Artist top songs playlist fetch failed for {channel_id}: {e}")
+    if not top_songs:
+        for t in songs_section.get("results", []):
+            norm = _normalize_track(t, fallback_artwork=artwork_row)
+            if norm:
+                top_songs.append(norm)
+
+    artist_name = raw.get("name") or "Artist"
+    fallback_artists = [{"name": artist_name, "id": channel_id}]
 
     albums: List[PlayerShelfItem] = []
     for a in (raw.get("albums") or {}).get("results", []):
-        s = _normalize_shelf_item({**a, "resultType": "album"})
+        s = _normalize_shelf_item({
+            **a,
+            "resultType": "album",
+            "artists": a.get("artists") or fallback_artists,
+        })
         if s:
             albums.append(s)
 
     singles: List[PlayerShelfItem] = []
     for a in (raw.get("singles") or {}).get("results", []):
-        s = _normalize_shelf_item({**a, "resultType": "album"})
+        s = _normalize_shelf_item({
+            **a,
+            "resultType": "album",
+            "artists": a.get("artists") or fallback_artists,
+        })
         if s:
             singles.append(s)
 
