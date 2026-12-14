@@ -21,6 +21,7 @@ import {
   createAudioBandsScratch,
   ensureAudioAnalyser,
   sampleAudioBands,
+  sampleSpectrumBars,
 } from "@/lib/audioAnalyser";
 import { usePlayer, usePlayerProgress } from "./PlayerContext";
 import TrackArtwork from "./TrackArtwork";
@@ -218,10 +219,9 @@ function PlayerSeekBar({
   const accent = palette[0] ?? DEFAULT_ACCENT;
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const trailRef = useRef<HTMLDivElement>(null);
-  const glowRef = useRef<HTMLDivElement>(null);
   const fillRef = useRef<HTMLDivElement>(null);
   const bandsRef = useRef(createAudioBandsScratch());
+  const spectrumBarsRef = useRef(new Float32Array(28));
   const rafRef = useRef<number>(0);
   const smoothRef = useRef({ vocal: 0, energy: 0 });
   const pctRef = useRef(pct);
@@ -278,20 +278,22 @@ function PlayerSeekBar({
       const audio = audioElementRef.current;
       const progressX = (pctRef.current / 100) * w;
 
-      // Sample vocals (high + a touch of mid) for a subtle reactive feel.
+      // Sample audio bands for color energy and per-bar spectrum heights.
       let vocal = 0;
       let energy = 0;
+      const specBars = spectrumBarsRef.current;
       if (playing && !reduceMotion) {
         if (audio) ensureAudioAnalyser(audio);
         const bands = sampleAudioBands(audio, playing, now, bandsRef.current);
-        // Favor vocal/upper harmonics, but keep a little body so it moves on most tracks.
         const rawVocal = bands.high * 0.75 + bands.mid * 0.25;
-        // When not truly live (embed fallback pulse), keep it extra subtle.
         vocal = bands.live ? rawVocal : rawVocal * 0.35;
         energy = bands.live ? bands.energy : bands.energy * 0.35;
+        sampleSpectrumBars(audio, playing, now, specBars);
+      } else {
+        sampleSpectrumBars(audio, false, now, specBars);
       }
 
-      // Smooth the motion so it feels like a soft trail, not jitter.
+      // Smooth the motion so it feels crisp, not jittery.
       const smoothing = playing ? 0.18 : 0.12;
       smoothRef.current.vocal += (vocal - smoothRef.current.vocal) * smoothing;
       smoothRef.current.energy += (energy - smoothRef.current.energy) * smoothing;
@@ -308,11 +310,10 @@ function PlayerSeekBar({
         const to = targetPal[i % targetPal.length] ?? DEFAULT_ACCENT;
         nextDisplay.push(mixRgb(from, to, 0.035));
       }
-      // Keep palette size stable-ish.
       displayPaletteRef.current = nextDisplay.slice(0, Math.max(2, targetPal.length));
 
       const pal = displayPaletteRef.current;
-      // Dynamic color: drift through artwork palette over time (and a bit with energy) so it feels alive during the song.
+      // Dynamic color: drift through artwork palette over time (and a bit with energy).
       const tColor = (now * 0.00016 + se * 0.28) % pal.length;
       const i0 = Math.floor(tColor) % pal.length;
       const i1 = (i0 + 1) % pal.length;
@@ -322,73 +323,41 @@ function PlayerSeekBar({
       const accentSoft = mixWithWhite(accent, 0.35);
       const accentGlow = mixWithWhite(accent, 0.62);
 
-      // Draw a subtle wave over the filled portion of the bar (full trail from start to playhead).
-      if (progressX > 2 && (playing || sv > 0.01)) {
-        const midY = h * 0.62;
-        const wavelength = 54 * dpr;
-        const speed = now * 0.0018;
-        const startX = 0;
+      // Draw mini spectrum bars along the played portion of the seekbar (from start to playhead).
+      if (progressX > 4 * dpr && (playing || sv > 0.01)) {
+        const barW = 3 * dpr;
+        const gap = 2 * dpr;
+        const step = barW + gap;
+        const baseY = h - 1 * dpr;
+        const maxBarH = Math.max(8 * dpr, h - 3 * dpr);
+        const barCount = Math.floor(progressX / step);
+        const nBins = specBars.length;
+        const period = Math.max(1, (nBins - 1) * 2);
 
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(startX, midY);
-        for (let x = startX; x <= progressX; x += 2 * dpr) {
-          const t = x / wavelength + speed;
-          const progressRatio = progressX > 0 ? x / progressX : 0;
-          // More reactive near the playhead, calmer near the start.
-          const reactive = Math.pow(progressRatio, 1.8);
-          const amp = (0.35 + sv * 5.2 * reactive) * dpr;
-          const headTaper = Math.min(1, (progressX - x) / (36 * dpr)); // soften right at the head
-          const tailFade = Math.min(1, x / Math.max(28 * dpr, progressX * 0.08)); // fade in from start
-          const y = midY + Math.sin(t * Math.PI * 2) * amp * headTaper * tailFade;
-          ctx.lineTo(x, y);
+        if (barCount > 0) {
+          const grad = ctx.createLinearGradient(0, 0, progressX, 0);
+          grad.addColorStop(0, toRgba(accent, 0.38));
+          grad.addColorStop(0.35, toRgba(accentSoft, 0.56 + sv * 0.16));
+          grad.addColorStop(0.75, toRgba(accentSoft, 0.74 + sv * 0.18));
+          grad.addColorStop(1, toRgba(accentGlow, 0.95));
+
+          ctx.save();
+          ctx.fillStyle = grad;
+          for (let i = 0; i < barCount; i++) {
+            const x = i * step;
+            const pos = i % period;
+            const binIdx = pos < nBins ? pos : period - pos;
+            const level = specBars[binIdx] || 0;
+            const barH = Math.max(2 * dpr, level * maxBarH);
+            const y = baseY - barH;
+            ctx.beginPath();
+            ctx.roundRect(x, y, barW, barH, [1.5 * dpr, 1.5 * dpr, 0, 0]);
+            ctx.fill();
+          }
+          ctx.restore();
         }
-        ctx.lineTo(progressX, midY);
-        ctx.closePath();
-
-        const grad = ctx.createLinearGradient(startX, 0, progressX, 0);
-        grad.addColorStop(0, toRgba(accent, 0));
-        grad.addColorStop(0.3, toRgba(accentSoft, 0.015 + sv * 0.02));
-        grad.addColorStop(0.72, toRgba(accentSoft, 0.04 + sv * 0.1));
-        grad.addColorStop(1, toRgba(accentGlow, 0.12 + sv * 0.24));
-        ctx.fillStyle = grad;
-        ctx.fill();
-
-        // A thin bright wave line for definition.
-        ctx.beginPath();
-        for (let x = startX; x <= progressX; x += 2 * dpr) {
-          const t = x / wavelength + speed;
-          const progressRatio = progressX > 0 ? x / progressX : 0;
-          const reactive = Math.pow(progressRatio, 1.8);
-          const amp = (0.35 + sv * 5.2 * reactive) * dpr;
-          const headTaper = Math.min(1, (progressX - x) / (36 * dpr));
-          const tailFade = Math.min(1, x / Math.max(28 * dpr, progressX * 0.08));
-          const y = midY + Math.sin(t * Math.PI * 2) * amp * headTaper * tailFade;
-          if (x === startX) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.strokeStyle = toRgba(accentGlow, 0.06 + sv * 0.26);
-        ctx.lineWidth = 1 * dpr;
-        ctx.stroke();
-        ctx.restore();
       }
 
-      // Comet trail glow spanning the full played bar (fades in from start, brightest at playhead).
-      if (trailRef.current) {
-        const trailOpacity = playing ? 0.14 + sv * 0.28 : 0;
-        trailRef.current.style.width = "100%";
-        trailRef.current.style.opacity = `${trailOpacity}`;
-        trailRef.current.style.background = `linear-gradient(90deg, ${toRgba(accent, 0)} 0%, ${toRgba(accent, 0.02 + sv * 0.04)} 20%, ${toRgba(accentSoft, 0.10 + sv * 0.10)} 60%, ${toRgba(accentSoft, 0.24 + sv * 0.18)} 88%, ${toRgba(accentGlow, 0.55 + sv * 0.22)} 100%)`;
-      }
-      if (glowRef.current) {
-        const glowSize = 14 + sv * 10;
-        const glowOpacity = playing ? 0.32 + sv * 0.38 : 0;
-        glowRef.current.style.width = `${glowSize}px`;
-        glowRef.current.style.height = `${glowSize}px`;
-        glowRef.current.style.opacity = `${glowOpacity}`;
-        glowRef.current.style.background = `radial-gradient(circle, ${toRgba(accentGlow, 0.82)} 0%, ${toRgba(accentSoft, 0.38)} 40%, ${toRgba(accent, 0)} 75%)`;
-        glowRef.current.style.boxShadow = `0 0 ${16 + sv * 20}px ${8 + sv * 12}px ${toRgba(accent, 0.22 + sv * 0.26)}`;
-      }
       if (fillRef.current) {
         fillRef.current.style.backgroundColor = `rgb(${accent.r}, ${accent.g}, ${accent.b})`;
       }
@@ -406,11 +375,11 @@ function PlayerSeekBar({
 
   return (
     <div className="group absolute -top-[3px] inset-x-0 h-[6px] cursor-pointer flex items-center">
-      {/* Vocal-reactive wave canvas (sits around the seek line) */}
+      {/* Mini spectrum bars canvas (sits above the played portion of the seek line) */}
       <canvas
         ref={canvasRef}
         aria-hidden="true"
-        className="pointer-events-none absolute left-0 right-0 -top-[14px] h-[24px] w-full"
+        className="pointer-events-none absolute left-0 right-0 -top-[24px] h-[26px] w-full"
       />
 
       <div
@@ -422,35 +391,7 @@ function PlayerSeekBar({
           ref={fillRef}
           style={{ width: `${pct}%`, backgroundColor: `rgb(${accent.r}, ${accent.g}, ${accent.b})` }}
           className="h-full relative"
-        >
-          {/* Comet trail: soft glow trailing behind the playhead */}
-          <div
-            ref={trailRef}
-            aria-hidden="true"
-            className="pointer-events-none absolute right-0 top-1/2 -translate-y-1/2 h-[14px] rounded-full"
-            style={{
-              background:
-                "linear-gradient(90deg, rgba(255,60,60,0) 0%, rgba(255,90,90,0.35) 45%, rgba(255,220,220,0.7) 100%)",
-              filter: "blur(6px)",
-              opacity: 0,
-              width: "100%",
-            }}
-          />
-          {/* Bright comet head glow */}
-          <div
-            ref={glowRef}
-            aria-hidden="true"
-            className="pointer-events-none absolute right-0 top-1/2 -translate-y-1/2 rounded-full"
-            style={{
-              transform: "translate(50%, -50%)",
-              opacity: 0,
-              width: 16,
-              height: 16,
-              background: "radial-gradient(circle, rgba(255,235,235,0.75) 0%, rgba(255,160,160,0.28) 40%, rgba(255,120,120,0) 75%)",
-              filter: "blur(5px)",
-            }}
-          />
-        </div>
+        />
       </div>
       <input
         type="range"
