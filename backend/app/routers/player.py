@@ -143,9 +143,12 @@ def player_home(
 
 
 @router.get("/history", response_model=List[PlayerTrackItem])
-def player_history(limit: int = Query(50, ge=1, le=200)):
+def player_history(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+):
     try:
-        return get_recent_history(limit=limit)
+        return get_recent_history(limit=limit, offset=offset)
     except Exception as e:
         logger.debug(f"Error loading player history: {e}")
         return []

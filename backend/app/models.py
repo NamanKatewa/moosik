@@ -65,6 +65,34 @@ class PlaylistSnapshot(Base):
     restored_at = Column(DateTime, nullable=True)
 
 
+class LocalPlaylist(Base):
+    __tablename__ = "local_playlists"
+
+    id = Column(String(128), primary_key=True)
+    ytm_playlist_id = Column(String(128), nullable=True, index=True)
+    title = Column(String(512), nullable=False)
+    description = Column(Text, default="")
+    privacy = Column(String(32), default="PRIVATE")
+    thumbnail_url = Column(Text, nullable=True)
+    track_count = Column(Integer, nullable=False, default=0)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class LocalPlaylistTrack(Base):
+    __tablename__ = "local_playlist_tracks"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    playlist_id = Column(String(128), nullable=False, index=True)
+    position = Column(Integer, nullable=False, default=0)
+    video_id = Column(String(64), nullable=False)
+    set_video_id = Column(String(128), nullable=True)
+    title = Column(String(512), nullable=False)
+    artist = Column(String(512), default="")
+    album = Column(String(512), nullable=True)
+    duration_seconds = Column(Integer, nullable=True)
+    thumbnail_url = Column(Text, nullable=True)
+
+
 class TransferJob(Base):
     __tablename__ = "transfer_jobs"
 

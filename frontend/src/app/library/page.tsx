@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Heart, Music2, Play, Plus } from "lucide-react";
 import {
@@ -21,6 +21,9 @@ export default function LibraryPage() {
   const [liked, setLiked] = useState<PlayerTrackItem[]>([]);
   const [history, setHistory] = useState<PlayerTrackItem[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const [loadingMoreHistory, setLoadingMoreHistory] = useState(false);
+  const [hasMoreHistory, setHasMoreHistory] = useState(true);
+  const historySentinelRef = useRef<HTMLDivElement | null>(null);
   const [tab, setTab] = useState<"playlists" | "history">("playlists");
   const [loading, setLoading] = useState(true);
   const [retryNonce, setRetryNonce] = useState(0);
@@ -28,9 +31,12 @@ export default function LibraryPage() {
   useEffect(() => {
     let cancelled = false;
     setLoadingHistory(true);
-    getPlayerHistory(50)
+    getPlayerHistory(50, 0)
       .then((histRes) => {
-        if (!cancelled) setHistory(histRes);
+        if (!cancelled) {
+          setHistory(histRes);
+          setHasMoreHistory(histRes.length >= 50);
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -40,6 +46,34 @@ export default function LibraryPage() {
       cancelled = true;
     };
   }, [currentTrack?.video_id]);
+
+  const handleLoadMoreHistory = useCallback(async () => {
+    if (loadingMoreHistory || !hasMoreHistory) return;
+    setLoadingMoreHistory(true);
+    try {
+      const more = await getPlayerHistory(50, history.length);
+      setHistory((prev) => [...prev, ...more]);
+      setHasMoreHistory(more.length >= 50);
+    } catch {} finally {
+      setLoadingMoreHistory(false);
+    }
+  }, [loadingMoreHistory, hasMoreHistory, history.length]);
+
+  useEffect(() => {
+    if (tab !== "history" || !hasMoreHistory) return;
+    const el = historySentinelRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          void handleLoadMoreHistory();
+        }
+      },
+      { rootMargin: "200px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [tab, hasMoreHistory, handleLoadMoreHistory]);
 
   useEffect(() => {
     let cancelled = false;
@@ -250,6 +284,11 @@ export default function LibraryPage() {
                       onPlay={() => playList(history, idx)}
                     />
                   ))}
+                  {hasMoreHistory && (
+                    <div ref={historySentinelRef} className="py-4 text-center text-xs text-white/50">
+                      {loadingMoreHistory ? "Loading more..." : ""}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

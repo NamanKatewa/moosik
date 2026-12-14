@@ -1649,7 +1649,10 @@ def _fetch_explore_discover_sync() -> Tuple[List[PlayerTrackItem], List[PlayerSh
     return discover_tracks, discover_artists
 
 
-def get_recent_history(limit: int = 50) -> List[PlayerTrackItem]:
+_HISTORY_TRACK_CACHE: Dict[Tuple[str, str], PlayerTrackItem] = {}
+
+
+def get_recent_history(limit: int = 50, offset: int = 0) -> List[PlayerTrackItem]:
     """Return chronological recent listening history from the local moosik database."""
     from ..database import SessionLocal
     from ..models import Stream
@@ -1660,7 +1663,7 @@ def get_recent_history(limit: int = 50) -> List[PlayerTrackItem]:
             db.query(Stream.track_clean, Stream.artist_clean, Stream.duration_ms)
             .filter(Stream.track_clean.isnot(None), Stream.track_clean != "")
             .order_by(Stream.played_at.desc())
-            .limit(limit * 3)
+            .limit((offset + limit) * 3)
             .all()
         )
     finally:
@@ -1677,16 +1680,23 @@ def get_recent_history(limit: int = 50) -> List[PlayerTrackItem]:
             continue
         seen.add(key)
         candidates.append((title, artist, int(duration_ms / 1000) if duration_ms else None))
-        if len(candidates) >= limit:
+        if len(candidates) >= offset + limit:
             break
 
+    page_candidates = candidates[offset : offset + limit]
+
     def _resolve_hist_item(idx: int, title: str, artist: str, dur: Optional[int]) -> PlayerTrackItem:
+        cache_key = (title.lower(), artist.lower())
+        cached = _HISTORY_TRACK_CACHE.get(cache_key)
+        if cached:
+            return cached
         try:
             ytm = _get_ytm(require_auth=False)
             res = ytm.search(f"{title} {artist}", filter="songs", limit=1)
             if res:
                 norm = _normalize_track(res[0])
                 if norm:
+                    _HISTORY_TRACK_CACHE[cache_key] = norm
                     return norm
         except Exception:
             pass
@@ -1698,8 +1708,8 @@ def get_recent_history(limit: int = 50) -> List[PlayerTrackItem]:
         )
 
     futures = [
-        _YTM_EXECUTOR.submit(_resolve_hist_item, idx, title, artist, dur)
-        for idx, (title, artist, dur) in enumerate(candidates)
+        _YTM_EXECUTOR.submit(_resolve_hist_item, offset + idx, title, artist, dur)
+        for idx, (title, artist, dur) in enumerate(page_candidates)
     ]
     for f in futures:
         tracks.append(f.result())

@@ -36,7 +36,7 @@ if (command === "dev") {
   }
 
   const pythonPath = process.platform === "win32" ? path.join(root, "backend", ".venv", "Scripts", "python.exe") : path.join(root, "backend", ".venv", "bin", "python");
-  const backend = spawn(fs.existsSync(pythonPath) ? pythonPath : "python", ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000", "--reload"], { cwd: path.join(root, "backend"), env: { ...process.env, PYTHONPATH: path.join(root, "backend"), PYTHONUNBUFFERED: "1", MOOSIK_PORT: "8000" }, stdio: "inherit", detached: process.platform !== "win32" });
+  const backend = spawn(fs.existsSync(pythonPath) ? pythonPath : "python", ["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000", "--reload", "--reload-dir", "app"], { cwd: path.join(root, "backend"), env: { ...process.env, PYTHONPATH: path.join(root, "backend"), PYTHONUNBUFFERED: "1", MOOSIK_PORT: "8000" }, stdio: "inherit", detached: process.platform !== "win32" });
   const frontend = spawn("npm", ["run", "dev"], { cwd: path.join(root, "frontend"), stdio: "inherit", shell: process.platform === "win32", detached: process.platform !== "win32" });
   const wait = (url, attempts = 150) => new Promise((resolve, reject) => {
     const poll = () => fetch(url)
