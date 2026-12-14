@@ -19,17 +19,32 @@ declare global {
       isWindowMaximized: () => Promise<boolean>;
       onWindowMaximized: (callback: (isMaximized: boolean) => void) => () => void;
       openRelease: (url: string) => Promise<void>;
-      getPendingUpdate?: () => Promise<{ version: string; url: string; kind: string } | null>;
+      getPendingUpdate?: () => Promise<DesktopUpdateInfo | null>;
+      downloadUpdate?: () => Promise<{ started: boolean; downloaded?: boolean; reason?: string }>;
+      installUpdate?: () => Promise<boolean>;
       checkForUpdates?: () => Promise<{
         available: boolean;
         currentVersion: string;
         version?: string;
+        canAutoInstall?: boolean;
         url?: string;
         kind?: string;
         message?: string;
         error?: string;
       }>;
-      onUpdateAvailable: (callback: (info: { version: string; url: string; kind: string }) => void) => () => void;
+      onUpdateAvailable: (callback: (info: DesktopUpdateInfo) => void) => () => void;
     };
   }
+}
+
+export interface DesktopUpdateInfo {
+  status?: "available" | "downloading" | "downloaded" | "error";
+  version: string;
+  canAutoInstall?: boolean;
+  percent?: number;
+  transferred?: number;
+  total?: number;
+  url: string;
+  kind: string;
+  error?: string;
 }

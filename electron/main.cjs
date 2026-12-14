@@ -180,6 +180,16 @@ function checkForUpdates() {
   });
 }
 
+function canAutoInstallUpdate() {
+  return process.platform === "win32" || (process.platform === "linux" && Boolean(process.env.APPIMAGE));
+}
+
+function emitUpdateStatus() {
+  if (mainWindow && !mainWindow.isDestroyed() && pendingUpdate) {
+    mainWindow.webContents.send("moosik:update-available", pendingUpdate);
+  }
+}
+
 function startUpdater() {
   autoUpdater.logger = createUpdaterLogger();
   autoUpdater.autoDownload = false;
@@ -189,21 +199,59 @@ function startUpdater() {
   autoUpdater.on("checking-for-update", () => appendUpdaterLog("info", "checking for updates"));
   autoUpdater.on("update-available", (info) => {
     const version = info?.version || "latest";
-    appendUpdaterLog("info", `update available: ${version}`);
+    const autoInstall = canAutoInstallUpdate();
+    appendUpdaterLog("info", `update available: ${version} (canAutoInstall=${autoInstall})`);
     pendingUpdate = {
+      status: "available",
       version,
+      canAutoInstall: autoInstall,
+      percent: 0,
+      transferred: 0,
+      total: 0,
       url: "https://github.com/NamanKatewa/moosik/releases/latest",
-      kind: "Download the latest installer",
+      kind: autoInstall
+        ? "Download and install inside moosik."
+        : "Because moosik is a free, unsigned app, it cannot auto-update on this OS. Download and install the latest version manually.",
     };
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("moosik:update-available", pendingUpdate);
-    }
+    emitUpdateStatus();
+  });
+  autoUpdater.on("download-progress", (progress) => {
+    if (!pendingUpdate) return;
+    pendingUpdate = {
+      ...pendingUpdate,
+      status: "downloading",
+      percent: Math.round(progress?.percent || 0),
+      transferred: Number(progress?.transferred || 0),
+      total: Number(progress?.total || 0),
+    };
+    emitUpdateStatus();
+  });
+  autoUpdater.on("update-downloaded", (info) => {
+    const version = info?.version || pendingUpdate?.version || "latest";
+    appendUpdaterLog("info", `update downloaded: ${version}`);
+    pendingUpdate = {
+      ...(pendingUpdate || {}),
+      status: "downloaded",
+      version,
+      canAutoInstall: true,
+      percent: 100,
+      url: "https://github.com/NamanKatewa/moosik/releases/latest",
+      kind: "Ready to install. Restart moosik to apply the update.",
+    };
+    emitUpdateStatus();
   });
   autoUpdater.on("update-not-available", (info) => {
     pendingUpdate = null;
     appendUpdaterLog("info", `up to date (${info?.version || app.getVersion()})`);
   });
-  autoUpdater.on("error", (error) => appendUpdaterLog("error", `updater error: ${summarizeError(error)}`));
+  autoUpdater.on("error", (error) => {
+    const msg = summarizeError(error);
+    appendUpdaterLog("error", `updater error: ${msg}`);
+    if (pendingUpdate && pendingUpdate.status === "downloading") {
+      pendingUpdate = { ...pendingUpdate, status: "error", error: msg };
+      emitUpdateStatus();
+    }
+  });
 
   try {
     applyUpdateFeedOverride();
@@ -415,6 +463,38 @@ ipcMain.handle("moosik:open-release", (_event, url) => {
   if (typeof url === "string" && url.startsWith("https://github.com/NamanKatewa/moosik/releases/")) return shell.openExternal(url);
 });
 ipcMain.handle("moosik:get-pending-update", () => pendingUpdate);
+ipcMain.handle("moosik:download-update", async () => {
+  if (!canAutoInstallUpdate()) {
+    return { started: false, reason: "Manual install required on this OS." };
+  }
+  if (!pendingUpdate) {
+    await autoUpdater.checkForUpdates();
+  }
+  if (!pendingUpdate) {
+    return { started: false, reason: "No update available." };
+  }
+  if (pendingUpdate.status === "downloaded") {
+    return { started: true, downloaded: true };
+  }
+  pendingUpdate = { ...pendingUpdate, status: "downloading", percent: pendingUpdate.percent || 0 };
+  emitUpdateStatus();
+  autoUpdater.downloadUpdate().catch((error) => {
+    const msg = summarizeError(error);
+    appendUpdaterLog("error", `download failed: ${msg}`);
+    if (pendingUpdate) {
+      pendingUpdate = { ...pendingUpdate, status: "error", error: msg };
+      emitUpdateStatus();
+    }
+  });
+  return { started: true };
+});
+ipcMain.handle("moosik:install-update", () => {
+  quitting = true;
+  if (updaterTimer) { clearInterval(updaterTimer); updaterTimer = null; }
+  appendUpdaterLog("info", "installing downloaded update and restarting");
+  autoUpdater.quitAndInstall(false, true);
+  return true;
+});
 ipcMain.handle("moosik:check-for-updates", async () => {
   const currentVersion = app.getVersion();
   if (!app.isPackaged) {

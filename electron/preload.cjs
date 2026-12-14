@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld("moosik", {
   },
   openRelease: (url) => ipcRenderer.invoke("moosik:open-release", url),
   getPendingUpdate: () => ipcRenderer.invoke("moosik:get-pending-update"),
+  downloadUpdate: () => ipcRenderer.invoke("moosik:download-update"),
+  installUpdate: () => ipcRenderer.invoke("moosik:install-update"),
   checkForUpdates: () => ipcRenderer.invoke("moosik:check-for-updates"),
   onUpdateAvailable: (callback) => {
     const handler = (_event, info) => callback(info);

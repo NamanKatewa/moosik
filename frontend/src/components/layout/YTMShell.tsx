@@ -26,6 +26,7 @@ import { usePlayer } from "@/components/player/PlayerContext";
 import PlayerBar from "@/components/player/PlayerBar";
 import NowPlayingSheet from "@/components/player/NowPlayingSheet";
 import OnboardingDialog from "@/components/layout/OnboardingDialog";
+import type { DesktopUpdateInfo } from "@/types/electron";
 import LyricsSyncSetupModal from "@/components/layout/LyricsSyncSetupModal";
 import KawarpBackdrop from "@/components/player/KawarpBackdrop";
 import { getArtworkSrc, getBrowsePlaylist, PlayerTrackItem } from "@/lib/api";
@@ -58,7 +59,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   const [railExpanded, setRailExpanded] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchValue, setSearchValue] = useState("");
-  const [desktopUpdate, setDesktopUpdate] = useState<{ version: string; url: string; kind: string } | null>(null);
+  const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateInfo | null>(null);
   const [showDesktopWindowControls, setShowDesktopWindowControls] = useState(false);
   const [isWindowMaximized, setIsWindowMaximized] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -506,21 +507,60 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
 
       <NowPlayingSheet />
       {desktopUpdate && (
-        <div className="fixed bottom-24 right-5 z-[90] max-w-sm rounded-2xl border border-white/[0.12] bg-[#0B0B0D]/90 p-5 shadow-2xl backdrop-blur-xl">
+        <div className="fixed bottom-24 right-5 z-[90] w-[340px] max-w-[calc(100vw-2.5rem)] rounded-2xl border border-white/[0.12] bg-[#0B0B0D]/95 p-5 shadow-2xl backdrop-blur-xl">
           <p className="text-sm font-semibold text-white">moosik {desktopUpdate.version} is available</p>
-          <p className="mt-1 text-xs text-white/60">{desktopUpdate.kind} to update.</p>
-          <div className="mt-4 flex items-center gap-2">
-            <button
-              onClick={() => window.moosik?.openRelease(desktopUpdate.url)}
-              className="rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-[#030303] hover:bg-white/90 transition-colors"
-            >
-              Download update
-            </button>
+          <p className="mt-1 text-xs leading-5 text-white/65">{desktopUpdate.kind}</p>
+          {desktopUpdate.status === "downloading" && (
+            <div className="mt-3 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-white/75 tabular-nums">
+                <span>
+                  {desktopUpdate.total && desktopUpdate.total > 0
+                    ? `${(desktopUpdate.transferred! / 1024 / 1024).toFixed(1)} MB / ${(desktopUpdate.total / 1024 / 1024).toFixed(1)} MB`
+                    : "Downloading update..."}
+                </span>
+                <span>{desktopUpdate.percent ?? 0}%</span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full bg-white transition-all duration-300"
+                  style={{ width: `${Math.max(4, desktopUpdate.percent ?? 0)}%` }}
+                />
+              </div>
+            </div>
+          )}
+          {desktopUpdate.status === "error" && desktopUpdate.error && (
+            <p className="mt-2 text-xs text-red-400">{desktopUpdate.error}</p>
+          )}
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            {desktopUpdate.status === "downloaded" ? (
+              <button
+                onClick={() => void window.moosik?.installUpdate?.()}
+                className="rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-[#030303] hover:bg-white/90 transition-colors"
+              >
+                Restart &amp; install
+              </button>
+            ) : desktopUpdate.canAutoInstall && desktopUpdate.status !== "error" ? (
+              desktopUpdate.status !== "downloading" && (
+                <button
+                  onClick={() => void window.moosik?.downloadUpdate?.()}
+                  className="rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-[#030303] hover:bg-white/90 transition-colors"
+                >
+                  Download &amp; install
+                </button>
+              )
+            ) : (
+              <button
+                onClick={() => window.moosik?.openRelease(desktopUpdate.url)}
+                className="rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-[#030303] hover:bg-white/90 transition-colors"
+              >
+                Download from GitHub
+              </button>
+            )}
             <button
               onClick={() => setDesktopUpdate(null)}
               className="rounded-full px-3.5 py-1.5 text-xs font-medium text-white/65 hover:text-white hover:bg-white/[0.06] transition-colors"
             >
-              Later
+              {desktopUpdate.status === "downloading" ? "Hide" : "Later"}
             </button>
           </div>
         </div>
