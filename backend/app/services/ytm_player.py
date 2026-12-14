@@ -347,8 +347,14 @@ def _extract_artist_refs(item: Dict[str, Any]) -> List[Dict[str, Optional[str]]]
         for a in artists:
             if isinstance(a, dict) and a.get("name"):
                 refs.append({"name": str(a.get("name")), "id": a.get("id")})
+    if not refs and isinstance(item.get("authors"), list):
+        for a in item["authors"]:
+            if isinstance(a, dict) and a.get("name"):
+                refs.append({"name": str(a.get("name")), "id": a.get("id")})
     if not refs and isinstance(item.get("artist"), str) and item.get("artist"):
         refs.append({"name": str(item["artist"]), "id": None})
+    if not refs and isinstance(item.get("author"), str) and item.get("author"):
+        refs.append({"name": str(item["author"]), "id": None})
     return refs
 
 
@@ -461,6 +467,8 @@ def _normalize_shelf_item(raw: Dict[str, Any]) -> Optional[PlayerShelfItem]:
     if not artwork and vid:
         artwork = f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"
 
+    artist_refs = _extract_artist_refs(raw) if result_type != "artist" else []
+
     return PlayerShelfItem(
         item_type=result_type,
         title=title,
@@ -469,6 +477,7 @@ def _normalize_shelf_item(raw: Dict[str, Any]) -> Optional[PlayerShelfItem]:
         playlist_id=pid,
         browse_id=bid,
         artist_id=artist_id or (bid if result_type == "artist" else None),
+        artists=artist_refs,
         artwork_url=artwork,
         duration_seconds=dur_sec,
         duration_text=dur_text,
@@ -1770,18 +1779,19 @@ def search_music(query: str, filter_type: str = "all", limit: int = 20) -> Playe
     artists: List[PlayerShelfItem] = []
 
     if filter_type == "all":
-        raw = ytm.search(query, limit=30)
-        for item in raw:
+        raw_future = _YTM_EXECUTOR.submit(ytm.search, query, limit=30)
+        songs_future = _YTM_EXECUTOR.submit(ytm.search, query, filter="songs", limit=12)
+        raw = raw_future.result()
+        raw_songs = songs_future.result()
+
+        for item in raw_songs or []:
+            t = _normalize_track(item)
+            if t:
+                songs.append(t)
+
+        for item in raw or []:
             rtype = item.get("resultType")
-            if rtype == "song" and len(songs) < 12:
-                t = _normalize_track(item)
-                if t:
-                    songs.append(t)
-            elif rtype == "video" and len(videos) < 8:
-                t = _normalize_track(item)
-                if t:
-                    videos.append(t)
-            elif rtype == "album" and len(albums) < 8:
+            if rtype == "album" and len(albums) < 8:
                 s = _normalize_shelf_item(item)
                 if s:
                     albums.append(s)
@@ -1790,19 +1800,25 @@ def search_music(query: str, filter_type: str = "all", limit: int = 20) -> Playe
                 if s:
                     playlists.append(s)
             elif rtype == "artist" and len(artists) < 6:
-                s = _normalize_shelf_item(item)
+                artist_entry = dict(item)
+                if not artist_entry.get("title") and isinstance(artist_entry.get("artists"), list) and artist_entry["artists"]:
+                    first_a = artist_entry["artists"][0]
+                    if isinstance(first_a, dict):
+                        artist_entry["title"] = first_a.get("name")
+                        artist_entry["browseId"] = artist_entry.get("browseId") or first_a.get("id")
+                s = _normalize_shelf_item(artist_entry)
                 if s:
                     artists.append(s)
 
-        # Ensure songs is populated even if general search returned mostly videos/top results
-        if len(songs) < 5:
-            extra_songs = ytm.search(query, filter="songs", limit=10)
-            seen = {s.video_id for s in songs}
-            for item in extra_songs:
-                t = _normalize_track(item)
-                if t and t.video_id not in seen:
-                    seen.add(t.video_id)
-                    songs.append(t)
+        if not artists:
+            for item in ytm.search(query, filter="artists", limit=4):
+                s = _normalize_shelf_item({
+                    **item,
+                    "resultType": "artist",
+                    "title": item.get("title") or item.get("artist"),
+                })
+                if s:
+                    artists.append(s)
     elif filter_type == "songs":
         for item in ytm.search(query, filter="songs", limit=limit):
             t = _normalize_track(item)
@@ -1825,7 +1841,11 @@ def search_music(query: str, filter_type: str = "all", limit: int = 20) -> Playe
                 playlists.append(s)
     elif filter_type == "artists":
         for item in ytm.search(query, filter="artists", limit=limit):
-            s = _normalize_shelf_item({**item, "resultType": "artist"})
+            s = _normalize_shelf_item({
+                **item,
+                "resultType": "artist",
+                "title": item.get("title") or item.get("artist"),
+            })
             if s:
                 artists.append(s)
 
