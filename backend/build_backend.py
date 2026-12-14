@@ -38,6 +38,8 @@ def main():
         "tzdata",
         "--collect-data",
         "yt_dlp_ejs",
+        "--add-data",
+        f"{BACKEND_DIR / 'app' / 'services' / 'lyrics_sync_worker.py'}{os.pathsep}app/services",
         "--hidden-import",
         "yt_dlp_ejs",
         "--collect-submodules",

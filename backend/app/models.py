@@ -130,6 +130,17 @@ class TrackMetadata(Base):
     fetched_at = Column(DateTime, default=datetime.datetime.utcnow)
 
 
+class SyncedLyricsCache(Base):
+    __tablename__ = "synced_lyrics_cache"
+
+    video_id = Column(String(64), primary_key=True)
+    synced_lines_json = Column(Text, nullable=False)
+    language = Column(String(16), nullable=True)
+    is_video = Column(Boolean, nullable=False, default=False)
+    sync_type = Column(String(32), nullable=False, default="richsync")
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
 # --- Pydantic DTOs for Existing Analytics ---
 
 class SummaryStats(BaseModel):
@@ -826,6 +837,7 @@ class PlayerLyricsResponse(BaseModel):
     language: Optional[str] = None
     songwriters: List[str] = Field(default_factory=list)
     available_sources: List[PlayerLyricsSourceOption] = Field(default_factory=list)
+    auto_sync_status: str = "idle"  # "idle" | "syncing" | "ready" | "unavailable"
 
 
 class PlayerLyricsTranslateRequest(BaseModel):
