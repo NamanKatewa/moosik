@@ -1489,6 +1489,7 @@ export interface LyricsSyncInstallJob {
   stage: string;
   percent: number;
   message: string;
+  detail?: string;
   error?: string | null;
 }
 

@@ -25,19 +25,29 @@ RUNTIME_DIR = DATA_DIR / "lyrics-sync-runtime"
 BIN_DIR = RUNTIME_DIR / "bin"
 VENV_DIR = RUNTIME_DIR / "venv"
 MODELS_DIR = RUNTIME_DIR / "models"
+UV_CACHE_DIR = RUNTIME_DIR / "uv-cache"
 MANIFEST_PATH = RUNTIME_DIR / "manifest.json"
 
 _JOB_LOCK = threading.Lock()
+_NVIDIA_GPU_CACHE: Optional[bool] = None
 _INSTALL_JOB: Dict[str, Any] = {
     "status": "idle",  # idle | installing | ready | error
     "stage": "",
     "percent": 0,
     "message": "",
+    "detail": "",
     "error": None,
 }
 
 
-def _set_job(status: str, stage: str = "", percent: int = 0, message: str = "", error: Optional[str] = None) -> None:
+def _set_job(
+    status: str,
+    stage: str = "",
+    percent: int = 0,
+    message: str = "",
+    detail: str = "",
+    error: Optional[str] = None,
+) -> None:
     with _JOB_LOCK:
         _INSTALL_JOB.update(
             {
@@ -45,6 +55,7 @@ def _set_job(status: str, stage: str = "", percent: int = 0, message: str = "", 
                 "stage": stage,
                 "percent": max(0, min(100, int(percent))),
                 "message": message,
+                "detail": detail,
                 "error": error,
             }
         )
@@ -67,16 +78,25 @@ def get_uv_binary() -> Path:
 
 
 def has_nvidia_gpu() -> bool:
+    global _NVIDIA_GPU_CACHE
+    if _NVIDIA_GPU_CACHE is not None:
+        return _NVIDIA_GPU_CACHE
     if sys.platform == "darwin":
+        _NVIDIA_GPU_CACHE = False
         return False
     smi = shutil.which("nvidia-smi")
     if not smi:
+        _NVIDIA_GPU_CACHE = False
         return False
     try:
-        proc = subprocess.run([smi, "-L"], capture_output=True, text=True, timeout=5)
-        return proc.returncode == 0 and "GPU" in (proc.stdout or "")
+        kwargs: Dict[str, Any] = {"capture_output": True, "text": True, "timeout": 5}
+        if sys.platform == "win32":
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.run([smi, "-L"], **kwargs)
+        _NVIDIA_GPU_CACHE = proc.returncode == 0 and "GPU" in (proc.stdout or "")
     except Exception:
-        return False
+        _NVIDIA_GPU_CACHE = False
+    return _NVIDIA_GPU_CACHE
 
 
 def is_apple_silicon() -> bool:
@@ -118,6 +138,7 @@ def get_runtime_env() -> Dict[str, str]:
     env["TORCH_HOME"] = str(torch_dir)
     env["HF_HOME"] = str(hf_dir)
     env["XDG_CACHE_HOME"] = str(xdg_dir)
+    env["UV_CACHE_DIR"] = str(UV_CACHE_DIR)
     env["PYTHONUTF8"] = "1"
     return env
 
@@ -214,18 +235,97 @@ def _ensure_uv() -> Path:
     return uv_bin
 
 
-def _run_step(cmd: List[str], env: Dict[str, str], label: str) -> None:
+def _dir_size_mb(path: Path) -> float:
+    if not path.exists():
+        return 0.0
+    total = 0
+    try:
+        for root, _dirs, files in os.walk(path):
+            for name in files:
+                try:
+                    total += (Path(root) / name).stat().st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return total / (1024 * 1024)
+
+
+def _format_elapsed(seconds: float) -> str:
+    secs = max(0, int(seconds))
+    mins, rem = divmod(secs, 60)
+    return f"{mins}m {rem:02d}s" if mins else f"{rem}s"
+
+
+def _run_step_with_progress(
+    cmd: List[str],
+    env: Dict[str, str],
+    label: str,
+    stage: str,
+    message: str,
+    start_pct: int,
+    end_pct: int,
+    watch_dir: Optional[Path] = None,
+    expected_delta_mb: float = 0.0,
+) -> None:
+    import time
+
+    started = time.monotonic()
+    base_mb = _dir_size_mb(watch_dir) if watch_dir else 0.0
     kwargs: Dict[str, Any] = {
-        "capture_output": True,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.STDOUT,
         "text": True,
+        "bufsize": 1,
         "env": env,
     }
     if sys.platform == "win32":
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    proc = subprocess.run(cmd, **kwargs)
+
+    proc = subprocess.Popen(cmd, **kwargs)
+    lines_tail: List[str] = []
+    last_activity = ""
+    line_lock = threading.Lock()
+
+    def _reader() -> None:
+        nonlocal last_activity
+        if not proc.stdout:
+            return
+        for raw in proc.stdout:
+            clean = raw.strip()
+            if not clean:
+                continue
+            with line_lock:
+                lines_tail.append(clean)
+                if len(lines_tail) > 12:
+                    lines_tail.pop(0)
+                if any(k in clean for k in ("Downloading", "Resolved", "Prepared", "Installed", "Using", "Fetching")):
+                    last_activity = clean[:80]
+
+    reader_t = threading.Thread(target=_reader, daemon=True)
+    reader_t.start()
+
+    while proc.poll() is None:
+        elapsed = time.monotonic() - started
+        frac = min(0.95, elapsed / 60.0) * 0.4
+        detail_parts: List[str] = []
+        if watch_dir and expected_delta_mb > 0:
+            delta_mb = max(0.0, _dir_size_mb(watch_dir) - base_mb)
+            frac = min(0.96, delta_mb / expected_delta_mb)
+            detail_parts.append(f"{delta_mb:.0f} MB / ~{expected_delta_mb:.0f} MB")
+        with line_lock:
+            act = last_activity
+        if act:
+            detail_parts.append(act)
+        detail_parts.append(_format_elapsed(elapsed))
+        pct = start_pct + int((end_pct - start_pct) * frac)
+        _set_job("installing", stage, min(end_pct - 1, max(start_pct, pct)), message, " · ".join(detail_parts))
+        time.sleep(1.0)
+
+    reader_t.join(timeout=2.0)
     if proc.returncode != 0:
-        err = (proc.stderr or proc.stdout or "").strip()
-        tail = "\n".join(err.splitlines()[-8:])
+        with line_lock:
+            tail = "\n".join(lines_tail[-8:])
         raise RuntimeError(f"{label} failed: {tail or f'exit code {proc.returncode}'}")
 
 
@@ -234,14 +334,20 @@ def _install_worker(mode: str) -> None:
         RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
         env = get_runtime_env()
 
-        _set_job("installing", "bootstrap", 10, "Downloading cross-platform Python manager...")
+        _set_job("installing", "bootstrap", 5, "Downloading cross-platform Python manager...", "Fetching uv")
         uv_bin = _ensure_uv()
 
-        _set_job("installing", "python", 25, "Setting up isolated Python 3.11 environment...")
-        _run_step(
+        _set_job("installing", "python", 15, "Setting up isolated Python 3.11 environment...", "Downloading Python 3.11")
+        _run_step_with_progress(
             [str(uv_bin), "venv", "--python", "3.11", "--clear", str(VENV_DIR)],
             env,
             "Python environment setup",
+            stage="python",
+            message="Setting up isolated Python 3.11 environment...",
+            start_pct=15,
+            end_pct=30,
+            watch_dir=VENV_DIR,
+            expected_delta_mb=45.0,
         )
         py_bin = get_venv_python()
 
@@ -253,19 +359,22 @@ def _install_worker(mode: str) -> None:
 
         accelerator = "cuda" if use_cuda else ("mps" if is_apple_silicon() else "cpu")
 
-        _set_job(
-            "installing",
-            "torch",
-            45,
-            f"Downloading PyTorch ({'CUDA GPU' if use_cuda else 'CPU'})...",
-        )
         torch_cmd = [str(uv_bin), "pip", "install", "--python", str(py_bin), "--upgrade"]
         if use_cuda:
             torch_cmd += ["--index-url", "https://download.pytorch.org/whl/cu126"]
         torch_cmd += ["torch", "torchaudio"]
-        _run_step(torch_cmd, env, "PyTorch install")
+        _run_step_with_progress(
+            torch_cmd,
+            env,
+            "PyTorch install",
+            stage="torch",
+            message=f"Downloading PyTorch ({'CUDA GPU' if use_cuda else 'CPU'})...",
+            start_pct=30,
+            end_pct=68,
+            watch_dir=UV_CACHE_DIR,
+            expected_delta_mb=3200.0 if use_cuda else 320.0,
+        )
 
-        _set_job("installing", "packages", 70, "Installing Demucs, stable-ts, faster-whisper, and ffmpeg...")
         pkgs_cmd = [
             str(uv_bin),
             "pip",
@@ -280,16 +389,35 @@ def _install_worker(mode: str) -> None:
             "numpy",
             "imageio-ffmpeg",
         ]
-        _run_step(pkgs_cmd, env, "Audio ML packages install")
+        _run_step_with_progress(
+            pkgs_cmd,
+            env,
+            "Audio ML packages install",
+            stage="packages",
+            message="Installing Demucs, stable-ts, faster-whisper, and ffmpeg...",
+            start_pct=68,
+            end_pct=85,
+            watch_dir=UV_CACHE_DIR,
+            expected_delta_mb=180.0,
+        )
 
-        _set_job("installing", "models", 85, "Downloading Demucs & Whisper alignment models...")
         preload_code = (
             "from demucs.pretrained import get_model; get_model('htdemucs'); "
             "import torch, stable_whisper; "
             "stable_whisper.load_model('base', device='cpu') if torch.cuda.is_available() "
             "else stable_whisper.load_faster_whisper('base', device='cpu', compute_type='int8')"
         )
-        _run_step([str(py_bin), "-c", preload_code], env, "Model preload")
+        _run_step_with_progress(
+            [str(py_bin), "-c", preload_code],
+            env,
+            "Model preload",
+            stage="models",
+            message="Downloading Demucs & Whisper alignment models...",
+            start_pct=85,
+            end_pct=99,
+            watch_dir=MODELS_DIR,
+            expected_delta_mb=220.0,
+        )
 
         manifest = {
             "runtime_version": TARGET_RUNTIME_VERSION,
@@ -299,11 +427,13 @@ def _install_worker(mode: str) -> None:
             "installed_at": datetime.now(timezone.utc).isoformat(),
         }
         MANIFEST_PATH.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-        _set_job("ready", "done", 100, "Lyrics auto-sync runtime is ready.")
+        if UV_CACHE_DIR.exists():
+            shutil.rmtree(UV_CACHE_DIR, ignore_errors=True)
+        _set_job("ready", "done", 100, "Lyrics auto-sync runtime is ready.", "Completed")
         logger.info(f"Installed lyrics sync runtime v{TARGET_RUNTIME_VERSION} ({accelerator})")
     except Exception as exc:
         logger.exception(f"Lyrics runtime installation failed: {exc}")
-        _set_job("error", "error", 0, "Installation failed.", str(exc))
+        _set_job("error", "error", 0, "Installation failed.", "", str(exc))
 
 
 def start_install_or_update(mode: str = "auto") -> Dict[str, Any]:

@@ -135,6 +135,9 @@ export default function OnboardingDialog() {
                     style={{ width: `${Math.max(4, job.percent)}%` }}
                   />
                 </div>
+                {job.detail && (
+                  <p className="text-[11px] text-white/55 tabular-nums truncate">{job.detail}</p>
+                )}
               </div>
             ) : job?.status === "error" ? (
               <p className="mt-2 text-xs text-red-400">{job.error || job.message}</p>

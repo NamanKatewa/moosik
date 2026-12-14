@@ -121,6 +121,9 @@ export default function LyricsSyncSetupModal() {
                 style={{ width: `${Math.max(4, job.percent)}%` }}
               />
             </div>
+            {job.detail && (
+              <p className="text-[11px] text-white/55 tabular-nums truncate">{job.detail}</p>
+            )}
           </div>
         )}
 
