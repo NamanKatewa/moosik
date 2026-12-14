@@ -48,13 +48,13 @@
 
 ## Install
 
-Download the latest release from [GitHub Releases](https://github.com/NamanKatewa/moosik/releases/latest):
+Download `v1.0.0` directly or browse [GitHub Releases](https://github.com/NamanKatewa/moosik/releases/latest):
 
-| Platform | Package | Install notes |
+| Platform | Download | Install notes |
 | :--- | :--- | :--- |
-| **Windows** | [`.exe` installer](https://github.com/NamanKatewa/moosik/releases/latest) | Run the installer. If Windows SmartScreen appears, click **More info** -> **Run anyway**. |
-| **macOS** | [`.dmg` disk image](https://github.com/NamanKatewa/moosik/releases/latest) | Drag `moosik` to Applications, then Control-click -> **Open** on first launch. |
-| **Linux** | [`.AppImage`](https://github.com/NamanKatewa/moosik/releases/latest) / [`.deb`](https://github.com/NamanKatewa/moosik/releases/latest) | Run `chmod +x moosik-*.AppImage` before launching, or install with `sudo apt install ./moosik_*.deb`. |
+| **Windows** | [`.exe`](https://github.com/NamanKatewa/moosik/releases/download/v1.0.0/moosik-Setup-1.0.0.exe) | Run the file. If Windows SmartScreen appears, click **More info** -> **Run anyway**. |
+| **macOS** | [`.dmg` (Apple Silicon)](https://github.com/NamanKatewa/moosik/releases/download/v1.0.0/moosik-1.0.0-arm64.dmg) / [`.dmg` (Intel)](https://github.com/NamanKatewa/moosik/releases/download/v1.0.0/moosik-1.0.0.dmg) | Drag `moosik` to Applications, then Control-click -> **Open** on first launch. |
+| **Linux** | [`.AppImage`](https://github.com/NamanKatewa/moosik/releases/download/v1.0.0/moosik-1.0.0.AppImage) / [`.deb`](https://github.com/NamanKatewa/moosik/releases/download/v1.0.0/moosik_1.0.0_amd64.deb) | Run `chmod +x moosik-1.0.0.AppImage` before launching, or install with `sudo apt install ./moosik_1.0.0_amd64.deb`. |
 
 ---
 
