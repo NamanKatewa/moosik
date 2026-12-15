@@ -112,6 +112,22 @@ export default function NowPlayingSheet() {
   const [coverVideoUrl, setCoverVideoUrl] = useState<string | null>(null);
   const [coverVideoEl, setCoverVideoEl] = useState<HTMLVideoElement | null>(null);
   const [coverVideoReady, setCoverVideoReady] = useState(false);
+  const [artworkSettled, setArtworkSettled] = useState(true);
+  const prevTrackForSettleRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const vid = currentTrack?.video_id ?? null;
+    if (prevTrackForSettleRef.current === null) {
+      prevTrackForSettleRef.current = vid;
+      return;
+    }
+    if (prevTrackForSettleRef.current !== vid) {
+      prevTrackForSettleRef.current = vid;
+      setArtworkSettled(false);
+      const t = window.setTimeout(() => setArtworkSettled(true), 840);
+      return () => window.clearTimeout(t);
+    }
+  }, [currentTrack?.video_id]);
 
   const bindCoverVideo = useCallback((el: HTMLVideoElement | null) => {
     setCoverVideoEl(el);
@@ -384,7 +400,7 @@ export default function NowPlayingSheet() {
                 ref={artworkStageRef}
                 style={{
                   willChange: "transform",
-                  ...(showAnimatedCover && activeVisualMode === "canvas"
+                  ...(showAnimatedCover && coverVideoReady && artworkSettled && activeVisualMode === "canvas"
                     ? {
                         width: "min(100cqw, calc(100cqh * 9 / 16))",
                         height: "min(100cqh, calc(100cqw * 16 / 9))",
@@ -394,7 +410,7 @@ export default function NowPlayingSheet() {
                         height: "min(100cqw, 100cqh)",
                       }),
                 }}
-                className="relative isolate rounded-lg overflow-visible cursor-pointer"
+                className="relative isolate rounded-lg overflow-visible cursor-pointer transition-[width,height] duration-700 ease-[cubic-bezier(0.32,0.72,0,1)]"
                 onClick={togglePlay}
                 role="button"
                 tabIndex={0}
@@ -415,7 +431,7 @@ export default function NowPlayingSheet() {
                     stageMode
                     direction={trackTransitionDir}
                     className={`absolute inset-0 transition-opacity duration-300 ${
-                      showAnimatedCover && coverVideoReady ? "opacity-0 delay-300" : "opacity-100"
+                      showAnimatedCover && coverVideoReady && artworkSettled ? "opacity-0 delay-300" : "opacity-100"
                     }`}
                   />
                 ) : (
@@ -437,8 +453,8 @@ export default function NowPlayingSheet() {
                     preload="auto"
                     onLoadedData={() => setCoverVideoReady(true)}
                     onError={handleCoverVideoError}
-                    className={`absolute inset-0 h-full w-full rounded-lg object-cover scale-[1.015] transition-opacity duration-500 ${
-                      coverVideoReady ? "opacity-100" : "opacity-0"
+                    className={`absolute inset-0 h-full w-full rounded-lg object-cover scale-[1.015] transition-opacity duration-700 ${
+                      coverVideoReady && artworkSettled ? "opacity-100" : "opacity-0"
                     }`}
                   />
                 )}

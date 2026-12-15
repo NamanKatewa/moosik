@@ -41,11 +41,31 @@ export interface AudioBands {
   live: boolean;
 }
 
+export interface DeckAudioControls {
+  ctx: AudioContext;
+  gainNode: GainNode;
+  highpass: BiquadFilterNode;
+  lowpass: BiquadFilterNode;
+  lowShelf: BiquadFilterNode;
+  midPeak: BiquadFilterNode;
+  highShelf: BiquadFilterNode;
+  echoSend: GainNode;
+  echoDelay: DelayNode;
+  echoFeedback: GainNode;
+}
+
 interface AnalyserEntry {
   ctx: AudioContext;
   analyser: AnalyserNode;
   gainNode: GainNode;
   highpass: BiquadFilterNode;
+  lowpass: BiquadFilterNode;
+  lowShelf: BiquadFilterNode;
+  midPeak: BiquadFilterNode;
+  highShelf: BiquadFilterNode;
+  echoSend: GainNode;
+  echoDelay: DelayNode;
+  echoFeedback: GainNode;
   freqData: Uint8Array<ArrayBuffer>;
   avgBass: number;
   prevRawBass: number;
@@ -132,17 +152,62 @@ export function ensureAudioAnalyser(audio: HTMLAudioElement | null): AnalyserEnt
       }
 
       const source = ctx.createMediaElementSource(audio);
+
       const highpass = ctx.createBiquadFilter();
       highpass.type = "highpass";
       highpass.frequency.value = 20;
       highpass.Q.value = 0.7;
 
+      const lowShelf = ctx.createBiquadFilter();
+      lowShelf.type = "lowshelf";
+      lowShelf.frequency.value = 220;
+      lowShelf.gain.value = 0;
+
+      const midPeak = ctx.createBiquadFilter();
+      midPeak.type = "peaking";
+      midPeak.frequency.value = 1200;
+      midPeak.Q.value = 0.8;
+      midPeak.gain.value = 0;
+
+      const highShelf = ctx.createBiquadFilter();
+      highShelf.type = "highshelf";
+      highShelf.frequency.value = 4200;
+      highShelf.gain.value = 0;
+
+      const lowpass = ctx.createBiquadFilter();
+      lowpass.type = "lowpass";
+      lowpass.frequency.value = 20000;
+      lowpass.Q.value = 0.7;
+
       const gainNode = ctx.createGain();
       gainNode.gain.value = 1;
 
+      // BPM-synced Echo-Out send bus
+      const echoSend = ctx.createGain();
+      echoSend.gain.value = 0;
+      const echoDelay = ctx.createDelay(2.0);
+      echoDelay.delayTime.value = 0.375;
+      const echoDamp = ctx.createBiquadFilter();
+      echoDamp.type = "lowpass";
+      echoDamp.frequency.value = 2800;
+      const echoFeedback = ctx.createGain();
+      echoFeedback.gain.value = 0;
+
       source.connect(highpass);
-      highpass.connect(gainNode);
+      highpass.connect(lowShelf);
+      lowShelf.connect(midPeak);
+      midPeak.connect(highShelf);
+      highShelf.connect(lowpass);
+      lowpass.connect(gainNode);
       gainNode.connect(sharedAnalyser);
+
+      // Parallel echo tail path
+      lowpass.connect(echoSend);
+      echoSend.connect(echoDelay);
+      echoDelay.connect(echoDamp);
+      echoDamp.connect(sharedAnalyser);
+      echoDamp.connect(echoFeedback);
+      echoFeedback.connect(echoDelay);
 
       const analyser = sharedAnalyser;
       const buffer = new ArrayBuffer(analyser.frequencyBinCount);
@@ -151,6 +216,13 @@ export function ensureAudioAnalyser(audio: HTMLAudioElement | null): AnalyserEnt
         analyser,
         gainNode,
         highpass,
+        lowpass,
+        lowShelf,
+        midPeak,
+        highShelf,
+        echoSend,
+        echoDelay,
+        echoFeedback,
         freqData: new Uint8Array(buffer),
         avgBass: 0.16,
         prevRawBass: 0,
@@ -188,10 +260,21 @@ export function ensureAudioAnalyser(audio: HTMLAudioElement | null): AnalyserEnt
 
 export function getDeckAudioControls(
   audio: HTMLAudioElement | null
-): { ctx: AudioContext; gainNode: GainNode; highpass: BiquadFilterNode } | null {
+): DeckAudioControls | null {
   const entry = ensureAudioAnalyser(audio);
   if (!entry) return null;
-  return { ctx: entry.ctx, gainNode: entry.gainNode, highpass: entry.highpass };
+  return {
+    ctx: entry.ctx,
+    gainNode: entry.gainNode,
+    highpass: entry.highpass,
+    lowpass: entry.lowpass,
+    lowShelf: entry.lowShelf,
+    midPeak: entry.midPeak,
+    highShelf: entry.highShelf,
+    echoSend: entry.echoSend,
+    echoDelay: entry.echoDelay,
+    echoFeedback: entry.echoFeedback,
+  };
 }
 
 function bandAverage(data: Uint8Array, startBin: number, endBin: number): number {
