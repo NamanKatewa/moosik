@@ -72,10 +72,19 @@ function hasNonLatinChars(text: string): boolean {
   return false;
 }
 
-function syncBadgeLabel(syncType?: string): string {
-  if (syncType === "richsync") return "Syllable sync";
-  if (syncType === "linesync") return "Line sync";
-  return "Static";
+function findActiveWordIndex(parts: LyricWordPart[], timeMs: number): number {
+  let active = -1;
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (!p.text.trim()) continue;
+    const start = typeof p.start_ms === "number" ? p.start_ms : 0;
+    if (timeMs >= start - 40) {
+      active = i;
+    } else {
+      break;
+    }
+  }
+  return active;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -374,6 +383,7 @@ export default function BetterLyricsView({
   const lastAutoScrollIdxRef = useRef<number>(-1);
   const didInitialAutoScrollRef = useRef(false);
   const activeIdxRef = useRef<number>(-1);
+  const activeWordIdxRef = useRef<number>(-1);
   const userPickedDisplayModeRef = useRef(false);
   const modeTabListRef = useRef<HTMLDivElement | null>(null);
   const modeTabBtnRefs = useRef<Partial<Record<LyricsDisplayMode, HTMLButtonElement | null>>>({});
@@ -393,6 +403,49 @@ export default function BetterLyricsView({
     typeof document === "undefined" ? true : !document.hidden
   );
   const [activeLineIndex, setActiveLineIndex] = useState<number>(-1);
+  const [activeWordIndex, setActiveWordIndex] = useState<number>(-1);
+  const [lyricsViewStyle, setLyricsViewStyle] = useState<"word" | "line" | "hide">(() => {
+    if (typeof window === "undefined") return "word";
+    try {
+      const saved = localStorage.getItem("moosik_lyrics_view_style");
+      if (saved === "word" || saved === "line" || saved === "hide") return saved;
+    } catch {}
+    return "word";
+  });
+  const updateLyricsViewStyle = useCallback((next: "word" | "line" | "hide") => {
+    setLyricsViewStyle(next);
+    try {
+      localStorage.setItem("moosik_lyrics_view_style", next);
+    } catch {}
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("moosik:lyrics-style", { detail: next }));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onStyleSync = (e: Event) => {
+      const next = (e as CustomEvent).detail;
+      if (next === "word" || next === "line" || next === "hide") {
+        setLyricsViewStyle(next);
+      }
+    };
+    window.addEventListener("moosik:lyrics-style", onStyleSync);
+    return () => window.removeEventListener("moosik:lyrics-style", onStyleSync);
+  }, []);
+
+  const prevAutoSyncStatusRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const prev = prevAutoSyncStatusRef.current;
+    const curr = lyrics?.auto_sync_status;
+    prevAutoSyncStatusRef.current = curr;
+    const hasWord = Boolean(
+      lyrics && (lyrics.sync_type === "richsync" || lyrics.has_word_sync)
+    );
+    if (prev === "syncing" && curr !== "syncing" && hasWord && lyricsViewStyle === "line") {
+      updateLyricsViewStyle("word");
+    }
+  }, [lyrics?.auto_sync_status, lyrics?.sync_type, lyrics?.has_word_sync, lyricsViewStyle, updateLyricsViewStyle]);
 
   const [translating, setTranslating] = useState(false);
   const [translations, setTranslations] = useState<string[]>([]);
@@ -667,6 +720,11 @@ export default function BetterLyricsView({
       const parts = syncedLines[activeLineIndex]?.parts;
       if (parts && parts.length > 0) {
         const nowMs = Math.round(getPlaybackTimeSec() * 1000) - syncOffsetMs;
+        const nextWordIdx = findActiveWordIndex(parts, nowMs);
+        if (nextWordIdx !== activeWordIdxRef.current) {
+          activeWordIdxRef.current = nextWordIdx;
+          setActiveWordIndex(nextWordIdx);
+        }
         updateWordSpansImperative(
           parts,
           wordSpanRefs.current,
@@ -674,7 +732,13 @@ export default function BetterLyricsView({
           nowMs,
           reducedMotion
         );
+      } else if (activeWordIdxRef.current !== -1) {
+        activeWordIdxRef.current = -1;
+        setActiveWordIndex(-1);
       }
+    } else if (activeWordIdxRef.current !== -1) {
+      activeWordIdxRef.current = -1;
+      setActiveWordIndex(-1);
     }
   }, [activeLineIndex, syncedLines, getPlaybackTimeSec, reducedMotion, syncOffsetMs]);
 
@@ -699,9 +763,20 @@ export default function BetterLyricsView({
       if (nextIdx !== activeIdxRef.current) {
         activeIdxRef.current = nextIdx;
         setActiveLineIndex(nextIdx);
+        const nextParts = nextIdx >= 0 ? syncedLines[nextIdx]?.parts : undefined;
+        const nextW = nextParts && nextParts.length > 0 ? findActiveWordIndex(nextParts, nowMs) : -1;
+        if (nextW !== activeWordIdxRef.current) {
+          activeWordIdxRef.current = nextW;
+          setActiveWordIndex(nextW);
+        }
       } else if (nextIdx >= 0) {
         const parts = syncedLines[nextIdx]?.parts;
         if (parts && parts.length > 0) {
+          const nextW = findActiveWordIndex(parts, nowMs);
+          if (nextW !== activeWordIdxRef.current) {
+            activeWordIdxRef.current = nextW;
+            setActiveWordIndex(nextW);
+          }
           updateWordSpansImperative(
             parts,
             wordSpanRefs.current,
@@ -893,8 +968,8 @@ export default function BetterLyricsView({
     [onSeek, syncOffsetMs]
   );
 
-  // Show nothing while loading or while background auto-sync is still generating richsync.
-  if (loading || lyrics?.auto_sync_status === "syncing") {
+  // Show nothing only while the initial lyrics fetch is loading; keep line-by-line visible while auto-sync runs.
+  if (loading && (!lyrics || (!lyrics.lyrics && syncedLines.length === 0))) {
     return singleLineBottom ? <div className="min-h-[76px]" /> : null;
   }
 
@@ -920,67 +995,131 @@ export default function BetterLyricsView({
     typeof syncedLines[0]?.start_ms === "number" &&
     syncedLines[0].start_ms! > 1200;
 
+  const hasWordSyncData = Boolean(
+    hasSynced && (lyrics.sync_type === "richsync" || lyrics.has_word_sync)
+  );
+  const isWordKinetic = hasWordSyncData && lyricsViewStyle === "word";
+
   if (singleLineBottom) {
+    if (lyricsViewStyle === "hide") {
+      return <div className="min-h-[88px]" />;
+    }
     const activePrepared = activeLineIndex >= 0 ? preparedSyncedLines[activeLineIndex] : null;
     if (!hasSynced || !activePrepared) {
       return <div className="min-h-[88px]" />;
     }
     const { line } = activePrepared;
+    const kineticWord =
+      isWordKinetic && line.parts && activeWordIndex >= 0
+        ? line.parts[activeWordIndex]?.text?.trim() || ""
+        : "";
     return (
       <div className="w-full min-h-[88px] flex items-center justify-center px-4 text-center font-lyrics">
-        <div
-          key={`${lyrics.video_id}-${activeLineIndex}`}
-          className="text-[28px] sm:text-[36px] lg:text-[42px] leading-[1.18] font-bold tracking-[-0.025em] text-white animate-in fade-in zoom-in-95 duration-200"
-        >
-          {line.is_instrumental ? (
+        {isWordKinetic ? (
+          kineticWord ? (
+            <div
+              key={`${lyrics.video_id}-${activeLineIndex}-${activeWordIndex}`}
+              className="kinetic-word-in text-[38px] sm:text-[50px] lg:text-[60px] leading-[1.08] font-extrabold tracking-[0.04em] text-white/80 drop-shadow-[0_4px_24px_rgba(0,0,0,0.45)]"
+            >
+              {kineticWord}
+            </div>
+          ) : line.is_instrumental ? (
             <span
-              className="inline-flex items-center gap-2 tracking-[0.35em] animate-pulse text-white/80"
+              className="inline-flex items-center gap-2 tracking-[0.35em] animate-pulse text-white/80 text-[28px]"
               aria-label="Instrumental break"
             >
               •••
             </span>
-          ) : line.parts && line.parts.length > 0 ? (
-            <span className="whitespace-pre-wrap">
-              {line.parts.map((part, pIdx) => (
-                <span
-                  key={pIdx}
-                  ref={(el) => {
-                    if (wordSpanRefs) wordSpanRefs.current[pIdx] = el;
-                  }}
-                  className={`inline-block whitespace-pre-wrap ${
-                    part.is_background ? "text-[0.82em] opacity-85" : ""
-                  }`}
-                  style={{
-                    backgroundImage: WORD_FILL_IDLE,
-                    WebkitBackgroundClip: "text",
-                    backgroundClip: "text",
-                    color: "transparent",
-                  }}
-                >
-                  {part.text}
-                </span>
-              ))}
-            </span>
           ) : (
-            <span>{line.text}</span>
-          )}
-        </div>
+            <div className="min-h-[54px]" />
+          )
+        ) : (
+          <div
+            key={`${lyrics.video_id}-${activeLineIndex}`}
+            className="text-[28px] sm:text-[36px] lg:text-[42px] leading-[1.18] font-bold tracking-[-0.025em] text-white animate-in fade-in zoom-in-95 duration-200"
+          >
+            {line.is_instrumental ? (
+              <span
+                className="inline-flex items-center gap-2 tracking-[0.35em] animate-pulse text-white/80"
+                aria-label="Instrumental break"
+              >
+                •••
+              </span>
+            ) : line.parts && line.parts.length > 0 ? (
+              <span className="whitespace-pre-wrap">
+                {line.parts.map((part, pIdx) => (
+                  <span
+                    key={pIdx}
+                    ref={(el) => {
+                      if (wordSpanRefs) wordSpanRefs.current[pIdx] = el;
+                    }}
+                    className={`inline-block whitespace-pre-wrap ${
+                      part.is_background ? "text-[0.82em] opacity-85" : ""
+                    }`}
+                    style={{
+                      backgroundImage: WORD_FILL_IDLE,
+                      WebkitBackgroundClip: "text",
+                      backgroundClip: "text",
+                      color: "transparent",
+                    }}
+                  >
+                    {part.text}
+                  </span>
+                ))}
+              </span>
+            ) : (
+              <span>{line.text}</span>
+            )}
+          </div>
+        )}
       </div>
     );
   }
 
   return (
-    <div className="relative flex h-full flex-col overflow-hidden font-lyrics">
-      {/* Top Lyrics Controls: Display Modes & Source Switcher */}
-      {(modeOptions.length > 1 || sources.length > 0 || translating) && (
-        <div className="relative z-20 flex items-center justify-between gap-2 pb-2 px-1 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            {modeOptions.length > 1 && (
+    <div className="relative flex h-full flex-col overflow-hidden font-lyrics rounded-2xl bg-white/[0.08] backdrop-blur-2xl backdrop-saturate-150 border border-white/20 ring-1 ring-inset ring-white/10 shadow-[0_12px_40px_rgba(0,0,0,0.45)] p-3 sm:p-4">
+      {/* Top Lyrics Controls: Display Modes, View Style (Word / Line / Hide) & Source Switcher */}
+      <div className="relative z-20 flex flex-wrap items-center justify-between gap-2 pb-2 px-1 shrink-0">
+          <div className="flex items-center gap-2 min-w-0 flex-wrap">
+            <div
+              role="tablist"
+              aria-label="Lyrics view style"
+              className="inline-flex items-center gap-0.5 rounded-full bg-white/[0.06] backdrop-blur-md border border-white/10 p-0.5 text-[11px] font-medium"
+            >
+              {(
+                [
+                  ...(hasWordSyncData ? [{ id: "word" as const, label: "Word" }] : []),
+                  { id: "line" as const, label: "Line" },
+                  { id: "hide" as const, label: "Hide" },
+                ] as const
+              ).map((opt) => {
+                const effectiveSelected =
+                  lyricsViewStyle === opt.id ||
+                  (lyricsViewStyle === "word" && !hasWordSyncData && opt.id === "line");
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveSelected}
+                    onClick={() => updateLyricsViewStyle(opt.id)}
+                    className={`px-2.5 py-1 rounded-full transition-colors duration-200 ${
+                      effectiveSelected
+                        ? "bg-white text-[#030303] font-semibold shadow-sm"
+                        : "text-white/70 hover:text-white"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            {modeOptions.length > 1 && lyricsViewStyle !== "hide" && (
               <div
                 ref={modeTabListRef}
                 role="tablist"
                 aria-label="Lyrics display mode"
-                className="relative inline-flex items-center gap-0.5 rounded-full bg-white/[0.06] border border-white/10 p-0.5 text-[11px] font-medium"
+                className="relative inline-flex items-center gap-0.5 rounded-full bg-white/[0.06] backdrop-blur-md border border-white/10 p-0.5 text-[11px] font-medium"
               >
                 {modePill.ready && (
                   <span
@@ -1047,8 +1186,9 @@ export default function BetterLyricsView({
               }`}
             >
               <span>{lyrics.source || "Lyrics"}</span>
-              <span>· {syncBadgeLabel(lyrics.sync_type)}</span>
-              {loading && <Loader2 className="h-3 w-3 animate-spin text-white/60" />}
+              {(loading || lyrics.auto_sync_status === "syncing") && (
+                <Loader2 className="h-3 w-3 animate-spin text-white/60" />
+              )}
               {sources.length > 1 && <ChevronDown className="h-3 w-3 opacity-70" />}
             </button>
 
@@ -1070,9 +1210,6 @@ export default function BetterLyricsView({
                       }`}
                     >
                       <span>{src.label}</span>
-                      <span className="text-[10px] text-[#888888]">
-                        {syncBadgeLabel(src.sync_type)}
-                      </span>
                     </button>
                   );
                 })}
@@ -1080,9 +1217,66 @@ export default function BetterLyricsView({
             )}
           </div>
         </div>
-      )}
 
-      {/* Scrollable Better Lyrics Canvas */}
+      {/* Hidden state, Kinetic Word Stage, or Scrollable Better Lyrics Canvas */}
+      {lyricsViewStyle === "hide" ? (
+        <div className="relative flex-1 flex flex-col items-center justify-center text-center px-4">
+          <p className="text-xs text-white/40">Lyrics hidden</p>
+        </div>
+      ) : isWordKinetic ? (
+        <div className="relative flex-1 flex flex-col items-center justify-center px-4 text-center select-none overflow-hidden">
+          {(() => {
+            const activePrepared =
+              activeLineIndex >= 0 ? preparedSyncedLines[activeLineIndex] : null;
+            if (!activePrepared || activePrepared.line.is_instrumental) {
+              return (
+                <div className="flex items-center gap-2" aria-label="Instrumental break">
+                  <span className="h-2.5 w-2.5 rounded-full bg-white/75 animate-pulse" />
+                  <span
+                    className="h-2.5 w-2.5 rounded-full bg-white/55 animate-pulse"
+                    style={{ animationDelay: "180ms" }}
+                  />
+                  <span
+                    className="h-2.5 w-2.5 rounded-full bg-white/35 animate-pulse"
+                    style={{ animationDelay: "360ms" }}
+                  />
+                </div>
+              );
+            }
+            const parts = activePrepared.line.parts;
+            const currentWord =
+              parts && parts.length > 0
+                ? activeWordIndex >= 0
+                  ? parts[activeWordIndex]?.text?.trim() || ""
+                  : ""
+                : activePrepared.line.text;
+            if (!currentWord) {
+              return null;
+            }
+            const translation =
+              (displayMode === "meaning" || displayMode === "all") &&
+              activePrepared.trText &&
+              activePrepared.trText !== activePrepared.line.text
+                ? activePrepared.trText
+                : null;
+            return (
+              <div className="flex flex-col items-center gap-4 max-w-full">
+                <div
+                  key={`${lyrics.video_id}-${activeLineIndex}-${activeWordIndex}`}
+                  className="kinetic-word-in text-[44px] sm:text-[58px] lg:text-[70px] leading-[1.05] font-extrabold tracking-[0.04em] text-white/80 drop-shadow-[0_4px_24px_rgba(0,0,0,0.45)] break-words"
+                >
+                  {currentWord}
+                </div>
+                {translation && (
+                  <p className="text-sm sm:text-base text-white/55 font-medium max-w-md">
+                    {translation}
+                  </p>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      ) : (
       <div
         ref={scrollContainerRef}
         onWheel={handleUserScrollIntent}
@@ -1200,6 +1394,7 @@ export default function BetterLyricsView({
         {/* Bottom vertical centering spacer so final lines remain centered */}
         <div style={{ height: bottomSpacerPx }} className="shrink-0" />
       </div>
+      )}
 
       {/* Floating "Sync to current" pill when user scrolls manually */}
       {manualScrollLock && activeLineIndex >= 0 && (
