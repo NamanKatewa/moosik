@@ -113,6 +113,34 @@ export default function NowPlayingSheet() {
   const [coverVideoEl, setCoverVideoEl] = useState<HTMLVideoElement | null>(null);
   const [coverVideoReady, setCoverVideoReady] = useState(false);
   const [artworkSettled, setArtworkSettled] = useState(true);
+  const [lyricsViewStyle, setLyricsViewStyle] = useState<"word" | "line" | "hide">(() => {
+    if (typeof window === "undefined") return "word";
+    try {
+      const saved = localStorage.getItem("moosik_lyrics_view_style");
+      if (saved === "word" || saved === "line" || saved === "hide") return saved;
+    } catch {}
+    return "word";
+  });
+  const setGlobalLyricsViewStyle = useCallback((next: "word" | "line" | "hide") => {
+    setLyricsViewStyle(next);
+    try {
+      localStorage.setItem("moosik_lyrics_view_style", next);
+    } catch {}
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("moosik:lyrics-style", { detail: next }));
+    }
+  }, []);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onSync = (e: Event) => {
+      const next = (e as CustomEvent).detail;
+      if (next === "word" || next === "line" || next === "hide") {
+        setLyricsViewStyle(next);
+      }
+    };
+    window.addEventListener("moosik:lyrics-style", onSync);
+    return () => window.removeEventListener("moosik:lyrics-style", onSync);
+  }, []);
   const prevTrackForSettleRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -331,7 +359,8 @@ export default function NowPlayingSheet() {
       >
         {/* Centered Media Stage: Song Artwork / Canvas / Direct Custom Video */}
         <div className="flex flex-col items-center justify-center w-full flex-1 min-h-0 gap-3">
-          {/* Visual Media Mode Switcher (only shows actually available options) */}
+          {/* Top Bar: Visual Media Mode Switcher + 3-way Lyrics Toggle */}
+          <div className="flex items-center justify-center flex-wrap gap-2">
           {!showEmbedFallback && visualOptions.length > 1 && (
             <div
               ref={visualTabListRef}
@@ -388,6 +417,47 @@ export default function NowPlayingSheet() {
               })}
             </div>
           )}
+
+          {/* 3-way Lyrics Toggle (Word / Line / Hide) */}
+          {lyrics && (lyrics.has_timestamps || lyrics.lyrics) && (
+            <div
+              role="tablist"
+              aria-label="Lyrics display mode"
+              className="inline-flex items-center gap-0.5 rounded-full bg-white/[0.08] border border-white/10 p-1 text-xs font-medium backdrop-blur-md"
+            >
+              {(
+                [
+                  ...(lyrics.sync_type === "richsync" || lyrics.has_word_sync
+                    ? [{ id: "word" as const, label: "Word" }]
+                    : []),
+                  { id: "line" as const, label: "Line" },
+                  { id: "hide" as const, label: "Hide" },
+                ] as const
+              ).map((opt) => {
+                const hasWord = Boolean(lyrics.sync_type === "richsync" || lyrics.has_word_sync);
+                const selected =
+                  lyricsViewStyle === opt.id ||
+                  (lyricsViewStyle === "word" && !hasWord && opt.id === "line");
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => setGlobalLyricsViewStyle(opt.id)}
+                    className={`px-3 py-1 rounded-full transition-colors duration-200 ${
+                      selected
+                        ? "bg-white text-[#030303] font-semibold shadow-sm"
+                        : "text-white/70 hover:text-white"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          </div>
 
           {/* Media Frame */}
           <div
