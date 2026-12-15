@@ -103,6 +103,9 @@ ARTWORK_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 # Runtime server settings (injected by Electron desktop host)
 BACKEND_PORT = int(os.getenv("MOOSIK_PORT", "17890"))
 FRONTEND_URL = (os.getenv("MOOSIK_FRONTEND_URL") or "").strip().rstrip("/")
+COMMUNITY_LYRICS_URL = (
+    os.getenv("MOOSIK_COMMUNITY_LYRICS_URL") or "https://moosik-lyrics-cache.namankatewa.workers.dev"
+).strip().rstrip("/")
 
 # Optional legacy agy CLI (never required)
 AGY_CLI_PATH: Optional[Path] = _find_optional_agy()

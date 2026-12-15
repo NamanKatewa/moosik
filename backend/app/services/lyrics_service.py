@@ -13,9 +13,11 @@ from ..database import SessionLocal
 from ..models import PlayerLyricsResponse, PlayerLyricsSourceOption
 from ..normalizer.cleaner import clean_artist_name, clean_track_title
 from .lyrics_sync_service import (
+    fetch_community_synced_lines,
     get_cached_synced_lines,
     is_auto_sync_available,
     is_syncing,
+    save_cached_synced_lines,
     schedule_auto_sync,
 )
 from .ytm_player import _get_ytm
@@ -825,6 +827,30 @@ async def get_rich_lyrics_for_video(
 
     auto_sync_status = "idle"
     if needs_sync:
+        community_hit = await asyncio.to_thread(fetch_community_synced_lines, video_id)
+        if community_hit is not None:
+            c_lines, c_lang = community_hit
+
+            def _store_community_hit() -> None:
+                db = SessionLocal()
+                try:
+                    save_cached_synced_lines(db, video_id, c_lines, c_lang or selected.language)
+                finally:
+                    db.close()
+
+            await asyncio.to_thread(_store_community_hit)
+            return selected.model_copy(
+                update={
+                    "synced_lines": c_lines,
+                    "has_timestamps": True,
+                    "has_word_sync": True,
+                    "sync_type": "richsync",
+                    "language": c_lang or selected.language,
+                    "available_sources": options,
+                    "auto_sync_status": "ready",
+                }
+            )
+
         plain_lines: List[str] = []
         if selected.synced_lines:
             plain_lines = [

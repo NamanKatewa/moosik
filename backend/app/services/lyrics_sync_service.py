@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
+from ..config import COMMUNITY_LYRICS_URL
 from ..database import SessionLocal
 from ..models import SyncedLyricsCache
 from .lyrics_runtime_service import (
@@ -64,6 +65,68 @@ def get_cached_synced_lines(db: Session, video_id: str) -> Optional[Tuple[List[D
     except Exception as exc:
         logger.debug(f"Failed to decode cached synced lyrics for {video_id}: {exc}")
     return None
+
+
+def save_cached_synced_lines(
+    db: Session,
+    video_id: str,
+    synced: List[Dict[str, Any]],
+    language: Optional[str],
+) -> None:
+    existing = db.query(SyncedLyricsCache).filter(SyncedLyricsCache.video_id == video_id).first()
+    payload_json = json.dumps(synced)
+    if existing:
+        existing.synced_lines_json = payload_json
+        existing.language = language
+        existing.is_video = False
+    else:
+        db.add(
+            SyncedLyricsCache(
+                video_id=video_id,
+                synced_lines_json=payload_json,
+                language=language,
+                is_video=False,
+                sync_type="richsync",
+            )
+        )
+    db.commit()
+
+
+def fetch_community_synced_lines(video_id: str) -> Optional[Tuple[List[Dict[str, Any]], Optional[str]]]:
+    if not COMMUNITY_LYRICS_URL:
+        return None
+    try:
+        import httpx
+
+        resp = httpx.get(f"{COMMUNITY_LYRICS_URL}/lyrics/{video_id}", timeout=2.5)
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
+        lines = data.get("synced_lines")
+        if isinstance(lines, list) and lines:
+            return lines, data.get("language")
+    except Exception as exc:
+        logger.debug(f"Community lyrics lookup failed for {video_id}: {exc}")
+    return None
+
+
+def upload_community_synced_lines(
+    video_id: str,
+    synced: List[Dict[str, Any]],
+    language: Optional[str],
+) -> None:
+    if not COMMUNITY_LYRICS_URL or not synced:
+        return
+    try:
+        import httpx
+
+        httpx.post(
+            f"{COMMUNITY_LYRICS_URL}/lyrics/{video_id}",
+            json={"synced_lines": synced, "language": language},
+            timeout=5.0,
+        )
+    except Exception as exc:
+        logger.debug(f"Community lyrics upload failed for {video_id}: {exc}")
 
 
 def _resolve_ffmpeg_bin() -> str:
@@ -171,28 +234,13 @@ def _run_sync_job(
             if synced:
                 db = SessionLocal()
                 try:
-                    existing = db.query(SyncedLyricsCache).filter(SyncedLyricsCache.video_id == video_id).first()
-                    payload_json = json.dumps(synced)
-                    if existing:
-                        existing.synced_lines_json = payload_json
-                        existing.language = lang
-                        existing.is_video = False
-                    else:
-                        db.add(
-                            SyncedLyricsCache(
-                                video_id=video_id,
-                                synced_lines_json=payload_json,
-                                language=lang,
-                                is_video=False,
-                                sync_type="richsync",
-                            )
-                        )
-                    db.commit()
+                    save_cached_synced_lines(db, video_id, synced, lang)
                     logger.info(
                         f"Auto-synced richsync lyrics cached for {video_id} ({len(synced)} lines, device={device_used})"
                     )
                 finally:
                     db.close()
+                upload_community_synced_lines(video_id, synced, lang)
     except Exception as exc:
         logger.warning(f"Auto-sync failed for {video_id}: {exc}")
     finally:

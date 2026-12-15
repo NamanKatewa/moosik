@@ -1,0 +1,8 @@
+name = "moosik-lyrics-cache"
+main = "src/index.ts"
+compatibility_date = "2025-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "moosik-lyrics-cache"
+database_id = "d0af8f5c-8a62-4efe-a64f-af87d4fb7987"
