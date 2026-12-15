@@ -73,6 +73,7 @@ export default function NowPlayingSheet() {
     getPlaybackTimeSec,
     switchLyricsSource,
     togglePlay,
+    trackTransitionDir,
   } = usePlayer();
   const sheetOpen = sessionHydrated && nowPlayingOpen && Boolean(currentTrack);
   const [sheetPaintHidden, setSheetPaintHidden] = useState(!sheetOpen);
@@ -374,16 +375,15 @@ export default function NowPlayingSheet() {
 
           {/* Media Frame */}
           <div
-            key={`${currentTrack?.video_id ?? "no-track"}-${showEmbedFallback ? "embed-fallback" : activeVisualMode}`}
+            key={showEmbedFallback ? "embed-fallback" : showCustomVideo ? "custom-video" : "media-stage"}
             style={{ containerType: "size" }}
-            className="relative w-full flex-1 min-h-0 flex items-center justify-center track-visual-enter media-stage-transition"
+            className="relative w-full flex-1 min-h-0 flex items-center justify-center"
           >
             {!showCustomVideo && !showEmbedFallback && currentTrack && (
               <div
                 ref={artworkStageRef}
                 style={{
                   willChange: "transform",
-                  clipPath: "inset(0 round 0.5rem)",
                   ...(showAnimatedCover && activeVisualMode === "canvas"
                     ? {
                         width: "min(100cqw, calc(100cqh * 9 / 16))",
@@ -394,7 +394,7 @@ export default function NowPlayingSheet() {
                         height: "min(100cqw, 100cqh)",
                       }),
                 }}
-                className="relative isolate rounded-lg overflow-hidden bg-[#121212] shadow-2xl cursor-pointer"
+                className="relative isolate rounded-lg overflow-visible cursor-pointer"
                 onClick={togglePlay}
                 role="button"
                 tabIndex={0}
@@ -411,6 +411,9 @@ export default function NowPlayingSheet() {
                     trackId={currentTrack.video_id}
                     src={getArtworkSrc(currentTrack.artwork_url, { maxRes: true }) ?? null}
                     alt={currentTrack.title}
+                    clipOverflow={false}
+                    stageMode
+                    direction={trackTransitionDir}
                     className={`absolute inset-0 transition-opacity duration-300 ${
                       showAnimatedCover && coverVideoReady ? "opacity-0 delay-300" : "opacity-100"
                     }`}
@@ -434,7 +437,7 @@ export default function NowPlayingSheet() {
                     preload="auto"
                     onLoadedData={() => setCoverVideoReady(true)}
                     onError={handleCoverVideoError}
-                    className={`absolute inset-0 h-full w-full object-cover scale-[1.015] transition-opacity duration-500 ${
+                    className={`absolute inset-0 h-full w-full rounded-lg object-cover scale-[1.015] transition-opacity duration-500 ${
                       coverVideoReady ? "opacity-100" : "opacity-0"
                     }`}
                   />

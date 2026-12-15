@@ -44,6 +44,8 @@ export interface AudioBands {
 interface AnalyserEntry {
   ctx: AudioContext;
   analyser: AnalyserNode;
+  gainNode: GainNode;
+  highpass: BiquadFilterNode;
   freqData: Uint8Array<ArrayBuffer>;
   avgBass: number;
   prevRawBass: number;
@@ -63,6 +65,8 @@ const analyserMap = new WeakMap<HTMLAudioElement, AnalyserEntry>();
 const failedElements = new WeakSet<HTMLAudioElement>();
 let lastAudioRef: HTMLAudioElement | null = null;
 let lastEntryRef: AnalyserEntry | null = null;
+let sharedAudioCtx: AudioContext | null = null;
+let sharedAnalyser: AnalyserNode | null = null;
 
 export function createAudioBandsScratch(): AudioBands {
   return { bass: 0, mid: 0, high: 0, energy: 0, beat: 0, live: false };
@@ -113,21 +117,40 @@ export function ensureAudioAnalyser(audio: HTMLAudioElement | null): AnalyserEnt
     if (!AudioCtx) return null;
 
     try {
-      const ctx = new AudioCtx();
+      if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
+        sharedAudioCtx = new AudioCtx();
+        sharedAnalyser = null;
+      }
+      const ctx = sharedAudioCtx;
+      if (!sharedAnalyser) {
+        sharedAnalyser = ctx.createAnalyser();
+        sharedAnalyser.fftSize = AUDIO_REACTIVE_CONFIG.fftSize;
+        sharedAnalyser.smoothingTimeConstant = AUDIO_REACTIVE_CONFIG.analyserSmoothing;
+        sharedAnalyser.minDecibels = AUDIO_REACTIVE_CONFIG.minDecibels;
+        sharedAnalyser.maxDecibels = AUDIO_REACTIVE_CONFIG.maxDecibels;
+        sharedAnalyser.connect(ctx.destination);
+      }
+
       const source = ctx.createMediaElementSource(audio);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = AUDIO_REACTIVE_CONFIG.fftSize;
-      analyser.smoothingTimeConstant = AUDIO_REACTIVE_CONFIG.analyserSmoothing;
-      analyser.minDecibels = AUDIO_REACTIVE_CONFIG.minDecibels;
-      analyser.maxDecibels = AUDIO_REACTIVE_CONFIG.maxDecibels;
+      const highpass = ctx.createBiquadFilter();
+      highpass.type = "highpass";
+      highpass.frequency.value = 20;
+      highpass.Q.value = 0.7;
 
-      source.connect(analyser);
-      analyser.connect(ctx.destination);
+      const gainNode = ctx.createGain();
+      gainNode.gain.value = 1;
 
+      source.connect(highpass);
+      highpass.connect(gainNode);
+      gainNode.connect(sharedAnalyser);
+
+      const analyser = sharedAnalyser;
       const buffer = new ArrayBuffer(analyser.frequencyBinCount);
       entry = {
         ctx,
         analyser,
+        gainNode,
+        highpass,
         freqData: new Uint8Array(buffer),
         avgBass: 0.16,
         prevRawBass: 0,
@@ -161,6 +184,14 @@ export function ensureAudioAnalyser(audio: HTMLAudioElement | null): AnalyserEnt
   }
 
   return entry;
+}
+
+export function getDeckAudioControls(
+  audio: HTMLAudioElement | null
+): { ctx: AudioContext; gainNode: GainNode; highpass: BiquadFilterNode } | null {
+  const entry = ensureAudioAnalyser(audio);
+  if (!entry) return null;
+  return { ctx: entry.ctx, gainNode: entry.gainNode, highpass: entry.highpass };
 }
 
 function bandAverage(data: Uint8Array, startBin: number, endBin: number): number {
