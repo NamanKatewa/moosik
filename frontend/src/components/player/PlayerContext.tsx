@@ -34,11 +34,16 @@ import {
   withoutLikedMusicPlaylists,
   YTMPlaylistSummary,
 } from "@/lib/api";
-import { ensureAudioAnalyser, getDeckAudioControls } from "@/lib/audioAnalyser";
+import {
+  createAudioBandsScratch,
+  ensureAudioAnalyser,
+  getDeckAudioControls,
+  sampleAudioBands,
+} from "@/lib/audioAnalyser";
 import {
   analyzeTrackBeats,
+  chooseTransitionPlan,
   getTempoMatchRatio,
-  nextBeatAfter,
   TrackBeatAnalysis,
 } from "@/lib/beatMatch";
 
@@ -449,6 +454,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       ctrl.gainNode.gain.setValueAtTime(1, now);
       ctrl.highpass.frequency.cancelScheduledValues(now);
       ctrl.highpass.frequency.setValueAtTime(20, now);
+      ctrl.lowpass.frequency.cancelScheduledValues(now);
+      ctrl.lowpass.frequency.setValueAtTime(20000, now);
+      ctrl.lowpass.Q.cancelScheduledValues(now);
+      ctrl.lowpass.Q.setValueAtTime(0.7, now);
+      ctrl.lowShelf.gain.cancelScheduledValues(now);
+      ctrl.lowShelf.gain.setValueAtTime(0, now);
+      ctrl.midPeak.gain.cancelScheduledValues(now);
+      ctrl.midPeak.gain.setValueAtTime(0, now);
+      ctrl.highShelf.gain.cancelScheduledValues(now);
+      ctrl.highShelf.gain.setValueAtTime(0, now);
+      ctrl.echoSend.gain.cancelScheduledValues(now);
+      ctrl.echoSend.gain.setValueAtTime(0, now);
+      ctrl.echoFeedback.gain.cancelScheduledValues(now);
+      ctrl.echoFeedback.gain.setValueAtTime(0, now);
     }
   }, []);
 
@@ -2349,20 +2368,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
       const bpmA = a?.bpm ?? null;
       const bpmB = b?.bpm ?? null;
-      const match = bpmA && bpmB ? getTempoMatchRatio(bpmA, bpmB) : null;
-      const beatMatched = Boolean(match?.canBeatMatch);
+      const previewPlan = chooseTransitionPlan(a, b, durationRef.current || a?.durationSec || 180);
 
       setMixStatus({
         phase: "ready",
         currentBpm: bpmA,
         nextBpm: bpmB,
-        beatMatched,
-        label:
-          bpmA && bpmB
-            ? beatMatched
-              ? `Ready · ${Math.round(bpmA)}→${Math.round(bpmB)} BPM`
-              : `Fade · ${Math.round(bpmA)}→${Math.round(bpmB)} BPM`
-            : "Crossfade ready",
+        beatMatched: previewPlan.beatMatched,
+        label: previewPlan.label,
       });
     };
 
@@ -2378,20 +2391,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (!Number.isFinite(dur) || dur < 18) return;
 
       const cur = activeEl.currentTime;
-      const overlapTarget = analysisA
-        ? Math.min(11, Math.max(6.5, analysisA.beatPeriodSec * 16))
-        : 8.5;
-      // Always anchor near the true end of the playing track (between dur-13s and dur-4.5s)
-      const idealTrigger = Math.max(dur * 0.75, dur - overlapTarget - 1);
-      const clampedTrigger = Math.min(dur - 4.5, Math.max(dur - 13, idealTrigger));
-      const triggerSec = analysisA
-        ? Math.min(
-            dur - 4,
-            nextBeatAfter(clampedTrigger - 0.5, analysisA.beatOffsetSec, analysisA.beatPeriodSec)
-          )
-        : clampedTrigger;
+      const plan = chooseTransitionPlan(analysisA, analysisB, dur);
+      const triggerSec = plan.triggerSec;
 
-      // Preload standby deck ~25s before transition
+      // Preload standby deck ~25s before transition and pre-seek to introEntrySec
       if (!preloadedStandby && triggerSec - cur <= 28) {
         preloadedStandby = true;
         const standbyUrl = getPlayerStreamUrl(nextTrackItem.video_id);
@@ -2399,11 +2402,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         standbyEl.volume = isMutedRef.current ? 0 : volumeRef.current;
         standbyEl.playbackRate = 1;
         standbyEl.load();
+        const preSeekEntry = analysisB && analysisB.introEntrySec > 0.05 ? analysisB.introEntrySec : 0;
+        if (preSeekEntry > 0) {
+          const applyPreSeek = () => {
+            if (standbyEl.duration > 0 && preSeekEntry < standbyEl.duration - 10) {
+              standbyEl.currentTime = preSeekEntry;
+            }
+          };
+          if (standbyEl.readyState >= 1) {
+            applyPreSeek();
+          } else {
+            standbyEl.addEventListener("loadedmetadata", applyPreSeek, { once: true });
+          }
+        }
         const ctrlB = getDeckAudioControls(standbyEl);
         if (ctrlB) {
           const now = ctrlB.ctx.currentTime;
           ctrlB.gainNode.gain.setValueAtTime(0, now);
-          ctrlB.highpass.frequency.setValueAtTime(240, now);
         }
       }
 
@@ -2411,25 +2426,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         triggered = true;
         clearInterval(pollId);
 
-        const match =
-          analysisA && analysisB
-            ? getTempoMatchRatio(analysisA.bpm, analysisB.bpm)
-            : { ratio: 1, diffPct: 1, canBeatMatch: false };
-
-        const overlapSec = analysisA
-          ? Math.min(12, Math.max(6.5, analysisA.beatPeriodSec * 16))
-          : 8.5;
-
-        // Loudness compensation capped safely to [0.72, 1.35]
-        const gainCompB =
-          analysisA && analysisB
-            ? Math.min(1.35, Math.max(0.72, analysisA.rmsLoudness / analysisB.rmsLoudness))
-            : 1;
+        const { style, overlapSec, beatMatched, tempoRatio, gainCompB, label } = plan;
 
         standbyEl.preservesPitch = true;
-        standbyEl.playbackRate = match.canBeatMatch ? match.ratio : 1;
+        standbyEl.playbackRate = beatMatched ? tempoRatio : 1;
         const entrySec = analysisB && analysisB.introEntrySec > 0.05 ? analysisB.introEntrySec : 0;
-        if (entrySec > 0 && entrySec < (standbyEl.duration || 999) - 10) {
+        if (
+          entrySec > 0 &&
+          Math.abs(standbyEl.currentTime - entrySec) > 0.35 &&
+          entrySec < (standbyEl.duration || 999) - 10
+        ) {
           standbyEl.currentTime = entrySec;
         }
         standbyEl.volume = isMutedRef.current ? 0 : volumeRef.current;
@@ -2439,10 +2445,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (ctrlA && ctrlA.ctx.state === "suspended") {
           ctrlA.ctx.resume().catch(() => {});
         }
+        if (ctrlA && style === "echo-out") {
+          const beatSec = analysisA?.beatPeriodSec || 0.5;
+          // Dotted-eighth / 3/4 beat echo delay clamped to [0.18s, 0.75s]
+          const delaySec = Math.min(0.75, Math.max(0.18, beatSec * 0.75));
+          ctrlA.echoDelay.delayTime.setValueAtTime(delaySec, ctrlA.ctx.currentTime);
+        }
         if (ctrlB) {
           const now = ctrlB.ctx.currentTime;
           ctrlB.gainNode.gain.setValueAtTime(0.001, now);
-          ctrlB.highpass.frequency.setValueAtTime(240, now);
+          if (style === "3band-blend") {
+            ctrlB.highpass.frequency.setValueAtTime(220, now);
+            ctrlB.lowShelf.gain.setValueAtTime(-24, now);
+            ctrlB.midPeak.gain.setValueAtTime(-12, now);
+            ctrlB.highShelf.gain.setValueAtTime(-16, now);
+          } else if (style === "filter-drop") {
+            ctrlB.lowpass.frequency.setValueAtTime(1200, now);
+          }
         }
 
         standbyEl.play().catch(() => {});
@@ -2457,40 +2476,107 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           phase: "mixing",
           currentBpm: analysisA?.bpm ?? null,
           nextBpm: analysisB?.bpm ?? null,
-          beatMatched: match.canBeatMatch,
-          label: match.canBeatMatch
-            ? `Beat-matching ${Math.round(analysisA!.bpm)}↔${Math.round(analysisB!.bpm)} BPM`
-            : analysisA && analysisB
-            ? `Crossfading ${Math.round(analysisA.bpm)}→${Math.round(analysisB.bpm)} BPM`
-            : "Crossfading…",
+          beatMatched,
+          label,
         });
 
         const startMs = performance.now();
         const durationMs = overlapSec * 1000;
+        const bandsScratchA = createAudioBandsScratch();
+        const bandsScratchB = createAudioBandsScratch();
 
         const step = (nowMs: number) => {
           if (!tr.active) return;
-          const t = Math.min(1, (nowMs - startMs) / durationMs);
+          const t = Math.max(0, Math.min(1, (nowMs - startMs) / durationMs));
+          const bandsA = sampleAudioBands(activeEl, true, nowMs, bandsScratchA);
+          const bandsB = sampleAudioBands(standbyEl, true, nowMs, bandsScratchB);
+          const kickDuckA = bandsB.live ? bandsB.beat : 0;
 
-          // Equal-power crossfade curve + bass-swap highpass EQ
-          const gainA = Math.cos(t * Math.PI * 0.5);
-          const gainB = Math.sin(t * Math.PI * 0.5) * gainCompB;
+          const safeGainCompB = Number.isFinite(gainCompB) ? gainCompB : 1;
+          let gainA = Math.cos(t * Math.PI * 0.5) * (1 - 0.18 * kickDuckA);
+          let gainB = Math.sin(t * Math.PI * 0.5) * safeGainCompB;
 
-          if (ctrlA) {
-            const ctxNow = ctrlA.ctx.currentTime;
-            ctrlA.gainNode.gain.setTargetAtTime(gainA, ctxNow, 0.02);
-            const hpA = t < 0.5 ? 20 + (t / 0.5) * 100 : 120 + ((t - 0.5) / 0.5) * 140;
-            ctrlA.highpass.frequency.setTargetAtTime(hpA, ctxNow, 0.02);
+          if (style === "3band-blend") {
+            // Reactive 3-band DJ blend: highs swap first, bass swaps with live sidechain kick-ducking
+            if (ctrlA) {
+              const ctxNow = ctrlA.ctx.currentTime;
+              ctrlA.gainNode.gain.setTargetAtTime(gainA, ctxNow, 0.015);
+              const baseLowA = t < 0.4 ? 0 : Math.min(1, (t - 0.4) / 0.16) * -26;
+              const lowCutA = Math.max(-28, baseLowA - kickDuckA * 10);
+              const hpA = t < 0.4 ? 20 : 20 + Math.min(1, (t - 0.4) / 0.35) * 260;
+              const midCutA = t < 0.22 ? 0 : Math.min(1, (t - 0.22) / 0.5) * -15;
+              const highCutA = t < 0.45 ? 0 : Math.min(1, (t - 0.45) / 0.45) * -18;
+              ctrlA.lowShelf.gain.setTargetAtTime(lowCutA, ctxNow, 0.015);
+              ctrlA.highpass.frequency.setTargetAtTime(hpA, ctxNow, 0.015);
+              ctrlA.midPeak.gain.setTargetAtTime(midCutA, ctxNow, 0.02);
+              ctrlA.highShelf.gain.setTargetAtTime(highCutA, ctxNow, 0.02);
+            }
+            if (ctrlB) {
+              const ctxNow = ctrlB.ctx.currentTime;
+              ctrlB.gainNode.gain.setTargetAtTime(gainB, ctxNow, 0.015);
+              const highB = t < 0.35 ? -16 + (t / 0.35) * 16 : 0;
+              const lowB = t < 0.4 ? -24 : -24 + Math.min(1, (t - 0.4) / 0.18) * 24;
+              const hpB = t < 0.4 ? 220 : 220 - Math.min(1, (t - 0.4) / 0.2) * 200;
+              const midB = t < 0.2 ? -12 : -12 + Math.min(1, (t - 0.2) / 0.5) * 12;
+              ctrlB.highShelf.gain.setTargetAtTime(highB, ctxNow, 0.02);
+              ctrlB.lowShelf.gain.setTargetAtTime(lowB, ctxNow, 0.015);
+              ctrlB.highpass.frequency.setTargetAtTime(hpB, ctxNow, 0.015);
+              ctrlB.midPeak.gain.setTargetAtTime(midB, ctxNow, 0.02);
+            }
+          } else if (style === "filter-drop") {
+            // Resonant low-pass sweep with beat-pulse on Track A, clean cut at t=0.78 as Track B drops
+            gainA = (t < 0.78 ? Math.cos((t / 0.78) * Math.PI * 0.32) : Math.max(0, (1 - t) / 0.22) * 0.3) * (1 - 0.16 * kickDuckA);
+            gainB = Math.sin(Math.min(1, t * 1.18) * Math.PI * 0.5) * safeGainCompB;
+            if (ctrlA) {
+              const ctxNow = ctrlA.ctx.currentTime;
+              ctrlA.gainNode.gain.setTargetAtTime(gainA, ctxNow, 0.015);
+              const beatPulse = bandsA.live ? 1 + bandsA.beat * 0.35 : 1;
+              const lpFreqA = Math.min(19000, 18000 * Math.pow(210 / 18000, Math.min(1, t * 1.12)) * beatPulse);
+              ctrlA.lowpass.frequency.setTargetAtTime(lpFreqA, ctxNow, 0.015);
+              ctrlA.lowpass.Q.setTargetAtTime(0.8 + Math.sin(t * Math.PI) * 3.6, ctxNow, 0.02);
+            }
+            if (ctrlB) {
+              const ctxNow = ctrlB.ctx.currentTime;
+              ctrlB.gainNode.gain.setTargetAtTime(gainB, ctxNow, 0.015);
+              const lpFreqB = 1100 * Math.pow(20000 / 1100, Math.min(1, t * 1.25));
+              ctrlB.lowpass.frequency.setTargetAtTime(lpFreqB, ctxNow, 0.02);
+            }
+          } else if (style === "echo-out") {
+            // BPM-synced Echo-Out wash: sweep Track A's bass out immediately while its highs echo into space
+            gainA = Math.max(0, 1 - Math.pow(t / 0.62, 1.4));
+            gainB = (t < 0.2 ? t / 0.2 : 1) * safeGainCompB;
+            if (ctrlA) {
+              const ctxNow = ctrlA.ctx.currentTime;
+              ctrlA.gainNode.gain.setTargetAtTime(gainA, ctxNow, 0.015);
+              ctrlA.highpass.frequency.setTargetAtTime(20 + Math.min(1, t * 1.8) * 850, ctxNow, 0.02);
+              const sendAmt = t < 0.5 ? (t / 0.5) * 0.84 : Math.max(0, (1 - t) / 0.5) * 0.84;
+              const fbAmt = t < 0.78 ? 0.58 : Math.max(0, (1 - t) / 0.22) * 0.58;
+              ctrlA.echoSend.gain.setTargetAtTime(sendAmt, ctxNow, 0.015);
+              ctrlA.echoFeedback.gain.setTargetAtTime(fbAmt, ctxNow, 0.015);
+            }
+            if (ctrlB) {
+              ctrlB.gainNode.gain.setTargetAtTime(gainB, ctrlB.ctx.currentTime, 0.015);
+            }
           } else {
-            activeEl.volume = (isMutedRef.current ? 0 : volumeRef.current) * gainA;
+            // tape-drop: vinyl brake + resonant low-pass on Track A into immediate Track B beat-1 drop
+            gainA = Math.max(0, 1 - t * 1.15);
+            gainB = Math.min(1, t * 1.45) * safeGainCompB;
+            activeEl.preservesPitch = false;
+            activeEl.playbackRate = Math.max(0.4, 1 - t * 0.6);
+            if (ctrlA) {
+              ctrlA.gainNode.gain.setTargetAtTime(gainA, ctrlA.ctx.currentTime, 0.015);
+              ctrlA.lowpass.frequency.setTargetAtTime(16000 * Math.pow(320 / 16000, t), ctrlA.ctx.currentTime, 0.015);
+              ctrlA.lowpass.Q.setTargetAtTime(2.6, ctrlA.ctx.currentTime, 0.02);
+            }
+            if (ctrlB) {
+              ctrlB.gainNode.gain.setTargetAtTime(gainB, ctrlB.ctx.currentTime, 0.015);
+            }
           }
 
-          if (ctrlB) {
-            const ctxNow = ctrlB.ctx.currentTime;
-            ctrlB.gainNode.gain.setTargetAtTime(gainB, ctxNow, 0.02);
-            const hpB = t < 0.5 ? 240 - (t / 0.5) * 80 : 160 - ((t - 0.5) / 0.5) * 140;
-            ctrlB.highpass.frequency.setTargetAtTime(hpB, ctxNow, 0.02);
-          } else {
+          if (!ctrlA) {
+            activeEl.volume = (isMutedRef.current ? 0 : volumeRef.current) * gainA;
+          }
+          if (!ctrlB) {
             standbyEl.volume = (isMutedRef.current ? 0 : volumeRef.current) * Math.min(1, gainB);
           }
 
@@ -2519,11 +2605,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             activeEl.pause();
             activeEl.removeAttribute("src");
             resetDeckAudioProcessing(activeEl);
-            if (ctrlB) {
-              const ctxNow = ctrlB.ctx.currentTime;
-              ctrlB.gainNode.gain.setTargetAtTime(1, ctxNow, 0.05);
-              ctrlB.highpass.frequency.setTargetAtTime(20, ctxNow, 0.05);
-            }
+            resetDeckAudioProcessing(standbyEl);
             standbyEl.volume = isMutedRef.current ? 0 : volumeRef.current;
 
             // Smoothly ease playbackRate back to 1.0 over 3.5s after mix completes
