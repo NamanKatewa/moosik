@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import {
+  Disc3,
   Loader2,
   Pause,
   Play,
@@ -431,6 +432,8 @@ export default function PlayerBar() {
     isMuted,
     shuffle,
     repeatMode,
+    autoMix,
+    mixStatus,
     nowPlayingOpen,
     likedIds,
     dislikedIds,
@@ -442,6 +445,7 @@ export default function PlayerBar() {
     setVolume,
     toggleMute,
     toggleShuffle,
+    toggleAutoMix,
     cycleRepeat,
     setNowPlayingOpen,
     toggleLike,
@@ -660,6 +664,25 @@ export default function PlayerBar() {
             title="Shuffle"
           >
             <Shuffle className="h-4 w-4" strokeWidth={shuffle ? 2.75 : 2} />
+          </button>
+
+          <button
+            onClick={(e) => { e.stopPropagation(); toggleAutoMix(); }}
+            aria-label="Toggle auto beat-match mix"
+            aria-pressed={autoMix}
+            title={autoMix && mixStatus.label ? `Auto Mix: ${mixStatus.label}` : "Auto Beat-Match Mix (Beta)"}
+            className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium transition-all ${
+              autoMix
+                ? mixStatus.phase === "mixing"
+                  ? "bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/50"
+                  : "bg-white/20 text-white ring-1 ring-white/30"
+                : `${subtleText} hover:text-white hover:bg-white/15`
+            }`}
+          >
+            <Disc3 className={`h-3.5 w-3.5 ${autoMix && mixStatus.phase === "mixing" ? "animate-spin" : ""}`} />
+            <span>
+              {autoMix && mixStatus.label ? mixStatus.label : "Mix"}
+            </span>
           </button>
         </div>
       </div>

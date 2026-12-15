@@ -36,6 +36,7 @@
 ## Features
 
 - **Home & Quick Picks.** Jump back into your most-played tracks, recent repeats, and personalized mixes.
+- **Auto Beat-Match Mix.** On-device Web Audio BPM detection and beat-aligned dual-deck crossfading with bass-swap EQ, loudness compensation, and tempo matching (enabled by default, toggleable from the player bar).
 - **Explore & Search.** Browse trending charts, moods, genres, albums, and artists without leaving the app.
 - **Library & Playlists.** Manage your liked songs, custom playlists, and listening queue with instant radio mixes.
 - **Spotify to YouTube Music.** Import public or private Spotify playlists and transfer them straight into your library.

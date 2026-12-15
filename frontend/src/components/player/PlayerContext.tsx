@@ -34,7 +34,13 @@ import {
   withoutLikedMusicPlaylists,
   YTMPlaylistSummary,
 } from "@/lib/api";
-import { ensureAudioAnalyser } from "@/lib/audioAnalyser";
+import { ensureAudioAnalyser, getDeckAudioControls } from "@/lib/audioAnalyser";
+import {
+  analyzeTrackBeats,
+  getTempoMatchRatio,
+  nextBeatAfter,
+  TrackBeatAnalysis,
+} from "@/lib/beatMatch";
 
 declare global {
   interface Window {
@@ -69,6 +75,15 @@ interface PersistedPlayerState {
   autoRadio?: boolean;
   nowPlayingOpen?: boolean;
   nowPlayingTab?: NowPlayingTab;
+  autoMix?: boolean;
+}
+
+export interface MixStatusInfo {
+  phase: "idle" | "analyzing" | "ready" | "mixing";
+  currentBpm: number | null;
+  nextBpm: number | null;
+  beatMatched: boolean;
+  label: string;
 }
 
 interface PlayerContextValue {
@@ -83,6 +98,7 @@ interface PlayerContextValue {
   videoQuality: VideoQuality;
   resolvingQuery: string | null;
   seekNonce: number;
+  trackTransitionDir: "next" | "prev";
   volume: number;
   isMuted: boolean;
   shuffle: boolean;
@@ -90,6 +106,10 @@ interface PlayerContextValue {
   playMode: PlayEngineMode;
   effectiveEngine: "stream" | "embed";
   autoRadio: boolean;
+  autoMix: boolean;
+  mixStatus: MixStatusInfo;
+  toggleAutoMix: () => void;
+  setAutoMix: (val: boolean) => void;
   nowPlayingOpen: boolean;
   nowPlayingTab: NowPlayingTab;
   lyrics: PlayerLyricsResponse | null;
@@ -268,6 +288,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(0);
   const [seekNonce, setSeekNonce] = useState(0);
+  const [trackTransitionDir, setTrackTransitionDir] = useState<"next" | "prev">("next");
   const progressRef = useRef(0);
   const durationRef = useRef(0);
   const setProgressSafe = useCallback((val: number) => {
@@ -288,6 +309,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [videoError, setVideoError] = useState<string | null>(null);
   const [embedFallbackForVideo, setEmbedFallbackForVideo] = useState<string | null>(null);
   const [autoRadio, setAutoRadio] = useState(true);
+  const [autoMix, setAutoMixState] = useState(true);
+  const [mixStatus, setMixStatus] = useState<MixStatusInfo>({
+    phase: "idle",
+    currentBpm: null,
+    nextBpm: null,
+    beatMatched: false,
+    label: "",
+  });
   const [nowPlayingOpen, setNowPlayingOpenState] = useState(false);
   const [nowPlayingTab, setNowPlayingTab] = useState<NowPlayingTab>("upnext");
   const [lyrics, setLyrics] = useState<PlayerLyricsResponse | null>(null);
@@ -366,12 +395,116 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setPlaylistMutationVersion((v) => v + 1);
   }, []);
 
+  const deckARef = useRef<HTMLAudioElement | null>(null);
+  const deckBRef = useRef<HTMLAudioElement | null>(null);
+  const activeDeckRef = useRef<"A" | "B">("A");
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [audioElement, setAudioElement] = useState<HTMLAudioElement | null>(null);
-  const bindAudioElement = useCallback((el: HTMLAudioElement | null) => {
-    audioRef.current = el;
-    setAudioElement(el);
+
+  const getStandbyAudio = useCallback((): HTMLAudioElement | null => {
+    return activeDeckRef.current === "A" ? deckBRef.current : deckARef.current;
   }, []);
+
+  const bindDeckA = useCallback((el: HTMLAudioElement | null) => {
+    deckARef.current = el;
+    if (activeDeckRef.current === "A") {
+      audioRef.current = el;
+      setAudioElement(el);
+    }
+  }, []);
+
+  const bindDeckB = useCallback((el: HTMLAudioElement | null) => {
+    deckBRef.current = el;
+    if (activeDeckRef.current === "B") {
+      audioRef.current = el;
+      setAudioElement(el);
+    }
+  }, []);
+
+  const skipNextTrackLoadRef = useRef<string | null>(null);
+  const prePickedShuffleIdxRef = useRef<{ forIndex: number; nextIndex: number } | null>(null);
+  const mixTransitionRef = useRef<{
+    active: boolean;
+    rafId: number | null;
+    easeRafId: number | null;
+    outgoingEl: HTMLAudioElement | null;
+    incomingEl: HTMLAudioElement | null;
+    handedOver: boolean;
+  }>({
+    active: false,
+    rafId: null,
+    easeRafId: null,
+    outgoingEl: null,
+    incomingEl: null,
+    handedOver: false,
+  });
+
+  const resetDeckAudioProcessing = useCallback((el: HTMLAudioElement | null) => {
+    if (!el) return;
+    el.playbackRate = 1;
+    const ctrl = getDeckAudioControls(el);
+    if (ctrl) {
+      const now = ctrl.ctx.currentTime;
+      ctrl.gainNode.gain.cancelScheduledValues(now);
+      ctrl.gainNode.gain.setValueAtTime(1, now);
+      ctrl.highpass.frequency.cancelScheduledValues(now);
+      ctrl.highpass.frequency.setValueAtTime(20, now);
+    }
+  }, []);
+
+  const cancelMixTransition = useCallback(() => {
+    const tr = mixTransitionRef.current;
+    if (tr.rafId !== null) {
+      cancelAnimationFrame(tr.rafId);
+      tr.rafId = null;
+    }
+    if (tr.easeRafId !== null) {
+      cancelAnimationFrame(tr.easeRafId);
+      tr.easeRafId = null;
+    }
+    if (tr.active) {
+      // Stop whichever deck is NOT the currently active audioRef
+      const standby = tr.handedOver ? tr.outgoingEl : tr.incomingEl;
+      if (standby && standby !== audioRef.current) {
+        standby.pause();
+        standby.removeAttribute("src");
+        resetDeckAudioProcessing(standby);
+      }
+      resetDeckAudioProcessing(audioRef.current);
+    } else {
+      const standby = getStandbyAudio();
+      if (standby && standby !== audioRef.current) {
+        standby.pause();
+        standby.removeAttribute("src");
+        resetDeckAudioProcessing(standby);
+      }
+    }
+    tr.active = false;
+    tr.outgoingEl = null;
+    tr.incomingEl = null;
+    tr.handedOver = false;
+  }, [getStandbyAudio, resetDeckAudioProcessing]);
+
+  const setAutoMix = useCallback(
+    (val: boolean) => {
+      setAutoMixState(val);
+      if (!val) {
+        cancelMixTransition();
+        setMixStatus({
+          phase: "idle",
+          currentBpm: null,
+          nextBpm: null,
+          beatMatched: false,
+          label: "",
+        });
+      }
+    },
+    [cancelMixTransition]
+  );
+
+  const toggleAutoMix = useCallback(() => {
+    setAutoMix(!autoMix);
+  }, [autoMix, setAutoMix]);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
   const [visualizerVideoElement, setVisualizerVideoElement] = useState<HTMLVideoElement | null>(null);
@@ -649,6 +782,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           setPlayModeState(saved.playMode);
         }
         if (typeof saved.autoRadio === "boolean") setAutoRadio(saved.autoRadio);
+        if (typeof saved.autoMix === "boolean") setAutoMixState(saved.autoMix);
         if (typeof saved.nowPlayingOpen === "boolean") setNowPlayingOpenState(saved.nowPlayingOpen);
         if (saved.nowPlayingTab === "upnext" || saved.nowPlayingTab === "lyrics" || saved.nowPlayingTab === "related") {
           setNowPlayingTab(saved.nowPlayingTab);
@@ -663,10 +797,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
   }, [setProgressSafe]);
 
-  // Keep audio volume synced
+  const volumeRef = useRef(volume);
+  const isMutedRef = useRef(isMuted);
+
+  // Keep audio volume synced on both decks
   useEffect(() => {
-    if (audioRef.current) {
-      audioRef.current.volume = isMuted ? 0 : volume;
+    volumeRef.current = volume;
+    isMutedRef.current = isMuted;
+    const targetVol = isMuted ? 0 : volume;
+    if (deckARef.current) {
+      deckARef.current.volume = targetVol;
+    }
+    if (deckBRef.current) {
+      deckBRef.current.volume = targetVol;
     }
     if (ytPlayerRef.current && ytReadyRef.current) {
       try {
@@ -694,45 +837,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [currentTrack]);
 
   const updateTrackWithTransition = useCallback((update: () => void) => {
-    if (typeof document === "undefined") {
-      update();
-      return;
-    }
-
-    const viewTransitionDocument = document as Document & {
-      startViewTransition?: (callback: () => void) => {
-        finished: Promise<void>;
-        ready?: Promise<void>;
-      };
-    };
-    if (
-      document.visibilityState !== "visible" ||
-      !viewTransitionDocument.startViewTransition ||
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ) {
-      update();
-      return;
-    }
-
-    let updateApplied = false;
-    try {
-      const transition = viewTransitionDocument.startViewTransition(() => {
-        updateApplied = true;
-        flushSync(update);
-      });
-      // `ready` rejects with InvalidStateError when the document is hidden
-      // (minimized window, background tab, Electron window closed to tray).
-      // Both promises need a handler: the callback still runs, so the update
-      // itself is never lost.
-      void transition.finished.catch(() => {});
-      void transition.ready?.catch(() => {});
-    } catch {
-      if (!updateApplied) update();
-    }
+    update();
   }, []);
 
   const nextTrack = useCallback(() => {
     if (queue.length === 0) return;
+    cancelMixTransition();
     restorePendingRef.current = null;
 
     if (repeatMode === "one") {
@@ -758,18 +868,33 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     rememberPlayedTrack();
 
     if (shuffle && queue.length > 1) {
-      let rand = Math.floor(Math.random() * queue.length);
-      if (rand === currentIndex) {
-        rand = (currentIndex + 1) % queue.length;
+      let rand: number;
+      if (prePickedShuffleIdxRef.current && prePickedShuffleIdxRef.current.forIndex === currentIndex) {
+        rand = prePickedShuffleIdxRef.current.nextIndex;
+        prePickedShuffleIdxRef.current = null;
+      } else {
+        rand = Math.floor(Math.random() * queue.length);
+        if (rand === currentIndex) {
+          rand = (currentIndex + 1) % queue.length;
+        }
       }
-      updateTrackWithTransition(() => setCurrentIndex(rand));
+      updateTrackWithTransition(() => {
+        setTrackTransitionDir("next");
+        setCurrentIndex(rand);
+      });
       return;
     }
 
     if (currentIndex + 1 < queue.length) {
-      updateTrackWithTransition(() => setCurrentIndex(currentIndex + 1));
+      updateTrackWithTransition(() => {
+        setTrackTransitionDir("next");
+        setCurrentIndex(currentIndex + 1);
+      });
     } else if (repeatMode === "all" && queue.length > 0) {
-      updateTrackWithTransition(() => setCurrentIndex(0));
+      updateTrackWithTransition(() => {
+        setTrackTransitionDir("next");
+        setCurrentIndex(0);
+      });
     } else if (autoRadio && currentTrack) {
       // Fetch Up Next radio if queue ended naturally
       getWatchQueue(currentTrack.video_id, 20)
@@ -789,13 +914,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     } else {
       setIsPlaying(false);
     }
-  }, [queue, currentIndex, repeatMode, shuffle, autoRadio, currentTrack, effectiveEngine, playMode, setProgressSafe, rememberPlayedTrack, updateTrackWithTransition]);
+  }, [queue, currentIndex, repeatMode, shuffle, autoRadio, currentTrack, effectiveEngine, playMode, setProgressSafe, rememberPlayedTrack, updateTrackWithTransition, cancelMixTransition]);
 
   useEffect(() => {
     nextTrackRef.current = nextTrack;
   }, [nextTrack]);
 
   const prevTrack = useCallback(() => {
+    cancelMixTransition();
     restorePendingRef.current = null;
     if (progressRef.current > 4) {
       if (effectiveEngine === "stream" && audioRef.current) {
@@ -825,11 +951,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (currentIndex > 0) {
-      updateTrackWithTransition(() => setCurrentIndex(currentIndex - 1));
+      updateTrackWithTransition(() => {
+        setTrackTransitionDir("prev");
+        setCurrentIndex(currentIndex - 1);
+      });
     } else if (repeatMode === "all" && queue.length > 0) {
-      updateTrackWithTransition(() => setCurrentIndex(queue.length - 1));
+      updateTrackWithTransition(() => {
+        setTrackTransitionDir("prev");
+        setCurrentIndex(queue.length - 1);
+      });
     }
-  }, [currentIndex, repeatMode, queue, shuffle, effectiveEngine, setProgressSafe, updateTrackWithTransition]);
+  }, [currentIndex, repeatMode, queue, shuffle, effectiveEngine, setProgressSafe, updateTrackWithTransition, cancelMixTransition]);
 
   // Resolve current audio and the next two queue streams before the browser needs them.
   useEffect(() => {
@@ -1139,6 +1271,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
 
     const trackKey = `${currentTrack.video_id}:${currentIndex}`;
+    if (skipNextTrackLoadRef.current === trackKey) {
+      skipNextTrackLoadRef.current = null;
+      lastLoadedTrackKeyRef.current = trackKey;
+      return;
+    }
     const isSameTrackReload = lastLoadedTrackKeyRef.current === trackKey;
     lastLoadedTrackKeyRef.current = trackKey;
 
@@ -1552,6 +1689,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       repeatMode,
       playMode,
       autoRadio,
+      autoMix,
       nowPlayingOpen,
       nowPlayingTab,
     };
@@ -1571,6 +1709,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     repeatMode,
     playMode,
     autoRadio,
+    autoMix,
     nowPlayingOpen,
     nowPlayingTab,
     getPlaybackTimeSec,
@@ -1668,6 +1807,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const seek = useCallback(
     (seconds: number) => {
+      cancelMixTransition();
       restorePendingRef.current = null;
       const dur = durationRef.current;
       const clamped = Math.max(0, Math.min(seconds, dur || seconds));
@@ -1682,7 +1822,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         ytPlayerRef.current.seekTo(clamped, true);
       }
     },
-    [effectiveEngine, setProgressSafe]
+    [effectiveEngine, setProgressSafe, cancelMixTransition]
   );
 
   const setVolume = useCallback((vol: number) => {
@@ -2122,6 +2262,318 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [progress, duration]
   );
 
+  // Auto Beat-Match & Dual-Deck Crossfade Engine
+  useEffect(() => {
+    if (
+      !autoMix ||
+      !isPlaying ||
+      !currentTrack ||
+      effectiveEngine !== "stream" ||
+      playMode !== "song" ||
+      repeatMode === "one" ||
+      queue.length === 0
+    ) {
+      if (!autoMix) {
+        setMixStatus((prev) =>
+          prev.phase === "idle"
+            ? prev
+            : { phase: "idle", currentBpm: null, nextBpm: null, beatMatched: false, label: "" }
+        );
+      }
+      return;
+    }
+
+    // Determine next index (pre-picking shuffle deterministically for this track)
+    let nextIdx: number | null = null;
+    if (shuffle && queue.length > 1) {
+      if (prePickedShuffleIdxRef.current && prePickedShuffleIdxRef.current.forIndex === currentIndex) {
+        nextIdx = prePickedShuffleIdxRef.current.nextIndex;
+      } else {
+        let rand = Math.floor(Math.random() * queue.length);
+        if (rand === currentIndex) rand = (currentIndex + 1) % queue.length;
+        prePickedShuffleIdxRef.current = { forIndex: currentIndex, nextIndex: rand };
+        nextIdx = rand;
+      }
+    } else if (currentIndex + 1 < queue.length) {
+      nextIdx = currentIndex + 1;
+    } else if (repeatMode === "all" && queue.length > 0) {
+      nextIdx = 0;
+    }
+
+    if (nextIdx === null || nextIdx === currentIndex) {
+      setMixStatus({
+        phase: "idle",
+        currentBpm: null,
+        nextBpm: null,
+        beatMatched: false,
+        label: "End of queue",
+      });
+      return;
+    }
+
+    const nextTrackItem = queue[nextIdx];
+    if (!nextTrackItem) return;
+
+    const abortCtrl = new AbortController();
+    let analysisA: TrackBeatAnalysis | null = null;
+    let analysisB: TrackBeatAnalysis | null = null;
+    let preloadedStandby = false;
+    let triggered = false;
+
+    setMixStatus({
+      phase: "analyzing",
+      currentBpm: null,
+      nextBpm: null,
+      beatMatched: false,
+      label: "Analyzing beats…",
+    });
+
+    const runAnalysis = async () => {
+      const [a, b] = await Promise.all([
+        analyzeTrackBeats(
+          currentTrack.video_id,
+          getPlayerStreamUrl(currentTrack.video_id),
+          currentTrack.duration_seconds ?? undefined,
+          abortCtrl.signal
+        ),
+        analyzeTrackBeats(
+          nextTrackItem.video_id,
+          getPlayerStreamUrl(nextTrackItem.video_id),
+          nextTrackItem.duration_seconds ?? undefined,
+          abortCtrl.signal
+        ),
+      ]);
+      if (abortCtrl.signal.aborted) return;
+      analysisA = a;
+      analysisB = b;
+
+      const bpmA = a?.bpm ?? null;
+      const bpmB = b?.bpm ?? null;
+      const match = bpmA && bpmB ? getTempoMatchRatio(bpmA, bpmB) : null;
+      const beatMatched = Boolean(match?.canBeatMatch);
+
+      setMixStatus({
+        phase: "ready",
+        currentBpm: bpmA,
+        nextBpm: bpmB,
+        beatMatched,
+        label:
+          bpmA && bpmB
+            ? beatMatched
+              ? `Ready · ${Math.round(bpmA)}→${Math.round(bpmB)} BPM`
+              : `Fade · ${Math.round(bpmA)}→${Math.round(bpmB)} BPM`
+            : "Crossfade ready",
+      });
+    };
+
+    void runAnalysis();
+
+    const pollId = window.setInterval(() => {
+      if (abortCtrl.signal.aborted || triggered || mixTransitionRef.current.active) return;
+      const activeEl = audioRef.current;
+      const standbyEl = getStandbyAudio();
+      if (!activeEl || !standbyEl) return;
+
+      const dur = activeEl.duration || durationRef.current || analysisA?.durationSec || 0;
+      if (!Number.isFinite(dur) || dur < 18) return;
+
+      const cur = activeEl.currentTime;
+      const overlapTarget = analysisA
+        ? Math.min(11, Math.max(6.5, analysisA.beatPeriodSec * 16))
+        : 8.5;
+      // Always anchor near the true end of the playing track (between dur-13s and dur-4.5s)
+      const idealTrigger = Math.max(dur * 0.75, dur - overlapTarget - 1);
+      const clampedTrigger = Math.min(dur - 4.5, Math.max(dur - 13, idealTrigger));
+      const triggerSec = analysisA
+        ? Math.min(
+            dur - 4,
+            nextBeatAfter(clampedTrigger - 0.5, analysisA.beatOffsetSec, analysisA.beatPeriodSec)
+          )
+        : clampedTrigger;
+
+      // Preload standby deck ~25s before transition
+      if (!preloadedStandby && triggerSec - cur <= 28) {
+        preloadedStandby = true;
+        const standbyUrl = getPlayerStreamUrl(nextTrackItem.video_id);
+        standbyEl.src = standbyUrl;
+        standbyEl.volume = isMutedRef.current ? 0 : volumeRef.current;
+        standbyEl.playbackRate = 1;
+        standbyEl.load();
+        const ctrlB = getDeckAudioControls(standbyEl);
+        if (ctrlB) {
+          const now = ctrlB.ctx.currentTime;
+          ctrlB.gainNode.gain.setValueAtTime(0, now);
+          ctrlB.highpass.frequency.setValueAtTime(240, now);
+        }
+      }
+
+      if (cur >= triggerSec && standbyEl.readyState >= 2) {
+        triggered = true;
+        clearInterval(pollId);
+
+        const match =
+          analysisA && analysisB
+            ? getTempoMatchRatio(analysisA.bpm, analysisB.bpm)
+            : { ratio: 1, diffPct: 1, canBeatMatch: false };
+
+        const overlapSec = analysisA
+          ? Math.min(12, Math.max(6.5, analysisA.beatPeriodSec * 16))
+          : 8.5;
+
+        // Loudness compensation capped safely to [0.72, 1.35]
+        const gainCompB =
+          analysisA && analysisB
+            ? Math.min(1.35, Math.max(0.72, analysisA.rmsLoudness / analysisB.rmsLoudness))
+            : 1;
+
+        standbyEl.preservesPitch = true;
+        standbyEl.playbackRate = match.canBeatMatch ? match.ratio : 1;
+        const entrySec = analysisB && analysisB.introEntrySec > 0.05 ? analysisB.introEntrySec : 0;
+        if (entrySec > 0 && entrySec < (standbyEl.duration || 999) - 10) {
+          standbyEl.currentTime = entrySec;
+        }
+        standbyEl.volume = isMutedRef.current ? 0 : volumeRef.current;
+
+        const ctrlA = getDeckAudioControls(activeEl);
+        const ctrlB = getDeckAudioControls(standbyEl);
+        if (ctrlA && ctrlA.ctx.state === "suspended") {
+          ctrlA.ctx.resume().catch(() => {});
+        }
+        if (ctrlB) {
+          const now = ctrlB.ctx.currentTime;
+          ctrlB.gainNode.gain.setValueAtTime(0.001, now);
+          ctrlB.highpass.frequency.setValueAtTime(240, now);
+        }
+
+        standbyEl.play().catch(() => {});
+
+        const tr = mixTransitionRef.current;
+        tr.active = true;
+        tr.outgoingEl = activeEl;
+        tr.incomingEl = standbyEl;
+        tr.handedOver = false;
+
+        setMixStatus({
+          phase: "mixing",
+          currentBpm: analysisA?.bpm ?? null,
+          nextBpm: analysisB?.bpm ?? null,
+          beatMatched: match.canBeatMatch,
+          label: match.canBeatMatch
+            ? `Beat-matching ${Math.round(analysisA!.bpm)}↔${Math.round(analysisB!.bpm)} BPM`
+            : analysisA && analysisB
+            ? `Crossfading ${Math.round(analysisA.bpm)}→${Math.round(analysisB.bpm)} BPM`
+            : "Crossfading…",
+        });
+
+        const startMs = performance.now();
+        const durationMs = overlapSec * 1000;
+
+        const step = (nowMs: number) => {
+          if (!tr.active) return;
+          const t = Math.min(1, (nowMs - startMs) / durationMs);
+
+          // Equal-power crossfade curve + bass-swap highpass EQ
+          const gainA = Math.cos(t * Math.PI * 0.5);
+          const gainB = Math.sin(t * Math.PI * 0.5) * gainCompB;
+
+          if (ctrlA) {
+            const ctxNow = ctrlA.ctx.currentTime;
+            ctrlA.gainNode.gain.setTargetAtTime(gainA, ctxNow, 0.02);
+            const hpA = t < 0.5 ? 20 + (t / 0.5) * 100 : 120 + ((t - 0.5) / 0.5) * 140;
+            ctrlA.highpass.frequency.setTargetAtTime(hpA, ctxNow, 0.02);
+          } else {
+            activeEl.volume = (isMutedRef.current ? 0 : volumeRef.current) * gainA;
+          }
+
+          if (ctrlB) {
+            const ctxNow = ctrlB.ctx.currentTime;
+            ctrlB.gainNode.gain.setTargetAtTime(gainB, ctxNow, 0.02);
+            const hpB = t < 0.5 ? 240 - (t / 0.5) * 80 : 160 - ((t - 0.5) / 0.5) * 140;
+            ctrlB.highpass.frequency.setTargetAtTime(hpB, ctxNow, 0.02);
+          } else {
+            standbyEl.volume = (isMutedRef.current ? 0 : volumeRef.current) * Math.min(1, gainB);
+          }
+
+          // Handover at midpoint so UI, lyrics, and progress flip to the incoming track
+          if (!tr.handedOver && t >= 0.5) {
+            tr.handedOver = true;
+            rememberPlayedTrack();
+            activeDeckRef.current = activeDeckRef.current === "A" ? "B" : "A";
+            audioRef.current = standbyEl;
+            setAudioElement(standbyEl);
+            setProgressSafe(standbyEl.currentTime);
+            if (standbyEl.duration > 0) setDurationSafe(standbyEl.duration);
+            skipNextTrackLoadRef.current = `${nextTrackItem.video_id}:${nextIdx}`;
+            prePickedShuffleIdxRef.current = null;
+            updateTrackWithTransition(() => {
+              setTrackTransitionDir("next");
+              setCurrentIndex(nextIdx!);
+            });
+          }
+
+          if (t < 1) {
+            tr.rafId = requestAnimationFrame(step);
+          } else {
+            tr.active = false;
+            tr.rafId = null;
+            activeEl.pause();
+            activeEl.removeAttribute("src");
+            resetDeckAudioProcessing(activeEl);
+            if (ctrlB) {
+              const ctxNow = ctrlB.ctx.currentTime;
+              ctrlB.gainNode.gain.setTargetAtTime(1, ctxNow, 0.05);
+              ctrlB.highpass.frequency.setTargetAtTime(20, ctxNow, 0.05);
+            }
+            standbyEl.volume = isMutedRef.current ? 0 : volumeRef.current;
+
+            // Smoothly ease playbackRate back to 1.0 over 3.5s after mix completes
+            const startRate = standbyEl.playbackRate;
+            if (Math.abs(startRate - 1) > 0.002) {
+              const easeStart = performance.now();
+              const easeMs = 3500;
+              const easeStep = (eNow: number) => {
+                const et = Math.min(1, (eNow - easeStart) / easeMs);
+                standbyEl.playbackRate = startRate + (1 - startRate) * et;
+                if (et < 1 && audioRef.current === standbyEl) {
+                  tr.easeRafId = requestAnimationFrame(easeStep);
+                } else {
+                  standbyEl.playbackRate = 1;
+                  tr.easeRafId = null;
+                }
+              };
+              tr.easeRafId = requestAnimationFrame(easeStep);
+            } else {
+              standbyEl.playbackRate = 1;
+            }
+          }
+        };
+
+        tr.rafId = requestAnimationFrame(step);
+      }
+    }, 150);
+
+    return () => {
+      abortCtrl.abort();
+      clearInterval(pollId);
+    };
+  }, [
+    autoMix,
+    isPlaying,
+    currentTrack,
+    currentIndex,
+    queue,
+    shuffle,
+    repeatMode,
+    effectiveEngine,
+    playMode,
+    getStandbyAudio,
+    rememberPlayedTrack,
+    resetDeckAudioProcessing,
+    setProgressSafe,
+    setDurationSafe,
+    updateTrackWithTransition,
+  ]);
+
   const contextValue = useMemo<PlayerContextValue>(
     () => ({
       sessionHydrated,
@@ -2135,6 +2587,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       videoQuality,
       resolvingQuery,
       seekNonce,
+      trackTransitionDir,
       volume,
       isMuted,
       shuffle,
@@ -2142,6 +2595,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       playMode,
       effectiveEngine,
       autoRadio,
+      autoMix,
+      mixStatus,
+      toggleAutoMix,
+      setAutoMix,
       nowPlayingOpen,
       nowPlayingTab,
       lyrics,
@@ -2225,6 +2682,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       videoQuality,
       resolvingQuery,
       seekNonce,
+      trackTransitionDir,
       volume,
       isMuted,
       shuffle,
@@ -2232,6 +2690,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       playMode,
       effectiveEngine,
       autoRadio,
+      autoMix,
+      mixStatus,
+      toggleAutoMix,
+      setAutoMix,
       nowPlayingOpen,
       nowPlayingTab,
       lyrics,
@@ -2332,56 +2794,65 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           />
         )}
 
-        {/* Hidden HTML5 audio element for ad-free yt-dlp streaming */}
-        <audio
-          ref={bindAudioElement}
-          crossOrigin="anonymous"
-          preload="auto"
-          onTimeUpdate={(e) => {
-            if (effectiveEngine === "stream") {
-              setProgressSafe(e.currentTarget.currentTime);
-            }
-          }}
-          onLoadedMetadata={(e) => {
-            if (effectiveEngine === "stream" && e.currentTarget.duration > 0) {
-              setDurationSafe(e.currentTarget.duration);
-            }
-          }}
-          onWaiting={() => {
-            if (effectiveEngine === "stream") {
-              setIsBuffering(true);
-              videoRef.current?.pause();
-            }
-          }}
-          onPlaying={(e) => {
-            if (effectiveEngine === "stream") {
-              ensureAudioAnalyser(e.currentTarget);
-              setIsBuffering(false);
-              setIsPlaying(true);
-              if (playMode === "video" && videoRef.current && videoRef.current.readyState >= 3) {
-                if (Math.abs(videoRef.current.currentTime - e.currentTarget.currentTime) > 0.3) {
-                  videoRef.current.currentTime = e.currentTarget.currentTime;
-                }
-                videoRef.current.play().catch(() => {});
-                setVideoBuffering(false);
-                pausedForVideoRef.current = false;
-              } else if (playMode !== "video" || !activeMusicVideoId) {
-                setVideoBuffering(false);
-                pausedForVideoRef.current = false;
+        {/* Dual hidden HTML5 audio decks (Deck A & Deck B) for seamless streaming & beat-matched crossfades */}
+        {(["A", "B"] as const).map((deck) => (
+          <audio
+            key={`deck-${deck}`}
+            ref={deck === "A" ? bindDeckA : bindDeckB}
+            crossOrigin="anonymous"
+            preload="auto"
+            onTimeUpdate={(e) => {
+              if (e.currentTarget !== audioRef.current) return;
+              if (effectiveEngine === "stream") {
+                setProgressSafe(e.currentTarget.currentTime);
               }
-            }
-          }}
-          onEnded={() => {
-            if (effectiveEngine === "stream") nextTrack();
-          }}
-          onError={() => {
-            if (effectiveEngine === "stream" && currentTrack) {
-              // Automatic fallback to YouTube IFrame Player API
-              pendingSeekRef.current = progressRef.current;
-              setEmbedFallbackForVideo(currentTrack.video_id);
-            }
-          }}
-        />
+            }}
+            onLoadedMetadata={(e) => {
+              if (e.currentTarget !== audioRef.current) return;
+              if (effectiveEngine === "stream" && e.currentTarget.duration > 0) {
+                setDurationSafe(e.currentTarget.duration);
+              }
+            }}
+            onWaiting={(e) => {
+              if (e.currentTarget !== audioRef.current) return;
+              if (effectiveEngine === "stream") {
+                setIsBuffering(true);
+                videoRef.current?.pause();
+              }
+            }}
+            onPlaying={(e) => {
+              if (e.currentTarget !== audioRef.current) return;
+              if (effectiveEngine === "stream") {
+                ensureAudioAnalyser(e.currentTarget);
+                setIsBuffering(false);
+                setIsPlaying(true);
+                if (playMode === "video" && videoRef.current && videoRef.current.readyState >= 3) {
+                  if (Math.abs(videoRef.current.currentTime - e.currentTarget.currentTime) > 0.3) {
+                    videoRef.current.currentTime = e.currentTarget.currentTime;
+                  }
+                  videoRef.current.play().catch(() => {});
+                  setVideoBuffering(false);
+                  pausedForVideoRef.current = false;
+                } else if (playMode !== "video" || !activeMusicVideoId) {
+                  setVideoBuffering(false);
+                  pausedForVideoRef.current = false;
+                }
+              }
+            }}
+            onEnded={(e) => {
+              if (e.currentTarget !== audioRef.current) return;
+              if (effectiveEngine === "stream") nextTrack();
+            }}
+            onError={(e) => {
+              if (e.currentTarget !== audioRef.current) return;
+              if (effectiveEngine === "stream" && currentTrack) {
+                // Automatic fallback to YouTube IFrame Player API
+                pendingSeekRef.current = progressRef.current;
+                setEmbedFallbackForVideo(currentTrack.video_id);
+              }
+            }}
+          />
+        ))}
       </PlayerProgressContext.Provider>
     </PlayerContext.Provider>
   );
