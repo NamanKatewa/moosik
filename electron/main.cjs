@@ -90,8 +90,11 @@ function startServices() {
   };
 
   if (packaged) {
+    const logDir = path.join(dataDir, "logs");
+    fs.mkdirSync(logDir, { recursive: true });
+    const backendLogFd = fs.openSync(path.join(logDir, "backend.log"), "a");
     backendProcess = spawn(backendBin, ["--host", "127.0.0.1", "--port", String(apiPort)], {
-      cwd: backendDir, env, stdio: "ignore", windowsHide: true,
+      cwd: backendDir, env, stdio: ["ignore", backendLogFd, backendLogFd], windowsHide: true,
     });
     frontendProcess = spawn(process.execPath, [serverJs], {
       cwd: frontendDir, env: { ...env, ELECTRON_RUN_AS_NODE: "1" },
@@ -346,14 +349,20 @@ async function connectYtm() {
   return new Promise((resolve) => {
     let done = false;
     let capturing = false;
+    let captureTimer = null;
     const finish = async (result) => {
       if (done) return;
       done = true;
+      if (captureTimer) clearTimeout(captureTimer);
       if (!loginWindow.isDestroyed()) loginWindow.close();
       resolve(result);
     };
-    const capture = async () => {
+    const capture = async (force = false) => {
       if (done || capturing) return;
+      if (!force && !loginWindow.isDestroyed()) {
+        const currentUrl = loginWindow.webContents.getURL() || "";
+        if (!currentUrl.startsWith("https://music.youtube.com")) return;
+      }
       const cookies = await authSession.cookies.get({ url: "https://music.youtube.com" });
       if (!cookies.some((cookie) => cookie.name === "__Secure-3PAPISID" || cookie.name === "SAPISID")) return;
       capturing = true;
@@ -365,16 +374,24 @@ async function connectYtm() {
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.detail || "Could not verify the YouTube Music session.");
         finish({ success: true, message: payload.message });
-      } catch (error) {
+      } catch (_error) {
         capturing = false;
-        dialog.showMessageBox(loginWindow, { type: "warning", title: "Sign-in not ready", message: error.message, detail: "Keep the window open and finish signing in to YouTube Music." }).catch(() => {});
       }
     };
+    const scheduleCapture = () => {
+      if (done) return;
+      if (captureTimer) clearTimeout(captureTimer);
+      captureTimer = setTimeout(() => { capture(false); }, 600);
+    };
     authSession.on("changed", (_event, cookie, _cause, removed) => {
-      if (!removed && cookie.domain.includes("youtube.com")) capture();
+      if (!removed && cookie.domain.includes("youtube.com")) scheduleCapture();
     });
-    loginWindow.webContents.on("did-navigate", capture);
-    loginWindow.on("closed", () => { if (!done) finish({ success: false, message: "Sign-in window closed." }); });
+    loginWindow.webContents.on("did-navigate", () => scheduleCapture());
+    loginWindow.on("closed", async () => {
+      if (done) return;
+      await capture(true);
+      if (!done) finish({ success: false, message: "Sign-in window closed." });
+    });
   });
 }
 
