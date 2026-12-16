@@ -636,8 +636,8 @@ export default function NowPlayingSheet() {
           )}
         </div>
 
-        {/* Bottom Lyrics Strip (shown in artwork/canvas modes, hidden in video mode) */}
-        {currentTrack && !showCustomVideo && (
+        {/* Bottom Lyrics Strip */}
+        {currentTrack && (
           <div className="w-full max-w-3xl shrink-0 pb-2 px-2 sm:px-16">
             <BetterLyricsView
               key={currentTrack.video_id}
