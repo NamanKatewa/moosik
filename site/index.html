@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>moosik — A music player built to be worth looking at</title>
+    <meta
+      name="description"
+      content="Visualizer, word-by-word karaoke, music videos, Auto Beat-Match Mix, and calm playback. Everything stays local."
+    />
+    <link rel="stylesheet" href="styles.css?v=13" />
+  </head>
+  <body>
+    <canvas id="reactive-bg" aria-hidden="true"></canvas>
+
+    <main>
+      <section class="hero">
+        <h1>A music player built<br />to be worth looking at.</h1>
+        <p class="subtitle">
+          Visualizer, word-by-word karaoke, music videos, and Auto Beat-Match Mix.
+          Everything stays local.
+        </p>
+
+        <div class="showcase-frame" aria-label="moosik desktop app preview">
+          <video
+            id="hero-video"
+            src="media/hero.mp4?v=2"
+            autoplay
+            loop
+            playsinline
+            preload="auto"
+          ></video>
+          <button class="sound-toggle" id="sound-toggle" type="button" aria-label="Toggle video sound"></button>
+        </div>
+
+        <div class="hero-brand hero-brand-below">
+          <img class="brand-logo" src="media/logo.png" alt="moosik logo" width="72" height="72" />
+          <span>moosik</span>
+        </div>
+
+        <div class="hero-actions">
+          <a class="btn btn-primary" id="primary-download" href="https://github.com/NamanKatewa/moosik/releases/latest">
+            Download for&nbsp;<span id="detected-os">Desktop</span>
+          </a>
+          <a class="btn btn-secondary" id="secondary-install" href="#install">Install via terminal</a>
+        </div>
+      </section>
+
+      <section class="features" id="features">
+        <div class="section-head">
+          <h2>Reactive by default.</h2>
+          <p>Every surface responds to what is playing, while your library and sessions stay local.</p>
+        </div>
+        <div class="feature-grid">
+          <article class="feature-card">
+            <span class="feature-tag">Visuals</span>
+            <h3>Visualizer &amp; Music Videos</h3>
+            <p>Watch live visuals pulse to the beat, switch to animated album art, or play official music videos.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-tag">Lyrics</span>
+            <h3>Word-by-Word Karaoke</h3>
+            <p>Sing along with lyrics that highlight every word in time, even on tracks without built-in timing.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-tag">Mixing</span>
+            <h3>Beat-Matched Transitions</h3>
+            <p>Songs blend smoothly from one track to the next, matching tempo and rhythm like a live DJ.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-tag">Playlists</span>
+            <h3>Bring Your Spotify Library</h3>
+            <p>Move your public or private Spotify playlists straight into YouTube Music in a few clicks.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-tag">Discovery</span>
+            <h3>AI Playlist Builder</h3>
+            <p>Type a mood, vibe, or late-night drive idea and get a ready-to-play playlist in seconds.</p>
+          </article>
+          <article class="feature-card">
+            <span class="feature-tag">Browse</span>
+            <h3>Explore &amp; Search</h3>
+            <p>Jump into trending charts, moods, albums, and artists without keeping a browser tab open.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="install" id="install">
+        <div class="section-head">
+          <h2>Get moosik.</h2>
+          <p>Pick your device for the quickest way to install.</p>
+        </div>
+
+        <div class="os-tabs" role="tablist" aria-label="Operating system">
+          <button class="os-tab active" data-os="mac" role="tab" aria-selected="true">macOS</button>
+          <button class="os-tab" data-os="win" role="tab" aria-selected="false">Windows</button>
+          <button class="os-tab" data-os="linux" role="tab" aria-selected="false">Linux</button>
+        </div>
+
+        <div class="install-card">
+          <div class="install-card-head">
+            <span class="install-label">Install via terminal</span>
+            <span class="install-badge" id="terminal-badge">Recommended for macOS</span>
+          </div>
+          <div class="terminal-box">
+            <code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/NamanKatewa/moosik/main/site/install.sh | bash</code>
+            <button class="copy-btn" id="copy-cmd" type="button">Copy</button>
+          </div>
+          <p class="install-note" id="install-note">
+            Paste this into Terminal. It installs moosik and handles macOS permissions automatically so it opens right away.
+          </p>
+
+          <div class="install-divider"><span>or download directly</span></div>
+
+          <div class="direct-downloads" id="direct-downloads">
+            <a class="dl-pill" data-platform="mac" data-asset="moosik-arm64.dmg" href="https://github.com/NamanKatewa/moosik/releases/latest">Apple Silicon (.dmg)</a>
+            <a class="dl-pill" data-platform="mac" data-asset="moosik-x64.dmg" href="https://github.com/NamanKatewa/moosik/releases/latest">Intel Mac (.dmg)</a>
+            <a class="dl-pill" data-platform="win" data-asset="moosik-Setup.exe" href="https://github.com/NamanKatewa/moosik/releases/latest">Windows Installer (.exe)</a>
+            <a class="dl-pill" data-platform="linux" data-asset=".AppImage" href="https://github.com/NamanKatewa/moosik/releases/latest">AppImage (.AppImage)</a>
+            <a class="dl-pill" data-platform="linux" data-asset=".deb" href="https://github.com/NamanKatewa/moosik/releases/latest">Debian / Ubuntu (.deb)</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p>moosik &middot; <a href="https://github.com/NamanKatewa/moosik" target="_blank" rel="noreferrer">Open source</a> desktop music player</p>
+    </footer>
+
+    <script src="app.js?v=8"></script>
+  </body>
+</html>

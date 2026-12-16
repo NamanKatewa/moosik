@@ -15,11 +15,7 @@
 </div>
 
 <div align="center">
-  <img src="docs/media/hero.webp" alt="moosik now playing" width="100%" />
-</div>
-
-<div align="center">
-  <img src="docs/media/home.webp" alt="moosik home" width="100%" />
+  <img src="site/media/hero.mp4" alt="moosik now playing" width="100%" />
 </div>
 
 ---
