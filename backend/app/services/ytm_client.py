@@ -540,9 +540,52 @@ class YTMService:
         cls._verify_client_account(client)
         return True
 
+    @staticmethod
+    def _normalize_browser_headers_raw(headers_raw: str) -> str:
+        text = (headers_raw or "").strip()
+        if not text:
+            return text
+
+        # Handle Chrome/Edge "Copy as fetch"
+        if text.startswith("fetch(") or '"headers":' in text:
+            import re
+            match = re.search(r'"headers"\s*:\s*(\{[\s\S]*?\})', text)
+            if match:
+                try:
+                    hdrs = json.loads(match.group(1))
+                    if isinstance(hdrs, dict):
+                        return "\n".join(
+                            f"{k}: {v}"
+                            for k, v in hdrs.items()
+                            if not str(k).startswith(":") and v is not None
+                        )
+                except Exception:
+                    pass
+
+        # Handle "Copy as cURL"
+        if text.lstrip().startswith("curl "):
+            import re
+            pairs = re.findall(r"(?:-H|--header)\s+['\"]([^'\"]+)['\"]", text)
+            if pairs:
+                lines = [p.strip() for p in pairs if not p.strip().startswith(":")]
+                if lines:
+                    return "\n".join(lines)
+
+        # Standard raw headers: strip HTTP/2 pseudo-headers (:authority, :method, :path, :scheme)
+        cleaned = []
+        for line in text.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith(":"):
+                continue
+            if ":" not in stripped:
+                continue
+            cleaned.append(stripped)
+        return "\n".join(cleaned) if cleaned else text
+
     @classmethod
     def setup_browser(cls, headers_raw: str) -> bool:
-        headers_json = setup_browser(filepath=None, headers_raw=headers_raw)
+        normalized = cls._normalize_browser_headers_raw(headers_raw)
+        headers_json = setup_browser(filepath=None, headers_raw=normalized)
         parsed = json.loads(headers_json)
         try:
             test_client = YTMusic(parsed)
