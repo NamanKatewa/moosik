@@ -1557,4 +1557,30 @@ export async function getTrackStory(
   return fetchJson<TrackStoryResponse>(`/api/player/track-story?${qs.toString()}`);
 }
 
+export interface MomentMixtapeResponse {
+  title: string;
+  subtitle: string;
+  nudge: string;
+  total_duration_text: string;
+  side_a_duration_text: string;
+  side_b_duration_text: string;
+  side_a: PlayerTrackItem[];
+  side_b: PlayerTrackItem[];
+  tracks: PlayerTrackItem[];
+}
+
+export async function buildMomentMixtape(body: {
+  seed_track: string;
+  seed_artist: string;
+  seed_video_id?: string;
+  nudge?: "balanced" | "softer" | "familiar" | "new";
+  bridge_target?: { title: string; artist: string };
+  tz?: string;
+}): Promise<MomentMixtapeResponse> {
+  return fetchJson<MomentMixtapeResponse>("/api/playground/mixtape", {
+    method: "POST",
+    body: JSON.stringify({ ...body, tz: body.tz || getLocalTimezone() }),
+  });
+}
+
 
