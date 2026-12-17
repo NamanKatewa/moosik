@@ -13,6 +13,7 @@ import {
 interface SwissPosterLyricsProps {
   track: PlayerTrackItem;
   lyrics: PlayerLyricsResponse | null;
+  loading?: boolean;
   artworkUrl?: string;
   videoElement?: HTMLVideoElement | null;
   getRoomCanvas?: () => HTMLCanvasElement | null;
@@ -84,6 +85,7 @@ function sampleFallbackFromArtwork(
 export default function SwissPosterLyrics({
   track,
   lyrics,
+  loading = false,
   artworkUrl,
   videoElement = null,
   getRoomCanvas,
@@ -122,9 +124,13 @@ export default function SwissPosterLyrics({
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
 
+  const lyricsForTrack =
+    !loading && lyrics && (!lyrics.video_id || lyrics.video_id === track.video_id) ? lyrics : null;
+
   const lines = useMemo(() => {
-    if (lyrics?.synced_lines?.length) {
-      return lyrics.synced_lines
+    if (!lyricsForTrack) return [];
+    if (lyricsForTrack.synced_lines?.length) {
+      return lyricsForTrack.synced_lines
         .map((l) => ({
           startMs: l.start_ms ?? 0,
           text: (l.text || "").trim(),
@@ -133,8 +139,8 @@ export default function SwissPosterLyrics({
         }))
         .filter((l) => l.text && !l.isInstrumental);
     }
-    if (lyrics?.lyrics) {
-      return lyrics.lyrics
+    if (lyricsForTrack.lyrics) {
+      return lyricsForTrack.lyrics
         .split("\n")
         .map((s) => s.trim())
         .filter(Boolean)
@@ -146,7 +152,7 @@ export default function SwissPosterLyrics({
         }));
     }
     return [];
-  }, [lyrics]);
+  }, [lyricsForTrack]);
 
   // Reset stamps when track changes
   useEffect(() => {
@@ -313,7 +319,7 @@ export default function SwissPosterLyrics({
     return () => cancelAnimationFrame(raf);
   }, [active, tabVisible, audioElement, videoElement, getRoomCanvas, lines, lyrics?.synced_lines?.length, getPlaybackTimeSec, track.video_id]);
 
-  if (stamps.length === 0) return null;
+  if (loading || !lyricsForTrack || stamps.length === 0) return null;
 
   const [c1, c2] = colors;
   const cssPrimary = `rgb(${c1.r}, ${c1.g}, ${c1.b})`;

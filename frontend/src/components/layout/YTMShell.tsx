@@ -30,7 +30,6 @@ import type { DesktopUpdateInfo } from "@/types/electron";
 import LyricsSyncSetupModal from "@/components/layout/LyricsSyncSetupModal";
 import KawarpBackdrop from "@/components/player/KawarpBackdrop";
 import DimRoomOverlay from "@/components/player/DimRoomOverlay";
-import OscilloscopeCanvas from "@/components/player/OscilloscopeCanvas";
 import { getArtworkSrc, getBrowsePlaylist, PlayerTrackItem } from "@/lib/api";
 import { useRoomMood } from "@/lib/roomMood";
 
@@ -46,7 +45,6 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
     isPlaying,
     audioElement,
     visualizerVideoElement,
-    getPlaybackTimeSec,
     resolvingQuery,
     nowPlayingOpen,
     setNowPlayingOpen,
@@ -77,7 +75,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   const [roomMood] = useRoomMood();
   const hasRestoredSession = sessionHydrated;
   const fullVisualizer = hasRestoredSession && nowPlayingOpen && Boolean(currentTrack);
-  const hasVisualizerBackdrop = Boolean(currentTrack?.artwork_url || (roomMood === "crt" && currentTrack)) || fullVisualizer;
+  const hasVisualizerBackdrop = Boolean(currentTrack?.artwork_url) || fullVisualizer;
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
@@ -224,26 +222,20 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="relative isolate h-dvh overflow-hidden bg-[#030303] text-[#F1F1F1]">
-      {currentTrack && (currentTrack.artwork_url || roomMood === "crt") && (
+      {currentTrack?.artwork_url && (
         <div className="pointer-events-none fixed inset-0 z-[-1] overflow-hidden" aria-hidden="true">
-          {(roomMood === "room" || roomMood === "amber") && currentTrack.artwork_url && (
-            <KawarpBackdrop
-              artworkUrl={getArtworkSrc(currentTrack.artwork_url, { size: 128 })}
-              audioElement={audioElement}
-              videoElement={visualizerVideoElement}
-              backdropContainerRef={bgRoomBackdropRef}
-              active={!nowPlayingOpen}
-              isPlaying={isPlaying}
-              opacity={roomMood === "amber" ? 0.22 : 0.5}
-            />
-          )}
+          <KawarpBackdrop
+            artworkUrl={getArtworkSrc(currentTrack.artwork_url, { size: 128 })}
+            audioElement={audioElement}
+            videoElement={visualizerVideoElement}
+            backdropContainerRef={bgRoomBackdropRef}
+            active={!nowPlayingOpen}
+            isPlaying={isPlaying}
+            opacity={roomMood === "amber" ? 0.22 : 0.5}
+          />
           {roomMood === "amber" && (
             <DimRoomOverlay
-              artworkUrl={
-                currentTrack.artwork_url
-                  ? getArtworkSrc(currentTrack.artwork_url, { size: 128 })
-                  : undefined
-              }
+              artworkUrl={getArtworkSrc(currentTrack.artwork_url, { size: 128 })}
               videoElement={visualizerVideoElement}
               getRoomCanvas={getBgRoomCanvas}
               audioElement={audioElement}
@@ -251,25 +243,6 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
               active={!nowPlayingOpen}
               leftOffsetPx={bgLeftOffsetPx}
             />
-          )}
-          {roomMood === "crt" && (
-            <>
-              <OscilloscopeCanvas
-                videoId={currentTrack.video_id}
-                artworkUrl={
-                  currentTrack.artwork_url
-                    ? getArtworkSrc(currentTrack.artwork_url, { size: 128 })
-                    : undefined
-                }
-                videoElement={visualizerVideoElement}
-                audioElement={audioElement}
-                isPlaying={isPlaying}
-                active={!nowPlayingOpen}
-                leftOffsetPx={bgLeftOffsetPx}
-                getPlaybackTimeSec={getPlaybackTimeSec}
-              />
-              <div className="pointer-events-none fixed inset-0 z-0 bg-[#030303]/35" />
-            </>
           )}
         </div>
       )}

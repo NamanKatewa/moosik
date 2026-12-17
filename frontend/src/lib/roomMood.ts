@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-export type RoomMood = "room" | "crt" | "amber";
+export type RoomMood = "room" | "amber";
 
 const STORAGE_KEY = "moosik_room_mood";
 const SYNC_EVENT = "moosik:room-mood";
@@ -11,7 +11,7 @@ function readSavedRoomMood(): RoomMood {
   if (typeof window === "undefined") return "room";
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === "room" || saved === "crt" || saved === "amber") return saved;
+    if (saved === "room" || saved === "amber") return saved;
   } catch {}
   return "room";
 }
@@ -23,12 +23,12 @@ export function useRoomMood(): [RoomMood, (next: RoomMood) => void] {
     if (typeof window === "undefined") return;
     const onSync = (e: Event) => {
       const next = (e as CustomEvent).detail;
-      if (next === "room" || next === "crt" || next === "amber") {
+      if (next === "room" || next === "amber") {
         setRoomMoodState(next);
       }
     };
     const onStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY && (e.newValue === "room" || e.newValue === "crt" || e.newValue === "amber")) {
+      if (e.key === STORAGE_KEY && (e.newValue === "room" || e.newValue === "amber")) {
         setRoomMoodState(e.newValue);
       }
     };

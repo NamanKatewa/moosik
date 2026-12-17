@@ -9,7 +9,6 @@ import BetterLyricsView from "./BetterLyricsView";
 import CustomVideoPlayer from "./CustomVideoPlayer";
 import DimRoomOverlay from "./DimRoomOverlay";
 import KawarpBackdrop from "./KawarpBackdrop";
-import OscilloscopeCanvas from "./OscilloscopeCanvas";
 import { usePlayer } from "./PlayerContext";
 import SwissPosterLyrics from "./SwissPosterLyrics";
 import TrackArtwork from "./TrackArtwork";
@@ -379,21 +378,12 @@ export default function NowPlayingSheet() {
           active={sheetOpen}
         />
       )}
-      {roomMood === "crt" && (
-        <OscilloscopeCanvas
-          videoId={currentTrack?.video_id}
-          artworkUrl={ambientArtwork}
-          videoElement={backdropVideoElement}
-          audioElement={showEmbedFallback ? null : audioElement}
-          isPlaying={isPlaying}
-          active={sheetOpen}
-          getPlaybackTimeSec={getPlaybackTimeSec}
-        />
-      )}
       {lyricsViewStyle === "poster" && currentTrack && (
         <SwissPosterLyrics
+          key={currentTrack.video_id}
           track={currentTrack}
           lyrics={lyrics}
+          loading={loadingLyrics}
           artworkUrl={ambientArtwork}
           videoElement={backdropVideoElement}
           getRoomCanvas={getRoomCanvas}
@@ -535,7 +525,6 @@ export default function NowPlayingSheet() {
             {(
               [
                 { id: "room", label: "Room" },
-                { id: "crt", label: "Scope" },
                 { id: "amber", label: "Dim" },
               ] as const
             ).map((m) => (
