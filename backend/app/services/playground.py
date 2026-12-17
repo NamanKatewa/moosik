@@ -1963,6 +1963,46 @@ def build_moment_mixtape(
                 if len(candidates) < 8:
                     candidates.extend(watch_tracks)
 
+        # Final local-history fallback: even if the YTM graph yielded nothing,
+        # a mixtape must always contain real, playable tracks.
+        if len(candidates) < 3:
+            try:
+                meta_map = _get_track_meta_map(db)
+                fav_rows = (
+                    db.query(
+                        Stream.track_clean,
+                        Stream.artist_clean,
+                        func.count(Stream.id).label("cnt"),
+                        func.max(Stream.video_id).label("vid"),
+                    )
+                    .filter(
+                        Stream.is_qualified_play == True,
+                        Stream.track_clean != "",
+                        Stream.artist_clean != "",
+                    )
+                    .group_by(func.lower(Stream.track_clean), func.lower(Stream.artist_clean))
+                    .order_by(desc("cnt"))
+                    .limit(24)
+                    .all()
+                )
+                random.shuffle(fav_rows)
+                seed_key = (_clean_for_match(seed_track), _clean_for_match(seed_artist))
+                for t, a, _, vid in fav_rows:
+                    if (_clean_for_match(t), _clean_for_match(a)) == seed_key:
+                        continue
+                    meta = meta_map.get(make_track_meta_key(a, t))
+                    candidates.append({
+                        "title": t,
+                        "artist": a,
+                        "video_id": vid or (meta.ytm_video_id if meta else None),
+                        "duration_seconds": None,
+                        "artwork_url": meta.artwork_url if meta else None,
+                    })
+                    if len(candidates) >= 9:
+                        break
+            except Exception as e:
+                logger.debug(f"Mixtape local-history fallback failed: {e}")
+
     # Deduplicate and resolve
     seen = set()
     deduped = []

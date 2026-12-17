@@ -10,10 +10,22 @@ interface CompactWanderCardProps {
   onQueue: (t: PlayerTrackItem) => void;
 }
 
+const COMPACT_WANDER_CACHE_MAX = 32;
 const compactWanderCache = new Map<
   string,
   { step: RabbitHoleStep | null; slider: number; seenKeys: string[] }
 >();
+
+function setCompactWanderCache(
+  key: string,
+  value: { step: RabbitHoleStep; slider: number; seenKeys: string[] }
+): void {
+  compactWanderCache.set(key, value);
+  if (compactWanderCache.size > COMPACT_WANDER_CACHE_MAX) {
+    const oldest = compactWanderCache.keys().next().value;
+    if (oldest !== undefined) compactWanderCache.delete(oldest);
+  }
+}
 
 function usableStep(step: RabbitHoleStep | null): step is RabbitHoleStep {
   return Boolean(step?.track?.video_id && step.track.title && step.track.artist);
@@ -105,7 +117,7 @@ export default function CompactWanderCard({ track, onPlay, onQueue }: CompactWan
         const key = `${picked.track.artist.toLowerCase()}::${picked.track.title.toLowerCase()}`;
         const nextSeen = [...currentSeen.slice(-14), key];
         setSeenKeys(nextSeen);
-        compactWanderCache.set(track.video_id, {
+        setCompactWanderCache(track.video_id, {
           step: picked,
           slider: val,
           seenKeys: nextSeen,

@@ -1096,6 +1096,7 @@ interface TimedEntry<T> {
 }
 
 const _inflightGets = new Map<string, Promise<unknown>>();
+const _inflightPosts = new Map<string, Promise<unknown>>();
 
 function lruGet<T>(map: Map<string, TimedEntry<T>>, key: string, ttlMs: number): T | null {
   const entry = map.get(key);
@@ -1147,6 +1148,31 @@ async function cachedGet<T>(
   return req;
 }
 
+/** POST counterpart to cachedGet: caches by request key and dedupes in-flight calls. */
+async function cachedPost<T>(
+  cache: Map<string, TimedEntry<T>>,
+  cacheKey: string,
+  ttlMs: number,
+  maxSize: number,
+  fetcher: () => Promise<T>
+): Promise<T> {
+  const hit = lruGet(cache, cacheKey, ttlMs);
+  if (hit !== null) return hit;
+  const inflight = _inflightPosts.get(cacheKey) as Promise<T> | undefined;
+  if (inflight) return inflight;
+
+  const req = fetcher()
+    .then((data) => {
+      lruSet(cache, cacheKey, data, maxSize);
+      return data;
+    })
+    .finally(() => {
+      _inflightPosts.delete(cacheKey);
+    });
+  _inflightPosts.set(cacheKey, req);
+  return req;
+}
+
 let _homePromise: Promise<PlayerHomeResponse> | null = null;
 let _homeCache: { ts: number; data: PlayerHomeResponse } | null = null;
 const HOME_CLIENT_CACHE_MS = 60_000;
@@ -1161,6 +1187,8 @@ const _likedSongsCache = new Map<string, TimedEntry<PlayerTrackItem[]>>();
 const _lyricsCache = new Map<string, TimedEntry<PlayerLyricsResponse>>();
 const _animatedArtworkCache = new Map<string, TimedEntry<PlayerAnimatedArtworkResponse>>();
 const _musicVideoCache = new Map<string, TimedEntry<PlayerMusicVideoResponse>>();
+const _rabbitHoleCache = new Map<string, TimedEntry<RabbitHoleResponse>>();
+const _momentMixtapeCache = new Map<string, TimedEntry<MomentMixtapeResponse>>();
 
 export function invalidatePlayerHomeCache(): void {
   _homeCache = null;
@@ -1577,11 +1605,14 @@ export async function stepRabbitHole(body: {
   closer_weirder?: number;
   exclude_keys?: string[];
 }): Promise<RabbitHoleResponse> {
-  return fetchJson<RabbitHoleResponse>("/api/playground/rabbit-hole/step", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const key = `rabbit:${JSON.stringify(body)}`;
+  return cachedPost(_rabbitHoleCache, key, 5 * 60 * 1000, 64, () =>
+    fetchJson<RabbitHoleResponse>("/api/playground/rabbit-hole/step", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
+  );
 }
 
 export interface MomentMixtapeResponse {
@@ -1603,11 +1634,19 @@ export async function buildMomentMixtape(body: {
   nudge?: "balanced" | "softer" | "familiar" | "new";
   bridge_target?: { title: string; artist: string };
   tz?: string;
-}): Promise<MomentMixtapeResponse> {
-  return fetchJson<MomentMixtapeResponse>("/api/playground/mixtape", {
-    method: "POST",
-    body: JSON.stringify({ ...body, tz: body.tz || getLocalTimezone() }),
-  });
+}, forceRefresh: boolean = false): Promise<MomentMixtapeResponse> {
+  const fullBody = { ...body, tz: body.tz || getLocalTimezone() };
+  const key = `mixtape:${JSON.stringify(fullBody)}`;
+  if (forceRefresh) {
+    _momentMixtapeCache.delete(key);
+  }
+  return cachedPost(_momentMixtapeCache, key, 10 * 60 * 1000, 32, () =>
+    fetchJson<MomentMixtapeResponse>("/api/playground/mixtape", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(fullBody),
+    })
+  );
 }
 
 

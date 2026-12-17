@@ -59,7 +59,16 @@ function drawRoundedRect(
 }
 
 const MIXTAPE_CACHE_TTL_MS = 10 * 60 * 1000;
+const MIXTAPE_CACHE_MAX = 24;
 const mixtapeCache = new Map<string, { data: MomentMixtapeResponse; ts: number }>();
+
+function setMixtapeCache(key: string, data: MomentMixtapeResponse): void {
+  mixtapeCache.set(key, { data, ts: Date.now() });
+  if (mixtapeCache.size > MIXTAPE_CACHE_MAX) {
+    const oldest = mixtapeCache.keys().next().value;
+    if (oldest !== undefined) mixtapeCache.delete(oldest);
+  }
+}
 
 function loadCorsImage(url: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
@@ -85,6 +94,7 @@ export default function MixtapeJCardModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [savedError, setSavedError] = useState<string | null>(null);
   const [activeNudge, setActiveNudge] = useState<"balanced" | "softer" | "familiar" | "new">("balanced");
   const autoTriggeredRef = useRef(false);
 
@@ -99,6 +109,7 @@ export default function MixtapeJCardModal({
       setActiveNudge(nudge);
       setErrorMsg(null);
       setSavedMsg(null);
+      setSavedError(null);
 
       const key = cacheKeyFor(nudge);
       const cached = !forceRefresh ? mixtapeCache.get(key) : undefined;
@@ -115,12 +126,12 @@ export default function MixtapeJCardModal({
           seed_artist: seedTrack.artist,
           seed_video_id: seedTrack.video_id || undefined,
           nudge,
-        });
-        mixtapeCache.set(key, { data: res, ts: Date.now() });
+        }, forceRefresh);
+        setMixtapeCache(key, res);
         setMixtape(res);
         setTitleDraft(res.title);
-      } catch (e: unknown) {
-        setErrorMsg(e instanceof Error ? e.message : "Could not build mixtape");
+      } catch {
+        setErrorMsg("Couldn't put this mix together right now. Give it another shot.");
       } finally {
         setLoading(false);
       }
@@ -153,13 +164,14 @@ export default function MixtapeJCardModal({
     const nextTracks = mixtape.tracks.filter((_, idx) => idx !== indexInFullList);
     const updated = { ...mixtape, tracks: nextTracks };
     setMixtape(updated);
-    mixtapeCache.set(cacheKeyFor(activeNudge), { data: updated, ts: Date.now() });
+    setMixtapeCache(cacheKeyFor(activeNudge), updated);
   };
 
   const handleSaveToLibrary = async () => {
     if (!mixtape?.tracks?.length || saving) return;
     setSaving(true);
     setSavedMsg(null);
+    setSavedError(null);
     try {
       const videoIds = mixtape.tracks.map((t) => t.video_id).filter(Boolean);
       const res = await createYtmPlaylist(
@@ -170,8 +182,8 @@ export default function MixtapeJCardModal({
       );
       setSavedMsg(res.message || "Saved to library");
       void refreshSidebarLibrary();
-    } catch (e: unknown) {
-      setSavedMsg(e instanceof Error ? e.message : "Could not save playlist");
+    } catch {
+      setSavedError("Couldn't save this mix to your library right now.");
     } finally {
       setSaving(false);
     }
@@ -389,15 +401,16 @@ export default function MixtapeJCardModal({
           </div>
 
           {errorMsg && !loading && (
-            <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-4 flex items-center justify-between gap-3">
-              <p className="text-xs text-red-200">{errorMsg}</p>
+            <div className="flex flex-col items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.04] px-5 py-8 text-center">
+              <Disc3 className="h-6 w-6 text-white/30" />
+              <p className="text-sm text-white/70">{errorMsg}</p>
               <button
                 type="button"
                 onClick={() => void generateWithNudge(activeNudge)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/20 px-3 py-1.5 text-xs font-medium text-white shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 hover:bg-white/20 px-4 py-2 text-xs font-medium text-white/90 transition-colors"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                Retry
+                Try again
               </button>
             </div>
           )}
@@ -537,7 +550,9 @@ export default function MixtapeJCardModal({
                   Save to playlist
                 </button>
               </div>
-              {savedMsg && <p className="text-xs text-emerald-400">{savedMsg}</p>}
+              {(savedMsg || savedError) && (
+                <p className="text-xs text-white/60">{savedMsg || savedError}</p>
+              )}
             </>
           )}
         </div>
