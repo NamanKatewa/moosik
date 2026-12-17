@@ -19,6 +19,7 @@ import {
   Plus,
   Search,
   Settings,
+  Sparkles,
   Square,
   X,
 } from "lucide-react";
@@ -178,6 +179,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   const navItems = [
     { label: "Home", href: "/", icon: Home },
     { label: "Explore", href: "/explore", icon: Compass },
+    { label: "Wander", href: "/wander", icon: Sparkles },
     { label: "Library", href: "/library", icon: Bookmark },
   ];
 
@@ -219,6 +221,10 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
       body.style.overflow = prevBodyOverflow;
     };
   }, [fullVisualizer]);
+
+  if (pathname === "/mini") {
+    return <>{children}</>;
+  }
 
   return (
     <div className="relative isolate h-dvh overflow-hidden bg-[#030303] text-[#F1F1F1]">

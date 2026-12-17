@@ -19,6 +19,8 @@ def generate_vibe_tracklist(req: StudioGenerateRequest):
             prompt=req.prompt,
             track_count=req.track_count,
             include_ytm_search=req.include_ytm_search,
+            use_history=req.use_history,
+            adventurousness=req.adventurousness,
         )
     except Exception as e:
         logger.error(f"Studio generation failed: {e}")

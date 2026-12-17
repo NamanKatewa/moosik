@@ -397,11 +397,21 @@ export async function removeTracksFromPlaylist(
 
 // --- AI Studio Endpoints ---
 
-export async function generateStudioTracks(prompt: string, track_count: number = 25): Promise<StudioGenerateResponse> {
+export async function generateStudioTracks(
+  prompt: string,
+  track_count: number = 25,
+  options?: { use_history?: boolean; adventurousness?: number }
+): Promise<StudioGenerateResponse> {
   return fetchJson<StudioGenerateResponse>("/api/studio/generate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ prompt, track_count, include_ytm_search: true }),
+    body: JSON.stringify({
+      prompt,
+      track_count,
+      include_ytm_search: true,
+      use_history: options?.use_history ?? true,
+      adventurousness: options?.adventurousness ?? 50,
+    }),
   });
 }
 
@@ -1627,6 +1637,21 @@ export interface MomentMixtapeResponse {
   tracks: PlayerTrackItem[];
 }
 
+export interface DeepCutResponse {
+  found: boolean;
+  queue: PlayerTrackItem[];
+  deep_cut: PlayerTrackItem | null;
+  reason: string;
+}
+
+export async function findDeepCut(tracks: PlayerTrackItem[]): Promise<DeepCutResponse> {
+  return fetchJson<DeepCutResponse>("/api/playground/deep-cut", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tracks }),
+  });
+}
+
 export async function buildMomentMixtape(body: {
   seed_track: string;
   seed_artist: string;
@@ -1647,6 +1672,286 @@ export async function buildMomentMixtape(body: {
       body: JSON.stringify(fullBody),
     })
   );
+}
+
+// --- Wander / Playground Endpoints ---
+
+export interface ListeningWeatherResponse {
+  empty: boolean;
+  scope: "month" | "day" | string;
+  target: string | null;
+  condition: string;
+  title: string;
+  summary: string;
+  top_genre: string | null;
+  metrics: {
+    repeat_pct: number;
+    late_night_pct: number;
+    variety_pct: number;
+    skip_pct: number;
+    hours: number;
+    plays: number;
+    unique_artists: number;
+    unique_tracks: number;
+  };
+  palette: {
+    sky_top: string;
+    sky_bottom: string;
+    glow: string;
+    particle: string;
+  };
+  featured_tracks: Array<{
+    title: string;
+    artist: string;
+    plays: number;
+    video_id: string | null;
+    artwork_url: string | null;
+  }>;
+  featured_artists: Array<{
+    artist: string;
+    plays: number;
+    genres: string[];
+  }>;
+  available_months: Array<{ ym: string; plays: number }>;
+  notable_days: Array<{ date: string; plays: number }>;
+}
+
+export async function getListeningWeather(
+  scope: "month" | "day" = "month",
+  target?: string,
+  tz: string = getLocalTimezone()
+): Promise<ListeningWeatherResponse> {
+  const qs = new URLSearchParams({ scope, tz });
+  if (target) qs.set("target", target);
+  return fetchJson<ListeningWeatherResponse>(`/api/playground/weather?${qs.toString()}`);
+}
+
+export interface ConstellationNode {
+  id: string;
+  artist: string;
+  plays: number;
+  hours: number;
+  primary_genre: string;
+  genres: string[];
+  hue: number;
+  top_track: string | null;
+  video_id: string | null;
+  artwork_url: string | null;
+  x: number;
+  y: number;
+}
+
+export interface ConstellationEdge {
+  source: string;
+  target: string;
+  weight: number;
+  reason: string;
+}
+
+export interface ConstellationResponse {
+  nodes: ConstellationNode[];
+  edges: ConstellationEdge[];
+  genres: Array<{ genre: string; hue: number }>;
+}
+
+export async function getConstellation(limit: number = 34): Promise<ConstellationResponse> {
+  return fetchJson<ConstellationResponse>(`/api/playground/constellation?limit=${limit}`);
+}
+
+export interface HistoryPlaygroundResponse {
+  empty: boolean;
+  split_brain: Array<{
+    window: string;
+    label: string;
+    span: string;
+    plays: number;
+    share_pct: number;
+    top_genre: string | null;
+    signature_artists: Array<{
+      artist: string;
+      plays: number;
+      lift: number;
+      genres: string[];
+    }>;
+  }>;
+  obsessions: Array<{
+    artist: string;
+    total_plays: number;
+    active_months: number;
+    peak_month: string;
+    peak_plays: number;
+    burstiness: number;
+    archetype: string;
+    gateway: { track: string; first_played_at: string } | null;
+    timeline: Array<{ ym: string; plays: number }>;
+  }>;
+  loyalty: {
+    never_skip: Array<{
+      track: string;
+      artist: string;
+      total_attempts: number;
+      qualified_plays: number;
+      skip_count: number;
+      rate_pct: number;
+      artwork_url: string | null;
+      video_id: string | null;
+    }>;
+    false_starts: Array<{
+      track: string;
+      artist: string;
+      total_attempts: number;
+      qualified_plays: number;
+      skip_count: number;
+      rate_pct: number;
+      artwork_url: string | null;
+      video_id: string | null;
+    }>;
+  };
+  calendar: {
+    year: number;
+    available_years: number[];
+    days: Array<{
+      date: string;
+      plays: number;
+      hours: number;
+      primary_genre: string | null;
+      hue: number;
+    }>;
+  };
+  forgotten_gems: Array<{
+    track: string;
+    artist: string;
+    plays: number;
+    last_played_at: string;
+    video_id: string | null;
+    artwork_url: string | null;
+  }>;
+  blind_spots: Array<{
+    bucket: string;
+    genre: string;
+    decade: number | null;
+    seed_query: string;
+    blurb?: string;
+    reason?: string;
+  }>;
+}
+
+export async function getHistoryPlayground(
+  year?: number,
+  tz: string = getLocalTimezone()
+): Promise<HistoryPlaygroundResponse> {
+  const qs = new URLSearchParams({ tz });
+  if (year !== undefined) qs.set("year", String(year));
+  return fetchJson<HistoryPlaygroundResponse>(`/api/playground/history?${qs.toString()}`);
+}
+
+export interface ReliveDayResponse {
+  date: string | null;
+  quick_jumps: Array<{ date: string; plays: number; label: string }>;
+  streams: Array<{
+    track: string;
+    artist: string;
+    album: string | null;
+    platform: string;
+    duration_seconds: number;
+    is_qualified_play: boolean;
+    local_time: string;
+    local_dt: string;
+    video_id: string | null;
+    artwork_url: string | null;
+  }>;
+  summary: {
+    total_streams: number;
+    qualified_plays: number;
+    hours: number;
+    spotify_count: number;
+    youtube_count: number;
+  };
+}
+
+export async function getReliveDay(
+  date?: string,
+  tz: string = getLocalTimezone()
+): Promise<ReliveDayResponse> {
+  const qs = new URLSearchParams({ tz });
+  if (date) qs.set("date", date);
+  return fetchJson<ReliveDayResponse>(`/api/playground/relive?${qs.toString()}`);
+}
+
+export interface EraClashResponse {
+  slice_a: string;
+  slice_b: string;
+  items: Array<{
+    side: "A" | "B" | string;
+    label: string;
+    track: PlayerTrackItem;
+  }>;
+  tracks: PlayerTrackItem[];
+}
+
+export async function createEraClash(
+  slice_a: { kind: string; value: string },
+  slice_b: { kind: string; value: string },
+  limit_per_side: number = 6
+): Promise<EraClashResponse> {
+  return fetchJson<EraClashResponse>("/api/playground/era-clash", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ slice_a, slice_b, limit_per_side }),
+  });
+}
+
+export interface VaultTriviaRound {
+  id: string;
+  kind: "intro_clip" | "hours_duel" | "first_year" | "lyric_guess" | string;
+  prompt: string;
+  preview_url?: string | null;
+  artwork_url?: string | null;
+  options: string[];
+  answer: string;
+  fact: string;
+}
+
+export interface VaultTriviaResponse {
+  rounds: VaultTriviaRound[];
+}
+
+export async function getVaultTrivia(count: number = 6): Promise<VaultTriviaResponse> {
+  return fetchJson<VaultTriviaResponse>(`/api/playground/trivia?count=${count}`);
+}
+
+export interface BlindFlightResponse {
+  items: Array<{
+    sleeve_label: string;
+    clue: string;
+    track: PlayerTrackItem;
+  }>;
+}
+
+export async function getBlindFlight(count: number = 6): Promise<BlindFlightResponse> {
+  return fetchJson<BlindFlightResponse>(`/api/playground/blind-flight?count=${count}`);
+}
+
+export interface ArtistCreditsResponse {
+  artist: string;
+  mbid: string | null;
+  country: string | null;
+  type: string | null;
+  disambiguation: string | null;
+  tags: string[];
+  relations: Array<{
+    name: string;
+    relation: string;
+    direction?: string;
+    mbid?: string | null;
+    attributes?: string[];
+    sample_track: PlayerTrackItem | null;
+  }>;
+}
+
+export async function getArtistCredits(artist: string): Promise<ArtistCreditsResponse> {
+  const qs = new URLSearchParams({ artist });
+  return fetchJson<ArtistCreditsResponse>(`/api/playground/credits?${qs.toString()}`);
 }
 
 
