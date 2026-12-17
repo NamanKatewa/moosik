@@ -9,6 +9,11 @@ declare global {
       isPackaged: boolean;
       openDataFolder: () => Promise<void>;
       connectYtm: () => Promise<{ success: boolean; message?: string }>;
+      toggleMiniWidget?: () => Promise<boolean>;
+      sendMiniWidgetMessage?: (message: unknown) => void;
+      onMiniWidgetMessage?: (callback: (message: any) => void) => () => void;
+      requestMiniWidgetSnapshot?: () => void;
+      onMiniWidgetClosed?: (callback: () => void) => () => void;
       getMinimizeToTray: () => Promise<boolean>;
       setMinimizeToTray: (enabled: boolean) => Promise<boolean>;
       getPlayerState: () => Promise<unknown>;

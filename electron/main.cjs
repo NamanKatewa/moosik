@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, Tray, Menu, nativeImage, session, dialog } = require("electron");
+const { app, BrowserWindow, shell, Tray, Menu, nativeImage, session, dialog, screen } = require("electron");
 const { autoUpdater } = require("electron-updater");
 const { spawn, spawnSync } = require("node:child_process");
 const { createServer } = require("node:net");
@@ -13,6 +13,80 @@ const FRONTEND_BASE_PORT = 17990;
 let backendProcess;
 let frontendProcess;
 let mainWindow;
+let miniWindow = null;
+let miniBoundsSaveTimer = null;
+let mainHiddenForMini = false;
+
+function hideMainForMini() {
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+    mainHiddenForMini = true;
+    mainWindow.hide();
+  }
+}
+
+function restoreMainAfterMini() {
+  // Restore unconditionally on PiP close; the main window may have been
+  // hidden by another native path after the PiP was opened.
+  const shouldRestore = mainHiddenForMini;
+  mainHiddenForMini = false;
+  if (shouldRestore && mainWindow && !mainWindow.isDestroyed()) {
+    setTimeout(() => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.moveTop();
+      mainWindow.focus();
+    }, 120);
+  }
+}
+
+// Use a content-sized square and explicitly disable native frame/shadow sizing
+// surprises on Windows. Persist the actual outer bounds reported by Electron.
+const MINI_SIZE = 360;
+const MINI_WIDTH = MINI_SIZE;
+const MINI_HEIGHT = MINI_SIZE;
+
+function miniBoundsFile() {
+  return path.join(app.getPath("userData"), "mini-widget.json");
+}
+
+function readMiniBounds() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(miniBoundsFile(), "utf8"));
+    if (!Number.isFinite(saved?.x) || !Number.isFinite(saved?.y)) return null;
+    const display = screen.getDisplayMatching({
+      x: saved.x,
+      y: saved.y,
+      width: MINI_WIDTH,
+      height: MINI_HEIGHT,
+    });
+    const area = display?.workArea;
+    if (!area) return { x: saved.x, y: saved.y };
+    return {
+      x: Math.max(area.x, Math.min(saved.x, area.x + area.width - MINI_WIDTH)),
+      y: Math.max(area.y, Math.min(saved.y, area.y + area.height - MINI_HEIGHT)),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeMiniBounds(win) {
+  try {
+    if (!win || win.isDestroyed()) return;
+    const { x, y } = win.getBounds();
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    fs.writeFileSync(miniBoundsFile(), JSON.stringify({ x, y }), "utf8");
+  } catch {}
+}
+
+function scheduleMiniBoundsSave(win) {
+  if (miniBoundsSaveTimer) clearTimeout(miniBoundsSaveTimer);
+  miniBoundsSaveTimer = setTimeout(() => {
+    miniBoundsSaveTimer = null;
+    writeMiniBounds(win);
+  }, 400);
+}
 let tray;
 let quitting = false;
 let minimizeToTray = true;
@@ -438,6 +512,94 @@ app.on("activate", () => { if (mainWindow) mainWindow.show(); });
 const { ipcMain } = require("electron");
 ipcMain.handle("moosik:open-data-folder", () => shell.openPath(app.getPath("userData")));
 ipcMain.handle("moosik:connect-ytm", connectYtm);
+function notifyMiniClosed() {
+  try { mainWindow?.webContents.send("moosik:mini-widget-closed"); } catch {}
+}
+
+ipcMain.handle("moosik:toggle-mini-widget", () => {
+  // Reuse a single window so reopening is instant and never races creation/teardown.
+  if (miniWindow && !miniWindow.isDestroyed()) {
+    if (miniWindow.isVisible()) {
+      writeMiniBounds(miniWindow);
+      miniWindow.hide();
+      notifyMiniClosed();
+      restoreMainAfterMini();
+      return false;
+    }
+    hideMainForMini();
+    miniWindow.show();
+    miniWindow.focus();
+    miniWindow.webContents.send("moosik:mini-message", { type: "request-snapshot" });
+    return true;
+  }
+
+  const savedBounds = readMiniBounds();
+  miniWindow = new BrowserWindow({
+    width: MINI_WIDTH,
+    height: MINI_HEIGHT,
+    useContentSize: true,
+    minWidth: MINI_SIZE,
+    maxWidth: MINI_SIZE,
+    minHeight: MINI_SIZE,
+    maxHeight: MINI_SIZE,
+    ...(savedBounds || {}),
+    frame: false,
+    alwaysOnTop: true,
+    resizable: false,
+    skipTaskbar: true,
+    backgroundColor: "#0A0B10",
+    hasShadow: false,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      additionalArguments: [
+        `--moosik-api-port=${apiPort}`,
+        `--moosik-packaged=${app.isPackaged ? "1" : "0"}`,
+      ],
+    },
+  });
+  const win = miniWindow;
+  hideMainForMini();
+  win.setAspectRatio(1);
+  win.loadURL(`http://127.0.0.1:${webPort}/mini`);
+  win.on("move", () => scheduleMiniBoundsSave(win));
+  win.on("resize", () => scheduleMiniBoundsSave(win));
+  win.on("hide", () => writeMiniBounds(win));
+  win.on("show", () => {
+    // Reassert the square after native window restore/display changes.
+    if (!win.isDestroyed()) win.setSize(MINI_SIZE, MINI_SIZE, false);
+  });
+  // The widget's X and the PiP button both hide instead of destroying it.
+  win.on("close", (event) => {
+    event.preventDefault();
+    if (miniBoundsSaveTimer) {
+      clearTimeout(miniBoundsSaveTimer);
+      miniBoundsSaveTimer = null;
+    }
+    writeMiniBounds(win);
+    win.hide();
+    notifyMiniClosed();
+    restoreMainAfterMini();
+  });
+  win.on("closed", () => {
+    miniWindow = null;
+  });
+  return true;
+});
+ipcMain.on("moosik:mini-message", (event, message) => {
+  const senderIsMini = miniWindow && event.sender === miniWindow.webContents;
+  const target = senderIsMini ? mainWindow : miniWindow;
+  if (target && !target.isDestroyed() && message && typeof message === "object") {
+    target.webContents.send("moosik:mini-message", message);
+  }
+});
+ipcMain.on("moosik:mini-request-snapshot", (event) => {
+  if (miniWindow && event.sender === miniWindow.webContents && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("moosik:mini-message", { type: "request-snapshot" });
+  }
+});
 ipcMain.handle("moosik:get-minimize-to-tray", () => minimizeToTray);
 ipcMain.handle("moosik:get-player-state", () => {
   try {

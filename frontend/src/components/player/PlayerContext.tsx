@@ -93,6 +93,23 @@ export interface MixStatusInfo {
   label: string;
 }
 
+/**
+ * Shared channel between the main player and the always-on-top mini widget.
+ * A single instance per renderer keeps messages from looping back to the sender.
+ */
+let miniSyncChannel: BroadcastChannel | null = null;
+function getMiniSyncChannel(): BroadcastChannel | null {
+  if (typeof window === "undefined" || typeof BroadcastChannel === "undefined") return null;
+  if (!miniSyncChannel) {
+    try {
+      miniSyncChannel = new BroadcastChannel("moosik_mini_sync");
+    } catch {
+      return null;
+    }
+  }
+  return miniSyncChannel;
+}
+
 interface PlayerContextValue {
   sessionHydrated: boolean;
   queue: PlayerTrackItem[];
@@ -1880,6 +1897,91 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
     }
   }, [currentTrack, effectiveEngine, isPlaying, playMode]);
+
+  // Publish a compact snapshot so the always-on-top mini widget can mirror playback.
+  useEffect(() => {
+    const snapshot = {
+      track: currentTrack
+        ? {
+            video_id: currentTrack.video_id,
+            title: currentTrack.title,
+            artist: currentTrack.artist,
+            artwork_url: currentTrack.artwork_url ?? null,
+          }
+        : null,
+      isPlaying,
+      dspPreset,
+    };
+    try {
+      localStorage.setItem("moosik_mini_snapshot", JSON.stringify(snapshot));
+    } catch {}
+    try {
+      if (window.moosik?.sendMiniWidgetMessage) window.moosik.sendMiniWidgetMessage({ type: "state", payload: snapshot });
+      else getMiniSyncChannel()?.postMessage({ type: "state", payload: snapshot });
+    } catch {}
+  }, [currentTrack, isPlaying, dspPreset]);
+
+  // Feed the mini widget the same live bands the Kawarp backdrop reads, so its
+  // planet and wings react identically without needing its own audio element.
+  const miniBandsScratchRef = useRef(createAudioBandsScratch());
+  useEffect(() => {
+    if (!isPlaying) return;
+    let rafId = 0;
+    let lastPublish = 0;
+    const step = (now: number) => {
+      if (now - lastPublish >= 32) {
+        lastPublish = now;
+        const bands = sampleAudioBands(audioRef.current, isPlaying, now, miniBandsScratchRef.current);
+        try {
+          const message = {
+            type: "bands",
+            payload: {
+              bass: bands.bass,
+              mid: bands.mid,
+              high: bands.high,
+              energy: bands.energy,
+              beat: bands.beat,
+            },
+          };
+          if (window.moosik?.sendMiniWidgetMessage) window.moosik.sendMiniWidgetMessage(message);
+          else getMiniSyncChannel()?.postMessage(message);
+        } catch {}
+      }
+      rafId = requestAnimationFrame(step);
+    };
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [isPlaying]);
+
+  // Route transport commands from the mini widget into the real player controls.
+  useEffect(() => {
+    const publishSnapshot = () => {
+      const snapshot = {
+        track: currentTrack ? { video_id: currentTrack.video_id, title: currentTrack.title, artist: currentTrack.artist, artwork_url: currentTrack.artwork_url ?? null } : null,
+        isPlaying,
+        dspPreset,
+      };
+      window.moosik?.sendMiniWidgetMessage?.({ type: "state", payload: snapshot });
+    };
+    const unsubscribe = window.moosik?.onMiniWidgetMessage?.((message) => {
+      if (message?.type === "request-snapshot") publishSnapshot();
+      if (message?.type === "cmd") {
+        if (message.cmd === "toggle") togglePlay();
+        else if (message.cmd === "next") nextTrack();
+        else if (message.cmd === "prev") prevTrack();
+      }
+    });
+    const channel = getMiniSyncChannel();
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.type === "cmd") {
+        if (event.data.cmd === "toggle") togglePlay();
+        else if (event.data.cmd === "next") nextTrack();
+        else if (event.data.cmd === "prev") prevTrack();
+      }
+    };
+    channel?.addEventListener("message", onMessage);
+    return () => { unsubscribe?.(); channel?.removeEventListener("message", onMessage); };
+  }, [currentTrack, isPlaying, dspPreset, togglePlay, nextTrack, prevTrack]);
 
   const seek = useCallback(
     (seconds: number) => {

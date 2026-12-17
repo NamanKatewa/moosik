@@ -7,6 +7,19 @@ contextBridge.exposeInMainWorld("moosik", {
   isPackaged: process.argv.includes("--moosik-packaged=1"),
   openDataFolder: () => ipcRenderer.invoke("moosik:open-data-folder"),
   connectYtm: () => ipcRenderer.invoke("moosik:connect-ytm"),
+  toggleMiniWidget: () => ipcRenderer.invoke("moosik:toggle-mini-widget"),
+  sendMiniWidgetMessage: (message) => ipcRenderer.send("moosik:mini-message", message),
+  onMiniWidgetMessage: (callback) => {
+    const handler = (_event, message) => callback(message);
+    ipcRenderer.on("moosik:mini-message", handler);
+    return () => ipcRenderer.removeListener("moosik:mini-message", handler);
+  },
+  requestMiniWidgetSnapshot: () => ipcRenderer.send("moosik:mini-request-snapshot"),
+  onMiniWidgetClosed: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on("moosik:mini-widget-closed", handler);
+    return () => ipcRenderer.removeListener("moosik:mini-widget-closed", handler);
+  },
   getMinimizeToTray: () => ipcRenderer.invoke("moosik:get-minimize-to-tray"),
   setMinimizeToTray: (enabled) => ipcRenderer.invoke("moosik:set-minimize-to-tray", enabled),
   getPlayerState: () => ipcRenderer.invoke("moosik:get-player-state"),
