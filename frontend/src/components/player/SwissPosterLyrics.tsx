@@ -132,14 +132,31 @@ export default function SwissPosterLyrics({
   const lines = useMemo(() => {
     if (!lyricsForTrack) return [];
     if (lyricsForTrack.synced_lines?.length) {
-      return lyricsForTrack.synced_lines
+      const filtered = lyricsForTrack.synced_lines
         .map((l) => ({
           startMs: l.start_ms ?? 0,
+          rawEndMs: l.end_ms ?? null,
           text: (l.text || "").trim(),
           parts: (l.parts || null) as LyricWordPart[] | null,
           isInstrumental: Boolean(l.is_instrumental),
         }))
         .filter((l) => l.text && !l.isInstrumental);
+      return filtered.map((l, i) => {
+        const nextStart = filtered[i + 1]?.startMs ?? null;
+        const endMs =
+          l.rawEndMs && l.rawEndMs > l.startMs
+            ? l.rawEndMs
+            : nextStart && nextStart > l.startMs
+              ? Math.min(nextStart, l.startMs + 6500)
+              : l.startMs + 3500;
+        return {
+          startMs: l.startMs,
+          endMs,
+          text: l.text,
+          parts: l.parts,
+          isInstrumental: l.isInstrumental,
+        };
+      });
     }
     if (lyricsForTrack.lyrics) {
       return lyricsForTrack.lyrics
@@ -148,6 +165,7 @@ export default function SwissPosterLyrics({
         .filter(Boolean)
         .map((text, idx) => ({
           startMs: idx * 3500,
+          endMs: (idx + 1) * 3500,
           text,
           parts: null as LyricWordPart[] | null,
           isInstrumental: false,
@@ -253,29 +271,40 @@ export default function SwissPosterLyrics({
           }
 
           if (idx >= 0) {
-            const parts = lines[idx]?.parts;
+            const lineObj = lines[idx];
+            const parts = lineObj?.parts;
             if (parts && parts.length > 0) {
               let wIdx = -1;
               let wProgress = 0;
               for (let j = 0; j < parts.length; j++) {
                 if (!parts[j].text.trim()) continue;
                 const start = parts[j].start_ms ?? 0;
+                const rawPartEnd = parts[j].end_ms;
                 const nextTimed = parts.slice(j + 1).find((part) => part.text.trim() && Number.isFinite(part.start_ms))?.start_ms;
-                const end = Number.isFinite(nextTimed) ? Number(nextTimed) : start + 420;
+                const end =
+                  Number.isFinite(rawPartEnd) && rawPartEnd > start
+                    ? Number(rawPartEnd)
+                    : Number.isFinite(nextTimed)
+                      ? Number(nextTimed)
+                      : lineObj.endMs;
                 if (ms >= start - 40) {
                   wIdx = j;
                   wProgress = Math.max(0, Math.min(1, (ms - start) / Math.max(120, end - start)));
-                }
-                else break;
+                } else break;
               }
               setWordFill(wProgress);
               if (wIdx !== lastWordIdxRef.current) {
                 lastWordIdxRef.current = wIdx;
                 setActiveWordIndex(wIdx);
               }
-            } else if (lastWordIdxRef.current !== -1) {
-              lastWordIdxRef.current = -1;
-              setActiveWordIndex(-1);
+            } else {
+              if (lastWordIdxRef.current !== -1) {
+                lastWordIdxRef.current = -1;
+                setActiveWordIndex(-1);
+              }
+              const lineDuration = Math.max(300, lineObj.endMs - lineObj.startMs);
+              const lineFill = Math.max(0, Math.min(1, (ms - lineObj.startMs) / lineDuration));
+              setWordFill(lineFill);
             }
           }
         } else {
@@ -402,6 +431,22 @@ export default function SwissPosterLyrics({
                   {p.text}
                 </span>
               ))
+            ) : isCurrent && lyricsForTrack?.synced_lines?.length ? (
+              <span
+                className="poster-word-fill"
+                style={{
+                  color: "transparent",
+                  backgroundImage: `linear-gradient(90deg, ${accentColor} 0%, ${accentColor} ${wordFill * 100}%, #FFFFFF ${wordFill * 100}%, #FFFFFF 100%)`,
+                  backgroundRepeat: "no-repeat",
+                  backgroundSize: "100% 100%",
+                  WebkitBackgroundClip: "text",
+                  backgroundClip: "text",
+                  WebkitTextFillColor: "transparent",
+                  transition: "none",
+                }}
+              >
+                {stamp.text}
+              </span>
             ) : (
               stamp.text
             )}
