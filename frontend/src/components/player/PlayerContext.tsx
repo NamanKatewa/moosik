@@ -35,7 +35,9 @@ import {
   YTMPlaylistSummary,
 } from "@/lib/api";
 import {
+  applyDspPreset,
   createAudioBandsScratch,
+  DspPreset,
   ensureAudioAnalyser,
   getDeckAudioControls,
   sampleAudioBands,
@@ -115,6 +117,8 @@ interface PlayerContextValue {
   mixStatus: MixStatusInfo;
   toggleAutoMix: () => void;
   setAutoMix: (val: boolean) => void;
+  dspPreset: DspPreset;
+  setDspPreset: (preset: DspPreset) => void;
   nowPlayingOpen: boolean;
   nowPlayingTab: NowPlayingTab;
   lyrics: PlayerLyricsResponse | null;
@@ -315,6 +319,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [embedFallbackForVideo, setEmbedFallbackForVideo] = useState<string | null>(null);
   const [autoRadio, setAutoRadio] = useState(true);
   const [autoMix, setAutoMixState] = useState(true);
+  const [dspPreset, setDspPresetState] = useState<DspPreset>(() => {
+    if (typeof window === "undefined") return "clean";
+    try {
+      const saved = localStorage.getItem("moosik_dsp_preset");
+      if (saved === "clean" || saved === "slowed" || saved === "wall" || saved === "vinyl") {
+        return saved;
+      }
+    } catch {}
+    return "clean";
+  });
+  const dspPresetRef = useRef<DspPreset>(dspPreset);
   const [mixStatus, setMixStatus] = useState<MixStatusInfo>({
     phase: "idle",
     currentBpm: null,
@@ -468,6 +483,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       ctrl.echoSend.gain.setValueAtTime(0, now);
       ctrl.echoFeedback.gain.cancelScheduledValues(now);
       ctrl.echoFeedback.gain.setValueAtTime(0, now);
+    }
+    if (el === audioRef.current && dspPresetRef.current !== "clean") {
+      applyDspPreset(el, dspPresetRef.current);
+    }
+  }, []);
+
+  const setDspPreset = useCallback((preset: DspPreset) => {
+    dspPresetRef.current = preset;
+    setDspPresetState(preset);
+    try {
+      localStorage.setItem("moosik_dsp_preset", preset);
+    } catch {}
+    if (!mixTransitionRef.current.active) {
+      applyDspPreset(audioRef.current, preset);
     }
   }, []);
 
@@ -2428,8 +2457,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
         const { style, overlapSec, beatMatched, tempoRatio, gainCompB, label } = plan;
 
-        standbyEl.preservesPitch = true;
-        standbyEl.playbackRate = beatMatched ? tempoRatio : 1;
+        const baseRate = dspPresetRef.current === "slowed" ? 0.88 : 1;
+        standbyEl.preservesPitch = dspPresetRef.current !== "slowed";
+        standbyEl.playbackRate = beatMatched ? tempoRatio * baseRate : baseRate;
         const entrySec = analysisB && analysisB.introEntrySec > 0.05 ? analysisB.introEntrySec : 0;
         if (
           entrySec > 0 &&
@@ -2608,24 +2638,25 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             resetDeckAudioProcessing(standbyEl);
             standbyEl.volume = isMutedRef.current ? 0 : volumeRef.current;
 
-            // Smoothly ease playbackRate back to 1.0 over 3.5s after mix completes
+            // Smoothly ease playbackRate back to target base rate over 3.5s after mix completes
+            const targetBaseRate = dspPresetRef.current === "slowed" ? 0.88 : 1;
             const startRate = standbyEl.playbackRate;
-            if (Math.abs(startRate - 1) > 0.002) {
+            if (Math.abs(startRate - targetBaseRate) > 0.002) {
               const easeStart = performance.now();
               const easeMs = 3500;
               const easeStep = (eNow: number) => {
                 const et = Math.min(1, (eNow - easeStart) / easeMs);
-                standbyEl.playbackRate = startRate + (1 - startRate) * et;
+                standbyEl.playbackRate = startRate + (targetBaseRate - startRate) * et;
                 if (et < 1 && audioRef.current === standbyEl) {
                   tr.easeRafId = requestAnimationFrame(easeStep);
                 } else {
-                  standbyEl.playbackRate = 1;
+                  standbyEl.playbackRate = targetBaseRate;
                   tr.easeRafId = null;
                 }
               };
               tr.easeRafId = requestAnimationFrame(easeStep);
             } else {
-              standbyEl.playbackRate = 1;
+              standbyEl.playbackRate = targetBaseRate;
             }
           }
         };
@@ -2656,6 +2687,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     updateTrackWithTransition,
   ]);
 
+  useEffect(() => {
+    if (!audioElement || mixTransitionRef.current.active) return;
+    applyDspPreset(audioElement, dspPreset);
+  }, [audioElement, currentTrack?.video_id, dspPreset]);
+
   const contextValue = useMemo<PlayerContextValue>(
     () => ({
       sessionHydrated,
@@ -2681,6 +2717,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       mixStatus,
       toggleAutoMix,
       setAutoMix,
+      dspPreset,
+      setDspPreset,
       nowPlayingOpen,
       nowPlayingTab,
       lyrics,
@@ -2776,6 +2814,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       mixStatus,
       toggleAutoMix,
       setAutoMix,
+      dspPreset,
+      setDspPreset,
       nowPlayingOpen,
       nowPlayingTab,
       lyrics,

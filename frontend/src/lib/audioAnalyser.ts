@@ -79,6 +79,8 @@ interface AnalyserEntry {
   lastBeatAtMs: number;
   lastResumeAttemptMs: number;
   gestureHooked: boolean;
+  vinylHooked: boolean;
+  vinylWanted: boolean;
 }
 
 const analyserMap = new WeakMap<HTMLAudioElement, AnalyserEntry>();
@@ -87,6 +89,47 @@ let lastAudioRef: HTMLAudioElement | null = null;
 let lastEntryRef: AnalyserEntry | null = null;
 let sharedAudioCtx: AudioContext | null = null;
 let sharedAnalyser: AnalyserNode | null = null;
+let sharedVinylGain: GainNode | null = null;
+
+function ensureVinylNoiseNode(ctx: AudioContext): GainNode {
+  if (sharedVinylGain && sharedVinylGain.context === ctx) {
+    return sharedVinylGain;
+  }
+  const seconds = 4;
+  const length = Math.floor(ctx.sampleRate * seconds);
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  let lastOut = 0;
+  for (let i = 0; i < length; i++) {
+    // Soft warm surface hush (filtered pink-ish noise) + sparse soft vinyl dust clicks
+    const white = Math.random() * 2 - 1;
+    lastOut = (lastOut + 0.04 * white) / 1.04;
+    let sample = lastOut * 0.22;
+    if (Math.random() < 0.00055) {
+      sample += (Math.random() * 2 - 1) * 0.42;
+    }
+    data[i] = sample;
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = buffer;
+  src.loop = true;
+
+  const bandpass = ctx.createBiquadFilter();
+  bandpass.type = "bandpass";
+  bandpass.frequency.value = 1850;
+  bandpass.Q.value = 0.7;
+
+  const gain = ctx.createGain();
+  gain.gain.value = 0;
+
+  src.connect(bandpass);
+  bandpass.connect(gain);
+  gain.connect(ctx.destination);
+  src.start();
+
+  sharedVinylGain = gain;
+  return gain;
+}
 
 export function createAudioBandsScratch(): AudioBands {
   return { bass: 0, mid: 0, high: 0, energy: 0, beat: 0, live: false };
@@ -140,6 +183,7 @@ export function ensureAudioAnalyser(audio: HTMLAudioElement | null): AnalyserEnt
       if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
         sharedAudioCtx = new AudioCtx();
         sharedAnalyser = null;
+        sharedVinylGain = null;
       }
       const ctx = sharedAudioCtx;
       if (!sharedAnalyser) {
@@ -236,6 +280,8 @@ export function ensureAudioAnalyser(audio: HTMLAudioElement | null): AnalyserEnt
         lastBeatAtMs: -Infinity,
         lastResumeAttemptMs: 0,
         gestureHooked: false,
+        vinylHooked: false,
+        vinylWanted: false,
       };
       analyserMap.set(audio, entry);
       lastAudioRef = audio;
@@ -496,6 +542,8 @@ export function sampleSpectrumBars(
   return false;
 }
 
+export type DspPreset = "clean" | "slowed" | "wall" | "vinyl";
+
 let timeDomainScratch: Uint8Array<ArrayBuffer> | null = null;
 
 export function sampleWaveform(
@@ -536,4 +584,80 @@ export function sampleWaveform(
     outWave[i] = Math.sin(p + t) * 0.28 + Math.sin(p * 2.3 - t * 1.4) * 0.12;
   }
   return false;
+}
+
+export function applyDspPreset(audio: HTMLAudioElement | null, preset: DspPreset): void {
+  if (!audio) return;
+  const ctrl = ensureAudioAnalyser(audio);
+
+  if (preset === "slowed") {
+    audio.preservesPitch = false;
+    audio.playbackRate = 0.88;
+  } else {
+    audio.preservesPitch = true;
+    audio.playbackRate = 1.0;
+  }
+
+  if (!ctrl) return;
+  const now = ctrl.ctx.currentTime;
+  const tc = 0.08;
+
+  ctrl.vinylWanted = preset === "vinyl";
+  if (!ctrl.vinylHooked) {
+    ctrl.vinylHooked = true;
+    const syncVinylGain = () => {
+      if (!sharedVinylGain) return;
+      const t = ctrl.ctx.currentTime;
+      const target = ctrl.vinylWanted && !audio.paused && !audio.ended ? 0.032 : 0;
+      sharedVinylGain.gain.setTargetAtTime(target, t, 0.08);
+    };
+    audio.addEventListener("play", syncVinylGain);
+    audio.addEventListener("pause", syncVinylGain);
+    audio.addEventListener("ended", syncVinylGain);
+  }
+  if (preset === "vinyl" || sharedVinylGain) {
+    const vGain = sharedVinylGain ?? ensureVinylNoiseNode(ctrl.ctx);
+    const target = preset === "vinyl" && !audio.paused && !audio.ended ? 0.032 : 0;
+    vGain.gain.setTargetAtTime(target, now, tc);
+  }
+
+  if (preset === "clean") {
+    ctrl.highpass.frequency.setTargetAtTime(20, now, tc);
+    ctrl.lowpass.frequency.setTargetAtTime(20000, now, tc);
+    ctrl.lowpass.Q.setTargetAtTime(0.7, now, tc);
+    ctrl.lowShelf.gain.setTargetAtTime(0, now, tc);
+    ctrl.midPeak.gain.setTargetAtTime(0, now, tc);
+    ctrl.highShelf.gain.setTargetAtTime(0, now, tc);
+    ctrl.echoSend.gain.setTargetAtTime(0, now, tc);
+    ctrl.echoFeedback.gain.setTargetAtTime(0, now, tc);
+  } else if (preset === "slowed") {
+    ctrl.highpass.frequency.setTargetAtTime(30, now, tc);
+    ctrl.lowpass.frequency.setTargetAtTime(11500, now, tc);
+    ctrl.lowpass.Q.setTargetAtTime(0.7, now, tc);
+    ctrl.lowShelf.gain.setTargetAtTime(2.5, now, tc);
+    ctrl.midPeak.gain.setTargetAtTime(-1.5, now, tc);
+    ctrl.highShelf.gain.setTargetAtTime(-3.5, now, tc);
+    ctrl.echoDelay.delayTime.setTargetAtTime(0.32, now, tc);
+    ctrl.echoSend.gain.setTargetAtTime(0.26, now, tc);
+    ctrl.echoFeedback.gain.setTargetAtTime(0.42, now, tc);
+  } else if (preset === "wall") {
+    ctrl.highpass.frequency.setTargetAtTime(60, now, tc);
+    ctrl.lowpass.frequency.setTargetAtTime(520, now, tc);
+    ctrl.lowpass.Q.setTargetAtTime(1.05, now, tc);
+    ctrl.lowShelf.gain.setTargetAtTime(3.8, now, tc);
+    ctrl.midPeak.gain.setTargetAtTime(-3.0, now, tc);
+    ctrl.highShelf.gain.setTargetAtTime(-8.0, now, tc);
+    ctrl.echoDelay.delayTime.setTargetAtTime(0.24, now, tc);
+    ctrl.echoSend.gain.setTargetAtTime(0.18, now, tc);
+    ctrl.echoFeedback.gain.setTargetAtTime(0.28, now, tc);
+  } else if (preset === "vinyl") {
+    ctrl.highpass.frequency.setTargetAtTime(55, now, tc);
+    ctrl.lowpass.frequency.setTargetAtTime(7800, now, tc);
+    ctrl.lowpass.Q.setTargetAtTime(0.8, now, tc);
+    ctrl.lowShelf.gain.setTargetAtTime(3.2, now, tc);
+    ctrl.midPeak.gain.setTargetAtTime(1.8, now, tc);
+    ctrl.highShelf.gain.setTargetAtTime(-4.5, now, tc);
+    ctrl.echoSend.gain.setTargetAtTime(0, now, tc);
+    ctrl.echoFeedback.gain.setTargetAtTime(0, now, tc);
+  }
 }
