@@ -96,6 +96,7 @@ export default function SwissPosterLyrics({
 }: SwissPosterLyricsProps) {
   const [stamps, setStamps] = useState<StampedPhrase[]>([]);
   const [activeWordIndex, setActiveWordIndex] = useState(-1);
+  const [wordFill, setWordFill] = useState(0);
   const [colors, setColors] = useState<[Rgb, Rgb]>([DEFAULT_PRIMARY_RGB, DEFAULT_SECONDARY_RGB]);
 
   const activeStampElRef = useRef<HTMLDivElement | null>(null);
@@ -162,6 +163,7 @@ export default function SwissPosterLyrics({
     activeSlotSetRef.current = [];
     setStamps([]);
     setActiveWordIndex(-1);
+    setWordFill(0);
   }, [track.video_id]);
 
   // Artwork color fallback (also re-runs when videoElement clears back to Cover mode)
@@ -254,11 +256,19 @@ export default function SwissPosterLyrics({
             const parts = lines[idx]?.parts;
             if (parts && parts.length > 0) {
               let wIdx = -1;
+              let wProgress = 0;
               for (let j = 0; j < parts.length; j++) {
                 if (!parts[j].text.trim()) continue;
-                if (ms >= (parts[j].start_ms ?? 0) - 40) wIdx = j;
+                const start = parts[j].start_ms ?? 0;
+                const nextTimed = parts.slice(j + 1).find((part) => part.text.trim() && Number.isFinite(part.start_ms))?.start_ms;
+                const end = Number.isFinite(nextTimed) ? Number(nextTimed) : start + 420;
+                if (ms >= start - 40) {
+                  wIdx = j;
+                  wProgress = Math.max(0, Math.min(1, (ms - start) / Math.max(120, end - start)));
+                }
                 else break;
               }
+              setWordFill(wProgress);
               if (wIdx !== lastWordIdxRef.current) {
                 lastWordIdxRef.current = wIdx;
                 setActiveWordIndex(wIdx);
@@ -375,14 +385,15 @@ export default function SwissPosterLyrics({
               stamp.parts.map((p, pIdx) => (
                 <span
                   key={pIdx}
-                  className="transition-colors duration-75"
+                  className="poster-word-fill"
                   style={{
-                    color:
-                      pIdx === activeWordIndex
-                        ? accentColor
-                        : activeWordIndex === -1 || pIdx < activeWordIndex
-                        ? "#FFFFFF"
-                        : "rgba(255,255,255,0.45)",
+                    color: pIdx < activeWordIndex ? accentColor : pIdx === activeWordIndex ? "#FFFFFF" : "rgba(255,255,255,0.45)",
+                    backgroundImage: `linear-gradient(90deg, ${accentColor} 0%, ${accentColor} 100%)`,
+                    backgroundRepeat: "no-repeat",
+                    backgroundSize: `${pIdx === activeWordIndex ? wordFill * 100 : pIdx < activeWordIndex ? 100 : 0}% 100%`,
+                    WebkitBackgroundClip: "text",
+                    backgroundClip: "text",
+                    transition: "background-size 50ms linear",
                   }}
                 >
                   {p.text}
