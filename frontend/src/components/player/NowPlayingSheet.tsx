@@ -15,6 +15,7 @@ import SwissPosterLyrics from "./SwissPosterLyrics";
 import TrackArtwork from "./TrackArtwork";
 import YouAndThisSongCard from "./YouAndThisSongCard";
 import MixtapeJCardModal from "@/components/wander/MixtapeJCardModal";
+import CompactWanderCard from "./CompactWanderCard";
 
 function resolveShelfHref(item: PlayerShelfItem): string {
   if (item.playlist_id) {
@@ -44,6 +45,9 @@ export default function NowPlayingSheet() {
     queue,
     currentIndex,
     currentTrack,
+    autoMix,
+    mixStatus,
+    triggerMixNow,
     isPlaying,
     isBuffering,
     seekNonce,
@@ -53,6 +57,7 @@ export default function NowPlayingSheet() {
     dspPreset,
     setDspPreset,
     shuffle,
+    repeatMode,
     nowPlayingOpen,
     lyrics,
     loadingLyrics,
@@ -858,10 +863,12 @@ export default function NowPlayingSheet() {
                 <div className="divide-y divide-white/[0.06]">
                   {queue.map((item, idx) => {
                     const active = idx === currentIndex;
+                    const hasNextMixTarget = idx < queue.length - 1 || (repeatMode === "all" && queue.length > 1) || (shuffle && queue.length > 1);
+                    const showMixCard = active && autoMix && mixStatus.phase !== "idle" && hasNextMixTarget;
                     return (
+                      <div key={`${item.video_id}-${idx}`}>
                       <div
                         ref={active ? activeQueueRowRef : undefined}
-                        key={`${item.video_id}-${idx}`}
                         draggable
                         onDragStart={(e) => {
                           setDragQueueIdx(idx);
@@ -962,6 +969,30 @@ export default function NowPlayingSheet() {
                           )}
                         </div>
                       </div>
+                      {showMixCard && (
+                        <div className="mx-2 my-2 flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5">
+                          <div className="min-w-0">
+                            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/45">Auto Mix</p>
+                            <p className="truncate text-xs text-white/80">{mixStatus.label || "Ready to mix"}</p>
+                            {(mixStatus.currentBpm || mixStatus.nextBpm) && (
+                              <p className="mt-0.5 text-[11px] tabular-nums text-white/45">
+                                {mixStatus.currentBpm ? `${Math.round(mixStatus.currentBpm)} BPM` : "?"}
+                                {" -> "}
+                                {mixStatus.nextBpm ? `${Math.round(mixStatus.nextBpm)} BPM` : "?"}
+                              </p>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={triggerMixNow}
+                            disabled={mixStatus.phase === "mixing"}
+                            className="shrink-0 rounded-full bg-white px-3 py-1.5 text-[11px] font-semibold text-black transition hover:bg-white/90 disabled:cursor-default disabled:bg-white/15 disabled:text-white/45"
+                          >
+                            {mixStatus.phase === "mixing" ? "Mixing..." : "Mix Now"}
+                          </button>
+                        </div>
+                      )}
+                      </div>
                     );
                   })}
                 </div>
@@ -970,6 +1001,13 @@ export default function NowPlayingSheet() {
 
             {drawerTab === "related" && (
               <div className="space-y-5 pb-6 px-1">
+                {currentTrack && (
+                  <CompactWanderCard
+                    track={currentTrack}
+                    onPlay={playTrack}
+                    onQueue={addToQueue}
+                  />
+                )}
                 {loadingRelated && !related ? (
                   <div className="flex items-center gap-2.5 px-2 py-8 text-sm text-[#AAAAAA]">
                     <Loader2 className="h-4 w-4 animate-spin text-white/70" />

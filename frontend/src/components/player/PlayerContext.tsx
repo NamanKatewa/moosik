@@ -117,6 +117,7 @@ interface PlayerContextValue {
   mixStatus: MixStatusInfo;
   toggleAutoMix: () => void;
   setAutoMix: (val: boolean) => void;
+  triggerMixNow: () => void;
   dspPreset: DspPreset;
   setDspPreset: (preset: DspPreset) => void;
   nowPlayingOpen: boolean;
@@ -337,6 +338,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     beatMatched: false,
     label: "",
   });
+  const forceMixNowRef = useRef(false);
+  const triggerMixNow = useCallback(() => {
+    forceMixNowRef.current = true;
+    setMixStatus((prev) =>
+      prev.phase === "mixing"
+        ? prev
+        : { ...prev, phase: prev.phase === "idle" ? "ready" : prev.phase, label: prev.label || "Preparing mix..." }
+    );
+  }, []);
   const [nowPlayingOpen, setNowPlayingOpenState] = useState(false);
   const [nowPlayingTab, setNowPlayingTab] = useState<NowPlayingTab>("upnext");
   const [lyrics, setLyrics] = useState<PlayerLyricsResponse | null>(null);
@@ -890,6 +900,24 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const nextTrack = useCallback(() => {
     if (queue.length === 0) return;
+
+    const hasMixTarget =
+      shuffle && queue.length > 1
+        ? true
+        : currentIndex + 1 < queue.length || (repeatMode === "all" && queue.length > 1);
+    if (
+      autoMix &&
+      isPlaying &&
+      effectiveEngine === "stream" &&
+      playMode === "song" &&
+      repeatMode !== "one" &&
+      hasMixTarget &&
+      !mixTransitionRef.current.active
+    ) {
+      triggerMixNow();
+      return;
+    }
+
     cancelMixTransition();
     restorePendingRef.current = null;
 
@@ -962,7 +990,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     } else {
       setIsPlaying(false);
     }
-  }, [queue, currentIndex, repeatMode, shuffle, autoRadio, currentTrack, effectiveEngine, playMode, setProgressSafe, rememberPlayedTrack, updateTrackWithTransition, cancelMixTransition]);
+  }, [queue, currentIndex, repeatMode, shuffle, autoRadio, currentTrack, effectiveEngine, playMode, autoMix, isPlaying, triggerMixNow, setProgressSafe, rememberPlayedTrack, updateTrackWithTransition, cancelMixTransition]);
 
   useEffect(() => {
     nextTrackRef.current = nextTrack;
@@ -2322,6 +2350,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       queue.length === 0
     ) {
       if (!autoMix) {
+        forceMixNowRef.current = false;
         setMixStatus((prev) =>
           prev.phase === "idle"
             ? prev
@@ -2423,8 +2452,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const plan = chooseTransitionPlan(analysisA, analysisB, dur);
       const triggerSec = plan.triggerSec;
 
+      const forceNow = forceMixNowRef.current;
       // Preload standby deck ~25s before transition and pre-seek to introEntrySec
-      if (!preloadedStandby && triggerSec - cur <= 28) {
+      if (!preloadedStandby && (forceNow || triggerSec - cur <= 28)) {
         preloadedStandby = true;
         const standbyUrl = getPlayerStreamUrl(nextTrackItem.video_id);
         standbyEl.src = standbyUrl;
@@ -2451,8 +2481,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      if (cur >= triggerSec && standbyEl.readyState >= 2) {
+      if (((cur >= triggerSec) || forceNow) && standbyEl.readyState >= 2) {
         triggered = true;
+        forceMixNowRef.current = false;
         clearInterval(pollId);
 
         const { style, overlapSec, beatMatched, tempoRatio, gainCompB, label } = plan;
@@ -2717,6 +2748,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       mixStatus,
       toggleAutoMix,
       setAutoMix,
+      triggerMixNow,
       dspPreset,
       setDspPreset,
       nowPlayingOpen,
@@ -2814,6 +2846,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       mixStatus,
       toggleAutoMix,
       setAutoMix,
+      triggerMixNow,
       dspPreset,
       setDspPreset,
       nowPlayingOpen,

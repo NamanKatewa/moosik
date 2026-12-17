@@ -1577,36 +1577,9 @@ def step_rabbit_hole(
         except Exception as e:
             logger.debug(f"Rabbit hole watch lookup skipped: {e}")
 
-    # Branch C: "go_new" or "surprise" -> try AI curator for an imaginative jump, else YTM related artist / genre search
+    # Branch C: "go_new" or "surprise" -> YTM related-artist graph (1-2 hops out) + watch tail (no AI)
     if direction in ("go_new", "surprise") or len(candidates) < 3:
-        ai_picks = []
-        try:
-            prompt = (
-                f"Seed track: '{seed_track_clean}' by {seed_artist_clean} "
-                f"(listener genres: {', '.join(seed_genres) or 'eclectic'}; plays for artist: {seed_plays}). "
-                f"Direction: {direction} (closer_weirder={closer_weirder if closer_weirder is not None else 75}/100). "
-                "Suggest 3 specific non-obvious tracks that form an intriguing next step with a crisp thread back to the seed. "
-                'Return JSON array: [{"title":"...","artist":"...","why":"1 sentence connecting back to seed"}]'
-            )
-            parsed, _ = generate_ai_json(prompt, timeout=14)
-            if isinstance(parsed, list):
-                ai_picks = [p for p in parsed if isinstance(p, dict) and p.get("title") and p.get("artist")]
-        except Exception:
-            ai_picks = []
-
-        for item in ai_picks[:4]:
-            key = f"{item['artist'].strip().lower()}::{item['title'].strip().lower()}"
-            if key in exclude:
-                continue
-            candidates.append({
-                "title": item["title"].strip(),
-                "artist": item["artist"].strip(),
-                "why": item.get("why") or f"Bold branch out from {seed_artist_clean}.",
-                "tag": "Surprise Jump" if direction == "surprise" else "Go Somewhere New",
-            })
-
-        # Non-AI fallback via YTM artist related + genre query
-        if len(candidates) < 3 and seed_artist_clean:
+        if seed_artist_clean:
             try:
                 res = ytm.search(seed_artist_clean, filter="artists", limit=1)
                 bid = (res or [{}])[0].get("browseId")
@@ -1614,11 +1587,33 @@ def step_rabbit_hole(
                     art_data = ytm.get_artist(bid)
                     rel_artists = ((art_data or {}).get("related") or {}).get("results") or []
                     random.shuffle(rel_artists)
+                    # For go_new / surprise, try a 2nd-hop related artist first for a fresher jump
                     for rel in rel_artists[:4]:
                         r_name = rel.get("title") or rel.get("artist")
+                        r_bid = rel.get("browseId")
                         if not r_name:
                             continue
-                        songs = ytm.search(r_name, filter="songs", limit=2) or []
+                        target_name = r_name
+                        why_msg = f"In {seed_artist_clean}'s neighboring circle" + (
+                            f" ({seed_genres[0]})." if seed_genres else "."
+                        )
+                        if direction in ("go_new", "surprise") and r_bid and len(candidates) < 2:
+                            try:
+                                hop2_data = ytm.get_artist(r_bid)
+                                hop2_rels = ((hop2_data or {}).get("related") or {}).get("results") or []
+                                hop2_rels = [
+                                    h for h in hop2_rels
+                                    if (h.get("title") or h.get("artist") or "").lower() != seed_artist_clean.lower()
+                                ]
+                                if hop2_rels:
+                                    picked_h2 = random.choice(hop2_rels[:5])
+                                    h2_name = picked_h2.get("title") or picked_h2.get("artist")
+                                    if h2_name:
+                                        target_name = h2_name
+                                        why_msg = f"Two steps out from {seed_artist_clean} through {r_name}."
+                            except Exception:
+                                pass
+                        songs = ytm.search(target_name, filter="songs", limit=3) or []
                         for raw in songs:
                             norm = _normalize_track(raw)
                             if not norm:
@@ -1632,13 +1627,101 @@ def step_rabbit_hole(
                                 "video_id": norm.video_id,
                                 "duration_seconds": norm.duration_seconds,
                                 "artwork_url": norm.artwork_url,
-                                "why": f"Connected through {seed_artist_clean}'s neighboring circle"
-                                + (f" ({seed_genres[0]})." if seed_genres else "."),
-                                "tag": "Go Somewhere New" if direction == "go_new" else "Side Street",
+                                "why": why_msg,
+                                "tag": "Surprise Jump" if direction == "surprise" else "Go Somewhere New",
                             })
                             break
             except Exception as e:
                 logger.debug(f"Rabbit hole related artist fallback failed: {e}")
+
+        if len(candidates) < 2 and vid:
+            try:
+                watch = ytm.get_watch_playlist(videoId=vid, limit=25)
+                tail = list(reversed((watch or {}).get("tracks") or []))
+                for raw in tail:
+                    norm = _normalize_track(raw)
+                    if not norm or norm.video_id == vid:
+                        continue
+                    key = f"{norm.artist.lower()}::{norm.title.lower()}"
+                    if key in exclude or norm.artist.lower() == seed_artist_clean.lower():
+                        continue
+                    candidates.append({
+                        "title": norm.title,
+                        "artist": norm.artist,
+                        "video_id": norm.video_id,
+                        "duration_seconds": norm.duration_seconds,
+                        "artwork_url": norm.artwork_url,
+                        "why": f"Further down the radio tail from {seed_track_clean or seed_artist_clean}.",
+                        "tag": "Go Somewhere New",
+                    })
+                    if len(candidates) >= 3:
+                        break
+            except Exception:
+                pass
+
+    # Final local-history fallback so the step always resolves to something meaningful
+    # even when YouTube Music's watch/related graph is unavailable for the seed.
+    if not candidates:
+        try:
+            history_rows = (
+                db.query(
+                    Stream.track_clean,
+                    Stream.artist_clean,
+                    func.count(Stream.id).label("cnt"),
+                    func.max(Stream.played_at).label("last_at"),
+                    func.max(Stream.video_id).label("vid"),
+                )
+                .filter(
+                    Stream.is_qualified_play == True,
+                    Stream.track_clean != "",
+                    Stream.artist_clean != "",
+                )
+                .group_by(func.lower(Stream.track_clean), func.lower(Stream.artist_clean))
+                .order_by(desc("cnt"), desc("last_at"))
+                .limit(80)
+                .all()
+            )
+            random.shuffle(history_rows)
+            seed_genres_lc = {str(g).lower() for g in seed_genres}
+            for hist_title, hist_artist, hist_count, hist_last, hist_vid in history_rows:
+                hist_artist_lc = (hist_artist or "").lower()
+                key = f"{hist_artist_lc}::{str(hist_title or '').lower()}"
+                if key in exclude or not hist_title:
+                    continue
+                is_same_artist = bool(seed_artist_clean) and hist_artist_lc == seed_artist_clean.lower()
+                if direction == "stay_close" and not is_same_artist:
+                    continue
+                if direction != "stay_close" and is_same_artist:
+                    continue
+                hist_genres = {str(g).lower() for g in genre_map.get(hist_artist_lc, [])}
+                genre_overlap = bool(seed_genres_lc & hist_genres)
+                if direction in ("go_new", "surprise") and genre_overlap:
+                    continue
+                if direction == "side_street":
+                    why_hist = (
+                        f"Shares a sonic lane with {seed_track_clean or seed_artist_clean}"
+                        + (f" through {sorted(seed_genres_lc & hist_genres)[0]}." if genre_overlap else ".")
+                    )
+                    tag_hist = "Side Street"
+                elif direction == "stay_close":
+                    why_hist = f"Lives right inside {seed_artist_clean}'s orbit ({hist_count} plays in your history)."
+                    tag_hist = "Stay Close"
+                else:
+                    why_hist = f"A different corner of your library, picked away from {seed_artist_clean or seed_track_clean}."
+                    tag_hist = "Go Somewhere New"
+                candidates.append({
+                    "title": hist_title,
+                    "artist": hist_artist,
+                    "video_id": hist_vid or (meta_map.get(make_track_meta_key(hist_artist, hist_title)).ytm_video_id if meta_map.get(make_track_meta_key(hist_artist, hist_title)) else None),
+                    "duration_seconds": None,
+                    "artwork_url": (meta_map.get(make_track_meta_key(hist_artist, hist_title)).artwork_url if meta_map.get(make_track_meta_key(hist_artist, hist_title)) else None),
+                    "why": why_hist,
+                    "tag": tag_hist,
+                })
+                if len(candidates) >= 6:
+                    break
+        except Exception as e:
+            logger.debug(f"Rabbit hole local history fallback failed: {e}")
 
     # Resolve any items lacking video_id
     resolved_tracks = _resolve_items_parallel(candidates, max_items=4)

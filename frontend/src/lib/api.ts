@@ -1557,6 +1557,33 @@ export async function getTrackStory(
   return fetchJson<TrackStoryResponse>(`/api/player/track-story?${qs.toString()}`);
 }
 
+export interface RabbitHoleStep {
+  track: PlayerTrackItem;
+  why: string;
+  tag: string;
+}
+
+export interface RabbitHoleResponse {
+  seed: { track: string; artist: string; plays: number; genres: string[] };
+  direction: string;
+  steps: RabbitHoleStep[];
+}
+
+export async function stepRabbitHole(body: {
+  seed_track?: string;
+  seed_artist?: string;
+  seed_video_id?: string;
+  direction?: "stay_close" | "side_street" | "go_new" | "surprise" | "forgotten";
+  closer_weirder?: number;
+  exclude_keys?: string[];
+}): Promise<RabbitHoleResponse> {
+  return fetchJson<RabbitHoleResponse>("/api/playground/rabbit-hole/step", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
 export interface MomentMixtapeResponse {
   title: string;
   subtitle: string;
