@@ -13,6 +13,7 @@ interface KawarpBackdropProps {
   audioElement?: HTMLAudioElement | null;
   videoElement?: HTMLVideoElement | null;
   artworkStageRef?: React.RefObject<HTMLDivElement | null>;
+  backdropContainerRef?: React.Ref<HTMLDivElement>;
   active: boolean;
   isPlaying: boolean;
   isBuffering?: boolean;
@@ -75,6 +76,7 @@ export default function KawarpBackdrop({
   audioElement = null,
   videoElement = null,
   artworkStageRef,
+  backdropContainerRef,
   active,
   isPlaying,
   isBuffering = false,
@@ -241,6 +243,7 @@ export default function KawarpBackdrop({
 
   return (
     <div
+      ref={backdropContainerRef}
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-500"
       style={{ opacity: active ? opacity : 0 }}

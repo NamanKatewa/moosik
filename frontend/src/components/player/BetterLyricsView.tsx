@@ -404,19 +404,19 @@ export default function BetterLyricsView({
   );
   const [activeLineIndex, setActiveLineIndex] = useState<number>(-1);
   const [activeWordIndex, setActiveWordIndex] = useState<number>(-1);
-  const [lyricsViewStyle, setLyricsViewStyle] = useState<"word" | "line" | "hide">(() => {
-    if (typeof window === "undefined") return "word";
+  const [lyricsViewStyle, setLyricsViewStyle] = useState<"word" | "line" | "poster" | "hide">(() => {
+    if (typeof window === "undefined") return "poster";
     try {
       const saved = localStorage.getItem("moosik_lyrics_view_style");
-      if (saved === "word" || saved === "line" || saved === "hide") return saved;
+      if (saved === "word" || saved === "line" || saved === "poster" || saved === "hide") return saved;
     } catch {}
-    return "word";
+    return "poster";
   });
   const userPickedStyleForTrackRef = useRef(false);
   useEffect(() => {
     userPickedStyleForTrackRef.current = false;
   }, [videoId]);
-  const updateLyricsViewStyle = useCallback((next: "word" | "line" | "hide", fromUser = true) => {
+  const updateLyricsViewStyle = useCallback((next: "word" | "line" | "poster" | "hide", fromUser = true) => {
     if (fromUser) {
       userPickedStyleForTrackRef.current = true;
     }
@@ -433,7 +433,7 @@ export default function BetterLyricsView({
     if (typeof window === "undefined") return;
     const onStyleSync = (e: Event) => {
       const next = (e as CustomEvent).detail;
-      if (next === "word" || next === "line" || next === "hide") {
+      if (next === "word" || next === "line" || next === "poster" || next === "hide") {
         userPickedStyleForTrackRef.current = true;
         setLyricsViewStyle(next);
       }

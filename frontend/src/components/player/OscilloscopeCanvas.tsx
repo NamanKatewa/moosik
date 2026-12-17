@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   createAudioBandsScratch,
   sampleAudioBands,
@@ -8,6 +8,7 @@ import {
   sampleWaveform,
 } from "@/lib/audioAnalyser";
 import { getCachedBeatAnalysis } from "@/lib/beatMatch";
+import { Rgb, sampleColorsFromSource } from "@/lib/liveColorSampler";
 
 interface OscilloscopeCanvasProps {
   videoId?: string;
@@ -16,50 +17,12 @@ interface OscilloscopeCanvasProps {
   audioElement: HTMLAudioElement | null;
   isPlaying: boolean;
   active: boolean;
+  leftOffsetPx?: number;
   getPlaybackTimeSec?: () => number;
 }
 
-type Rgb = { r: number; g: number; b: number };
 const DEFAULT_PRIMARY: Rgb = { r: 244, g: 244, b: 245 };
 const DEFAULT_SECONDARY: Rgb = { r: 148, g: 163, b: 184 };
-
-function extractTwoColors(data: Uint8ClampedArray): [Rgb, Rgb] {
-  let bestP: Rgb = DEFAULT_PRIMARY;
-  let bestPScore = -1;
-  let bestS: Rgb = DEFAULT_SECONDARY;
-  let bestSScore = -1;
-
-  for (let i = 0; i < data.length; i += 4) {
-    if (data[i + 3] < 40) continue;
-    const r = data[i];
-    const g = data[i + 1];
-    const b = data[i + 2];
-    const max = Math.max(r, g, b);
-    const min = Math.min(r, g, b);
-    const sat = max === 0 ? 0 : (max - min) / max;
-    const lum = (r + g + b) / 3 / 255;
-    if (lum < 0.14 || lum > 0.94) continue;
-    const score = sat * 0.78 + (1 - Math.abs(lum - 0.56) * 1.6) * 0.22;
-    const lifted: Rgb = {
-      r: Math.min(255, Math.round(r + (255 - r) * 0.18)),
-      g: Math.min(255, Math.round(g + (255 - g) * 0.18)),
-      b: Math.min(255, Math.round(b + (255 - b) * 0.18)),
-    };
-    if (score > bestPScore) {
-      bestS = bestP;
-      bestSScore = bestPScore;
-      bestP = lifted;
-      bestPScore = score;
-    } else if (score > bestSScore) {
-      const dist = Math.abs(lifted.r - bestP.r) + Math.abs(lifted.g - bestP.g) + Math.abs(lifted.b - bestP.b);
-      if (dist > 70) {
-        bestS = lifted;
-        bestSScore = score;
-      }
-    }
-  }
-  return [bestP, bestS];
-}
 
 function lerpColor(cur: Rgb, target: Rgb, t: number): Rgb {
   return {
@@ -76,6 +39,7 @@ export default function OscilloscopeCanvas({
   audioElement,
   isPlaying,
   active,
+  leftOffsetPx = 0,
   getPlaybackTimeSec,
 }: OscilloscopeCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -85,8 +49,21 @@ export default function OscilloscopeCanvas({
   const samplerCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const isPlayingRef = useRef(isPlaying);
   isPlayingRef.current = isPlaying;
+  const leftOffsetRef = useRef(leftOffsetPx);
+  leftOffsetRef.current = leftOffsetPx;
+  const [tabVisible, setTabVisible] = useState(() =>
+    typeof document === "undefined" ? true : !document.hidden
+  );
 
   useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVis = () => setTabVisible(!document.hidden);
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+
+  useEffect(() => {
+    if (!active || videoElement) return;
     if (!artworkUrl) {
       targetColorsRef.current = [DEFAULT_PRIMARY, DEFAULT_SECONDARY];
       return;
@@ -96,17 +73,12 @@ export default function OscilloscopeCanvas({
     img.crossOrigin = "anonymous";
     img.onload = () => {
       if (cancelled) return;
-      try {
-        const c = document.createElement("canvas");
-        c.width = 12;
-        c.height = 12;
-        const g = c.getContext("2d");
-        if (!g) return;
-        g.drawImage(img, 0, 0, 12, 12);
-        targetColorsRef.current = extractTwoColors(g.getImageData(0, 0, 12, 12).data);
-      } catch {
-        targetColorsRef.current = [DEFAULT_PRIMARY, DEFAULT_SECONDARY];
-      }
+      const c = document.createElement("canvas");
+      c.width = 12;
+      c.height = 12;
+      const g = c.getContext("2d");
+      const sampled = g ? sampleColorsFromSource(img, g, 12, DEFAULT_PRIMARY, DEFAULT_SECONDARY) : null;
+      targetColorsRef.current = sampled ?? [DEFAULT_PRIMARY, DEFAULT_SECONDARY];
     };
     img.onerror = () => {
       if (!cancelled) targetColorsRef.current = [DEFAULT_PRIMARY, DEFAULT_SECONDARY];
@@ -115,10 +87,10 @@ export default function OscilloscopeCanvas({
     return () => {
       cancelled = true;
     };
-  }, [artworkUrl]);
+  }, [active, artworkUrl, videoElement]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || !tabVisible) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d", { alpha: true });
@@ -152,15 +124,21 @@ export default function OscilloscopeCanvas({
     }));
 
     let lastVideoSampleMs = 0;
-    let lastGlowCssMs = 0;
+    let lastGlowR1 = -1;
+    let lastGlowG1 = -1;
+    let lastGlowB1 = -1;
+    let lastGlowCenterPct = -1;
+    let smoothLeftPx = leftOffsetRef.current;
     let activeMix = isPlayingRef.current ? 1 : 0;
     let raf = 0;
+    const beatAnalysis = videoId ? getCachedBeatAnalysis(videoId) : null;
 
+    let cssW = canvas.clientWidth || window.innerWidth;
     const resize = () => {
-      const cw = canvas.clientWidth || window.innerWidth;
+      cssW = canvas.clientWidth || window.innerWidth;
       const ch = canvas.clientHeight || window.innerHeight;
-      const scale = Math.min(1, 960 / Math.max(1, cw));
-      canvas.width = Math.max(320, Math.floor(cw * scale));
+      const scale = Math.min(1, 960 / Math.max(1, cssW));
+      canvas.width = Math.max(320, Math.floor(cssW * scale));
       canvas.height = Math.max(200, Math.floor(ch * scale));
     };
     resize();
@@ -181,11 +159,15 @@ export default function OscilloscopeCanvas({
         now - lastVideoSampleMs > 450
       ) {
         lastVideoSampleMs = now;
-        try {
-          samplerCtx.drawImage(videoElement, 0, 0, 6, 6);
-          targetColorsRef.current = extractTwoColors(samplerCtx.getImageData(0, 0, 6, 6).data);
-        } catch {
-          // Cross-origin video frames fall back to artwork colors
+        const sampled = sampleColorsFromSource(
+          videoElement,
+          samplerCtx,
+          6,
+          DEFAULT_PRIMARY,
+          DEFAULT_SECONDARY
+        );
+        if (sampled) {
+          targetColorsRef.current = sampled;
         }
       }
 
@@ -208,9 +190,8 @@ export default function OscilloscopeCanvas({
 
       // Smoothly settle into a calm hairline circle when paused
       activeMix += ((playingNow ? 1 : 0) - activeMix) * 0.05;
+      smoothLeftPx += (leftOffsetRef.current - smoothLeftPx) * 0.18;
 
-      // Lock motion to cached BPM phase when available
-      const beatAnalysis = videoId ? getCachedBeatAnalysis(videoId) : null;
       let bpmPulse = 0;
       let bpmRateScale = 1;
       if (beatAnalysis && beatAnalysis.beatPeriodSec > 0 && playingNow) {
@@ -225,37 +206,48 @@ export default function OscilloscopeCanvas({
       }
 
       const reactiveBeat = Math.max(bands.beat, bpmPulse * 0.55) * activeMix;
+      const canvasScaleX = w / Math.max(1, cssW);
+      const leftPx = Math.min(w * 0.45, smoothLeftPx * canvasScaleX);
+      const availW = Math.max(1, w - leftPx);
+      const cx = leftPx + availW * 0.5;
+      const cy = h * 0.48;
+      const centerPct = Math.round((cx / w) * 100);
 
       if (glowRef.current) {
         const s = 1 + (bands.bass * 0.14 + reactiveBeat * 0.08) * activeMix;
+        const glowOpacity = 0.62 + (0.16 + bands.energy * 0.22) * activeMix;
         glowRef.current.style.transform = `translate3d(0,0,0) scale(${s.toFixed(3)})`;
-        if (now - lastGlowCssMs > 90) {
-          lastGlowCssMs = now;
-          const gAlpha1 = (0.16 + (0.12 + bands.energy * 0.24) * activeMix).toFixed(2);
-          const gAlpha2 = (0.08 + (0.08 + bands.high * 0.14) * activeMix).toFixed(2);
-          glowRef.current.style.background = `radial-gradient(ellipse 88% 78% at 50% 48%, rgba(${r1},${g1},${b1},${gAlpha1}) 0%, rgba(${r2},${g2},${b2},${gAlpha2}) 52%, transparent 85%)`;
+        glowRef.current.style.opacity = glowOpacity.toFixed(3);
+        const colorDelta =
+          Math.abs(r1 - lastGlowR1) + Math.abs(g1 - lastGlowG1) + Math.abs(b1 - lastGlowB1);
+        if (colorDelta >= 6 || centerPct !== lastGlowCenterPct) {
+          lastGlowR1 = r1;
+          lastGlowG1 = g1;
+          lastGlowB1 = b1;
+          lastGlowCenterPct = centerPct;
+          glowRef.current.style.background = `radial-gradient(ellipse 88% 78% at ${centerPct}% 48%, rgba(${r1},${g1},${b1},0.34) 0%, rgba(${r2},${g2},${b2},0.16) 52%, transparent 85%)`;
         }
       }
 
       ctx.clearRect(0, 0, w, h);
 
       const t = now * 0.001;
-      const cx = w * 0.5;
-      const cy = h * 0.48;
-      const minDim = Math.min(w, h);
+      const minDim = Math.min(availW, h);
 
-      // Orbiting light motes spread across the full viewport
+      // Orbiting light motes batched into a single path fill
       ctx.fillStyle = `rgba(${r1}, ${g1}, ${b1}, ${(0.18 + (0.14 + bands.high * 0.5) * activeMix).toFixed(2)})`;
+      ctx.beginPath();
       for (const m of motes) {
         m.angle += m.speed * (0.35 + activeMix * (0.9 + bands.energy * 2.6) * bpmRateScale);
-        const rx = w * 0.5 * (m.radiusX + reactiveBeat * 0.04 + Math.sin(t * 1.4 + m.phase) * 0.015 * activeMix);
+        const rx = availW * 0.5 * (m.radiusX + reactiveBeat * 0.04 + Math.sin(t * 1.4 + m.phase) * 0.015 * activeMix);
         const ry = h * 0.5 * (m.radiusY + reactiveBeat * 0.04 + Math.cos(t * 1.2 + m.phase) * 0.015 * activeMix);
         const mx = cx + Math.cos(m.angle) * rx;
         const my = cy + Math.sin(m.angle) * ry;
-        ctx.beginPath();
-        ctx.arc(mx, my, m.size * (0.85 + reactiveBeat * 0.75), 0, Math.PI * 2);
-        ctx.fill();
+        const mr = m.size * (0.85 + reactiveBeat * 0.75);
+        ctx.moveTo(mx + mr, my);
+        ctx.arc(mx, my, mr, 0, Math.PI * 2);
       }
+      ctx.fill();
 
       const strokeRing = (
         ringIdx: number,
@@ -267,7 +259,7 @@ export default function OscilloscopeCanvas({
         const segs = 72;
         const isOuterWide = ringIdx === 2;
         const baseRx = isOuterWide
-          ? w * (0.43 + bands.bass * 0.02 * activeMix)
+          ? availW * (0.43 + bands.bass * 0.02 * activeMix)
           : minDim * (0.29 + ringIdx * 0.095 + bands.bass * 0.024 * activeMix);
         const baseRy = isOuterWide
           ? h * (0.40 + bands.bass * 0.02 * activeMix)
@@ -335,7 +327,7 @@ export default function OscilloscopeCanvas({
         ctx.beginPath();
         for (let i = 0; i < ribbonWave.length; i++) {
           const normX = i / (ribbonWave.length - 1);
-          const x = normX * w;
+          const x = leftPx + normX * availW;
           const env = 0.22 + 0.78 * Math.sin(normX * Math.PI);
           const tiltOffset = (normX - 0.5) * tiltSlope * (traceIdx === 0 ? 1 : -0.65);
           const sample = ribbonWave[(i + shift) % ribbonWave.length];
@@ -379,7 +371,7 @@ export default function OscilloscopeCanvas({
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", resize);
     };
-  }, [audioElement, videoElement, videoId, active, getPlaybackTimeSec]);
+  }, [audioElement, videoElement, videoId, active, tabVisible, getPlaybackTimeSec]);
 
   return (
     <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#040509]">
