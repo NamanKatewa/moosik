@@ -288,7 +288,13 @@ export default function HomePage() {
                               {a.name}
                             </Link>
                           ) : (
-                            <span>{a.name}</span>
+                            <Link
+                              href={`/search?q=${encodeURIComponent(a.name)}`}
+                              onClick={(e) => e.stopPropagation()}
+                              className="hover:text-white hover:underline"
+                            >
+                              {a.name}
+                            </Link>
                           )}
                           {i < arr.length - 1 ? ", " : ""}
                         </span>

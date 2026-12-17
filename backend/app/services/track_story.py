@@ -1,9 +1,9 @@
 import datetime
 import re
 from collections import Counter
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import func, text
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..config import DEFAULT_TIMEZONE
@@ -12,15 +12,14 @@ from ..normalizer.cleaner import clean_artist_name, clean_track_title
 from .stats import get_timezone_modifier
 
 
-def _tz_modifier(tz_name: str) -> str:
-    """Return a single SQLite-safe bound modifier string like '+330 minutes'."""
+def _tz_offset_minutes(tz_name: str) -> int:
     raw = get_timezone_modifier(tz_name)
     total_mins = 0
     for sign_s, val_s, unit in re.findall(r"([+-])(\d+)\s+(hour|minute)", raw):
         sign = -1 if sign_s == "-" else 1
         val = int(val_s)
         total_mins += sign * (val * 60 if unit == "hour" else val)
-    return f"{'+' if total_mins >= 0 else '-'}{abs(total_mins)} minutes"
+    return total_mins
 
 
 def _time_window_label(hour: int) -> str:
@@ -37,6 +36,11 @@ def _clean_for_match(value: Optional[str]) -> str:
     return (value or "").strip().lower()
 
 
+def _split_artist_tokens(artist_str: str) -> List[str]:
+    parts = [p.strip().lower() for p in re.split(r"[,&]|\bfeat\.?\b|\bft\.?\b", artist_str or "", flags=re.IGNORECASE)]
+    return [p for p in parts if p and p != "unknown artist"]
+
+
 def get_track_story(
     db: Session,
     title: str,
@@ -44,20 +48,61 @@ def get_track_story(
     video_id: Optional[str] = None,
     tz_name: str = DEFAULT_TIMEZONE,
 ) -> Dict[str, Any]:
-    """Build personal listening history summary for a single track from local streams."""
-    tz_mod = _tz_modifier(tz_name)
+    """Build personal listening history summary for a track across all matching artist/video variants."""
+    tz_mins = _tz_offset_minutes(tz_name)
     cleaned_title = clean_track_title(title)
     cleaned_artist = clean_artist_name(artist) if artist else ""
-    t_low = _clean_for_match(cleaned_title or title)
+    t_candidates = {x for x in (_clean_for_match(cleaned_title), _clean_for_match(title)) if x}
+    artist_tokens = _split_artist_tokens(cleaned_artist or artist)
     a_low = _clean_for_match(cleaned_artist or artist)
-    raw_t_low = _clean_for_match(title)
-    raw_a_low = _clean_for_match(artist)
 
-    rows = []
-    for cand_t, cand_a in [(t_low, a_low), (raw_t_low, raw_a_low)]:
-        if cand_t and cand_a:
-            rows = (
+    by_id: Dict[str, Any] = {}
+
+    def _collect(q_rows: List[Any]) -> None:
+        for r in q_rows:
+            if r.id not in by_id:
+                by_id[r.id] = r
+
+    # 1. All plays sharing the exact video_id (covers featured-artist credit swaps on the same upload)
+    if video_id:
+        _collect(
+            db.query(
+                Stream.id,
+                Stream.played_at,
+                Stream.duration_ms,
+                Stream.is_qualified_play,
+                Stream.album_clean,
+                Stream.artist_clean,
+                Stream.track_clean,
+            )
+            .filter(Stream.video_id == video_id)
+            .all()
+        )
+
+    # 2. All plays matching cleaned/raw track title + any of the track's artist tokens
+    for cand_t in t_candidates:
+        if artist_tokens:
+            for tok in artist_tokens[:3]:
+                _collect(
+                    db.query(
+                        Stream.id,
+                        Stream.played_at,
+                        Stream.duration_ms,
+                        Stream.is_qualified_play,
+                        Stream.album_clean,
+                        Stream.artist_clean,
+                        Stream.track_clean,
+                    )
+                    .filter(
+                        func.lower(Stream.track_clean) == cand_t,
+                        func.lower(Stream.artist_clean).contains(tok),
+                    )
+                    .all()
+                )
+        elif a_low:
+            _collect(
                 db.query(
+                    Stream.id,
                     Stream.played_at,
                     Stream.duration_ms,
                     Stream.is_qualified_play,
@@ -67,55 +112,20 @@ def get_track_story(
                 )
                 .filter(
                     func.lower(Stream.track_clean) == cand_t,
-                    func.lower(Stream.artist_clean) == cand_a,
+                    func.lower(Stream.artist_clean) == a_low,
                 )
-                .order_by(Stream.played_at.asc())
-                .all()
-            )
-            if rows:
-                break
-    if not rows and video_id:
-        rows = (
-            db.query(
-                Stream.played_at,
-                Stream.duration_ms,
-                Stream.is_qualified_play,
-                Stream.album_clean,
-                Stream.artist_clean,
-                Stream.track_clean,
-            )
-            .filter(Stream.video_id == video_id)
-            .order_by(Stream.played_at.asc())
-            .all()
-        )
-    if not rows and t_low:
-        primary_artist = a_low.split(",")[0].split("&")[0].strip()
-        if primary_artist:
-            rows = (
-                db.query(
-                    Stream.played_at,
-                    Stream.duration_ms,
-                    Stream.is_qualified_play,
-                    Stream.album_clean,
-                    Stream.artist_clean,
-                    Stream.track_clean,
-                )
-                .filter(
-                    func.lower(Stream.track_clean) == t_low,
-                    func.lower(Stream.artist_clean).contains(primary_artist),
-                )
-                .order_by(Stream.played_at.asc())
                 .all()
             )
 
+    rows = sorted(by_id.values(), key=lambda r: r.played_at)
+
     artist_total_plays = 0
-    if a_low:
-        primary_artist = a_low.split(",")[0].split("&")[0].strip()
+    if artist_tokens:
         artist_total_plays = (
             db.query(func.count(Stream.id))
             .filter(
                 Stream.is_qualified_play == True,
-                func.lower(Stream.artist_clean) == (primary_artist or a_low),
+                func.lower(Stream.artist_clean).contains(artist_tokens[0]),
             )
             .scalar()
             or 0
@@ -141,26 +151,18 @@ def get_track_story(
             ),
         }
 
-    hour_sql = text(
-        "SELECT CAST(strftime('%H', datetime(played_at, :tz)) AS INTEGER) as hr, COUNT(*) as cnt "
-        "FROM streams WHERE lower(track_clean) = :t AND lower(artist_clean) = :a "
-        "GROUP BY hr ORDER BY cnt DESC LIMIT 1"
-    )
-    hr_row = None
-    try:
-        hr_row = db.execute(
-            hour_sql,
-            {"tz": tz_mod, "t": _clean_for_match(rows[0].track_clean), "a": _clean_for_match(rows[0].artist_clean)},
-        ).fetchone()
-    except Exception:
-        hr_row = None
-
     total_streams = len(rows)
     qualified = sum(1 for r in rows if r.is_qualified_play)
     total_ms = sum(r.duration_ms or 0 for r in rows)
     first_dt = rows[0].played_at
     last_dt = rows[-1].played_at
-    peak_hour = int(hr_row[0]) if hr_row and hr_row[0] is not None else first_dt.hour
+
+    hour_counts: Counter[int] = Counter()
+    delta = datetime.timedelta(minutes=tz_mins)
+    for r in rows:
+        local_dt = r.played_at + delta
+        hour_counts[local_dt.hour] += 1
+    peak_hour = hour_counts.most_common(1)[0][0] if hour_counts else (first_dt + delta).hour
     tod_label = _time_window_label(peak_hour)
     completion_rate = round((qualified / total_streams) * 100) if total_streams else 100
 
@@ -178,7 +180,7 @@ def get_track_story(
                 .all()
             )
             for nt, na in nearby:
-                if _clean_for_match(nt) not in (t_low, raw_t_low):
+                if _clean_for_match(nt) not in t_candidates:
                     sibling_counts[(nt, na)] += 1
         if sibling_counts:
             (sib_t, sib_a), sib_c = sibling_counts.most_common(1)[0]
@@ -188,7 +190,7 @@ def get_track_story(
         pass
 
     display_count = qualified if qualified > 0 else total_streams
-    first_str = first_dt.strftime("%b %Y")
+    first_str = (first_dt + delta).strftime("%b %Y")
     headline = f"{display_count} play{'s' if display_count != 1 else ''} · First heard {first_str} · Usually {tod_label}"
 
     return {

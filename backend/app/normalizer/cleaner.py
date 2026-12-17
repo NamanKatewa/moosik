@@ -17,6 +17,7 @@ DASH_REMASTER_RE = re.compile(
 )
 WATCHED_PREFIX_RE = re.compile(r"^watched\s+", re.IGNORECASE)
 TOPIC_SUFFIX_RE = re.compile(r"\s*-\s*topic$", re.IGNORECASE)
+PLAY_COUNT_SUFFIX_RE = re.compile(r"\s*[•·]\s*\d+\s+plays?(?:\s+this\s+week)?\s*$", re.IGNORECASE)
 FEAT_RE = re.compile(r"\s*[\(\[]?(?:feat|ft)\.?\s+[^)\]]+[\)\]]?", re.IGNORECASE)
 
 
@@ -34,10 +35,11 @@ def clean_track_title(raw_title: str) -> str:
 
 
 def clean_artist_name(raw_artist: str) -> str:
-    """Clean artist names by stripping YouTube Topic markers and trimming."""
+    """Clean artist names by stripping YouTube Topic markers, shelf play-count suffixes, and trimming."""
     if not raw_artist:
         return "Unknown Artist"
     text = TOPIC_SUFFIX_RE.sub("", raw_artist.strip())
+    text = PLAY_COUNT_SUFFIX_RE.sub("", text)
     text = " ".join(text.split()).strip()
     return text if text else "Unknown Artist"
 
