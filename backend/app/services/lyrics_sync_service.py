@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -38,6 +39,8 @@ logger = logging.getLogger("moosik.lyrics_sync")
 _SYNC_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="moosik-lyrics-sync")
 _SYNC_LOCK = threading.Lock()
 _SYNC_IN_FLIGHT: Dict[str, bool] = {}
+_SYNC_FAILED_UNTIL: Dict[str, float] = {}
+_SYNC_FAILED_COOLDOWN_SEC = 600.0
 _CACHED_RUNTIME_FFMPEG: Optional[str] = None
 
 
@@ -154,21 +157,25 @@ def _resolve_ffmpeg_bin() -> str:
 
 def _download_audio_file(video_id: str, tmp_dir: Path, name: str) -> Path:
     import yt_dlp
-    from .ytm_player import _ytdlp_js_runtimes
+    from .ytm_player import _classify_stream_error, _refresh_cookie_file, _ytdlp_base_opts
 
     out_tpl = str(tmp_dir / f"{name}.%(ext)s")
-    opts: Dict[str, Any] = {
-        "format": "bestaudio[ext=m4a]/bestaudio/best",
-        "outtmpl": out_tpl,
-        "noplaylist": True,
-        "quiet": True,
-        "no_warnings": True,
-    }
-    js_rt = _ytdlp_js_runtimes()
-    if js_rt:
-        opts["js_runtimes"] = js_rt
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        ydl.download([f"https://www.youtube.com/watch?v={video_id}"])
+    url = f"https://www.youtube.com/watch?v={video_id}"
+
+    for attempt in range(2):
+        opts = _ytdlp_base_opts()
+        opts["format"] = "bestaudio[ext=m4a]/bestaudio/best"
+        opts["outtmpl"] = out_tpl
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.download([url])
+            break
+        except Exception as exc:
+            classified = _classify_stream_error(exc)
+            if attempt == 0 and classified.code in ("youtube_verification", "youtube_format"):
+                _refresh_cookie_file(force=True)
+                continue
+            raise
 
     files = [
         p for p in tmp_dir.glob(f"{name}.*")
@@ -242,6 +249,8 @@ def _run_sync_job(
                     db.close()
                 upload_community_synced_lines(video_id, synced, lang)
     except Exception as exc:
+        with _SYNC_LOCK:
+            _SYNC_FAILED_UNTIL[video_id] = time.monotonic() + _SYNC_FAILED_COOLDOWN_SEC
         logger.warning(f"Auto-sync failed for {video_id}: {exc}")
     finally:
         with _SYNC_LOCK:
@@ -257,9 +266,15 @@ def schedule_auto_sync(
     """Schedule background Demucs + stable-ts alignment for audio tracks if ML deps are available."""
     if not is_auto_sync_available() or not lines:
         return False
+    now = time.monotonic()
     with _SYNC_LOCK:
         if _SYNC_IN_FLIGHT.get(video_id):
             return True
+        failed_until = _SYNC_FAILED_UNTIL.get(video_id)
+        if failed_until is not None:
+            if now < failed_until:
+                return False
+            _SYNC_FAILED_UNTIL.pop(video_id, None)
         _SYNC_IN_FLIGHT[video_id] = True
     _SYNC_EXECUTOR.submit(
         _run_sync_job,
