@@ -33,6 +33,7 @@ export default function CrateDigLab() {
   // Blind Taste Flight
   const [flight, setFlight] = useState<BlindFlightResponse | null>(null);
   const [loadingFlight, setLoadingFlight] = useState(false);
+  const [flightError, setFlightError] = useState<string | null>(null);
   const [revealedSleeves, setRevealedSleeves] = useState<Record<string, boolean>>({});
 
   // Sonic Bridge A -> B
@@ -42,6 +43,7 @@ export default function CrateDigLab() {
   const [bridgeBArtist, setBridgeBArtist] = useState("M83");
   const [bridgeResult, setBridgeResult] = useState<MomentMixtapeResponse | null>(null);
   const [bridging, setBridging] = useState(false);
+  const [bridgeError, setBridgeError] = useState<string | null>(null);
   const [bridgeModalOpen, setBridgeModalOpen] = useState(false);
 
   // Forgotten Gems + Blind Spots
@@ -51,14 +53,17 @@ export default function CrateDigLab() {
   const [creditArtistInput, setCreditArtistInput] = useState(currentTrack?.artist || "");
   const [credits, setCredits] = useState<ArtistCreditsResponse | null>(null);
   const [loadingCredits, setLoadingCredits] = useState(false);
+  const [creditsError, setCreditsError] = useState<string | null>(null);
 
   const loadBlindFlight = async () => {
     setLoadingFlight(true);
+    setFlightError(null);
     setRevealedSleeves({});
     try {
       const res = await getBlindFlight(6);
       setFlight(res);
-    } catch {
+    } catch (err) {
+      setFlightError(err instanceof Error ? err.message : "Could not pull white-label sleeves.");
     } finally {
       setLoadingFlight(false);
     }
@@ -72,6 +77,7 @@ export default function CrateDigLab() {
   const handleBuildBridge = async () => {
     if (!bridgeA.trim() || !bridgeB.trim()) return;
     setBridging(true);
+    setBridgeError(null);
     try {
       const res = await buildMomentMixtape({
         seed_track: bridgeA.trim(),
@@ -79,7 +85,11 @@ export default function CrateDigLab() {
         bridge_target: { title: bridgeB.trim(), artist: bridgeBArtist.trim() },
       });
       setBridgeResult(res);
-    } catch {
+      if (!res.tracks?.length) {
+        setBridgeError("No stepping-stone tracks could be built between those two songs.");
+      }
+    } catch (err) {
+      setBridgeError(err instanceof Error ? err.message : "Could not build sonic bridge.");
     } finally {
       setBridging(false);
     }
@@ -90,10 +100,12 @@ export default function CrateDigLab() {
     if (!target) return;
     setCreditArtistInput(target);
     setLoadingCredits(true);
+    setCreditsError(null);
     try {
       const res = await getArtistCredits(target);
       setCredits(res);
-    } catch {
+    } catch (err) {
+      setCreditsError(err instanceof Error ? err.message : "Could not load MusicBrainz credits.");
     } finally {
       setLoadingCredits(false);
     }
@@ -124,6 +136,9 @@ export default function CrateDigLab() {
           </button>
         </div>
 
+        {flightError && (
+          <p className="text-xs font-mono text-rose-300">{flightError}</p>
+        )}
         {loadingFlight && !flight ? (
           <div className="flex items-center gap-2 py-8 text-xs font-mono text-[#AAAAAA]">
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -268,38 +283,56 @@ export default function CrateDigLab() {
               {bridging && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               Build Bridge
             </button>
-            {bridgeResult?.tracks?.length ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => playList(bridgeResult.tracks, 0, false)}
-                  className="inline-flex items-center gap-1 rounded-full bg-emerald-400 text-black px-3.5 py-1.5 text-xs font-semibold"
-                >
-                  <Play className="h-3 w-3 fill-current" />
-                  Play Bridge
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBridgeModalOpen(true)}
-                  className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs text-white"
-                >
-                  J-Card
-                </button>
-              </>
-            ) : null}
-          </div>
-          {bridgeResult?.tracks?.length ? (
-            <div className="max-h-44 overflow-y-auto divide-y divide-white/[0.06]">
-              {bridgeResult.tracks.map((t, i) => (
-                <div key={`${t.video_id}-${i}`} className="py-1.5 flex items-center justify-between text-xs">
-                  <span className="text-white truncate">
-                    <span className="font-mono text-[#717171] mr-2">{i + 1}.</span>
-                    {t.title} <span className="text-[#AAAAAA]">· {t.artist}</span>
-                  </span>
-                </div>
-              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setBridgeA(bridgeB);
+                  setBridgeAArtist(bridgeBArtist);
+                  setBridgeB(bridgeA);
+                  setBridgeBArtist(bridgeAArtist);
+                }}
+                className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs text-white hover:bg-white/10"
+              >
+                Swap A/B
+              </button>
+              {bridgeResult?.tracks?.length ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => playList(bridgeResult.tracks, 0, false)}
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-400 text-black px-3.5 py-1.5 text-xs font-semibold"
+                  >
+                    <Play className="h-3 w-3 fill-current" />
+                    Play Bridge
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBridgeModalOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs text-white"
+                  >
+                    J-Card
+                  </button>
+                </>
+              ) : null}
             </div>
-          ) : null}
+            {bridgeError && <p className="text-xs font-mono text-rose-300">{bridgeError}</p>}
+            {bridgeResult?.tracks?.length ? (
+              <div className="max-h-44 overflow-y-auto divide-y divide-white/[0.06]">
+                {bridgeResult.tracks.map((t, i) => (
+                  <button
+                    key={`${t.video_id}-${i}`}
+                    type="button"
+                    onClick={() => void playTrack(t)}
+                    className="w-full py-1.5 flex items-center justify-between text-xs text-left hover:bg-white/[0.04] px-1.5 rounded"
+                  >
+                    <span className="text-white truncate">
+                      <span className="font-mono text-[#717171] mr-2">{i + 1}.</span>
+                      {t.title} <span className="text-[#AAAAAA]">· {t.artist}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
         </section>
 
         {/* Producer & Collaborator Rabbit Hole */}
@@ -318,6 +351,9 @@ export default function CrateDigLab() {
               type="text"
               value={creditArtistInput}
               onChange={(e) => setCreditArtistInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !loadingCredits) void handleFetchCredits();
+              }}
               placeholder="Enter artist (e.g. Frank Ocean, Tame Impala)"
               className="flex-1 rounded-lg border border-white/10 bg-[#161616] px-3 py-1.5 text-xs text-white"
             />
@@ -331,6 +367,23 @@ export default function CrateDigLab() {
               Trace
             </button>
           </div>
+
+          {!credits && !loadingCredits && pgData?.obsessions?.length ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-mono text-[10px] text-[#717171] mr-1">Try:</span>
+              {pgData.obsessions.slice(0, 4).map((o) => (
+                <button
+                  key={o.artist}
+                  type="button"
+                  onClick={() => void handleFetchCredits(o.artist)}
+                  className="rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/10 px-2.5 py-0.5 text-[11px] text-white/80"
+                >
+                  {o.artist}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {creditsError && <p className="text-xs font-mono text-rose-300">{creditsError}</p>}
 
           {credits && (
             <div className="space-y-3">

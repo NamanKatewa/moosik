@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Calendar,
   CheckCircle2,
@@ -43,12 +43,30 @@ export default function HistoryPlayground() {
   const [sliceBVal, setSliceBVal] = useState("2026");
   const [clashData, setClashData] = useState<EraClashResponse | null>(null);
   const [clashing, setClashing] = useState(false);
+  const [clashError, setClashError] = useState<string | null>(null);
 
   // Trivia state
   const [triviaIdx, setTriviaIdx] = useState(0);
   const [triviaPick, setTriviaPick] = useState<string | null>(null);
   const [triviaScore, setTriviaScore] = useState(0);
-  const [audioClipRef, setAudioClipRef] = useState<HTMLAudioElement | null>(null);
+  const audioClipRef = useRef<HTMLAudioElement | null>(null);
+  const audioStopTimerRef = useRef<number | null>(null);
+  const reliveSectionRef = useRef<HTMLElement | null>(null);
+
+  const stopSnippet = () => {
+    if (audioStopTimerRef.current !== null) {
+      window.clearTimeout(audioStopTimerRef.current);
+      audioStopTimerRef.current = null;
+    }
+    if (audioClipRef.current) {
+      audioClipRef.current.pause();
+      audioClipRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => stopSnippet();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -79,8 +97,11 @@ export default function HistoryPlayground() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const loadReliveDate = async (dateStr: string) => {
+  const loadReliveDate = async (dateStr: string, scrollToSection: boolean = false) => {
     setSelectedDate(dateStr);
+    if (scrollToSection) {
+      reliveSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
     try {
       const rel = await getReliveDay(dateStr);
       setReliveData(rel);
@@ -97,6 +118,7 @@ export default function HistoryPlayground() {
 
   const handleBuildClash = async () => {
     setClashing(true);
+    setClashError(null);
     try {
       const res = await createEraClash(
         { kind: sliceAKind, value: sliceAVal },
@@ -104,7 +126,11 @@ export default function HistoryPlayground() {
         6
       );
       setClashData(res);
-    } catch {
+      if (!res.tracks?.length) {
+        setClashError("No matching tracks found for one or both slices.");
+      }
+    } catch (err) {
+      setClashError(err instanceof Error ? err.message : "Could not build era clash.");
     } finally {
       setClashing(false);
     }
@@ -139,14 +165,22 @@ export default function HistoryPlayground() {
 
   const playSnippet = (url: string) => {
     try {
-      if (audioClipRef) audioClipRef.pause();
+      stopSnippet();
       const a = new Audio(url);
-      setAudioClipRef(a);
-      a.currentTime = 4;
-      void a.play();
-      setTimeout(() => {
-        a.pause();
-      }, 1900);
+      audioClipRef.current = a;
+      const startPlayback = () => {
+        try {
+          if (Number.isFinite(a.duration) && a.duration > 6) {
+            a.currentTime = 4;
+          }
+        } catch {}
+        void a.play().catch(() => {});
+        audioStopTimerRef.current = window.setTimeout(() => {
+          a.pause();
+        }, 1900);
+      };
+      a.addEventListener("loadedmetadata", startPlayback, { once: true });
+      a.load();
     } catch {}
   };
 
@@ -165,7 +199,7 @@ export default function HistoryPlayground() {
   return (
     <div className="space-y-8">
       {/* 1. Re-live That Day */}
-      <section className="rounded-2xl border border-white/10 bg-[#0F0F0F] p-5 sm:p-6 space-y-4">
+      <section ref={reliveSectionRef} className="rounded-2xl border border-white/10 bg-[#0F0F0F] p-5 sm:p-6 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-semibold text-white tracking-tight flex items-center gap-2">
@@ -280,8 +314,16 @@ export default function HistoryPlayground() {
               <select
                 value={sliceAKind}
                 onChange={(e) => {
-                  setSliceAKind(e.target.value);
-                  setSliceAVal(e.target.value === "platform" ? "spotify" : e.target.value === "time_of_day" ? "night" : "2023");
+                  const k = e.target.value;
+                  setSliceAKind(k);
+                  const years = pgData?.calendar?.available_years || [];
+                  setSliceAVal(
+                    k === "platform"
+                      ? "spotify"
+                      : k === "time_of_day"
+                      ? "night"
+                      : String(years[years.length - 1] || 2023)
+                  );
                 }}
                 className="w-full rounded border border-white/10 bg-[#0F0F0F] px-2 py-1 text-white"
               >
@@ -289,13 +331,45 @@ export default function HistoryPlayground() {
                 <option value="platform">Platform</option>
                 <option value="time_of_day">Time of Day</option>
               </select>
-              <input
-                type="text"
-                value={sliceAVal}
-                onChange={(e) => setSliceAVal(e.target.value)}
-                placeholder="2023 / spotify / night"
-                className="w-full rounded border border-white/10 bg-[#0F0F0F] px-2 py-1 font-mono text-white"
-              />
+              {sliceAKind === "platform" ? (
+                <select
+                  value={sliceAVal}
+                  onChange={(e) => setSliceAVal(e.target.value)}
+                  className="w-full rounded border border-white/10 bg-[#0F0F0F] px-2 py-1 font-mono text-white"
+                >
+                  <option value="spotify">Spotify</option>
+                  <option value="youtube">YouTube Music</option>
+                </select>
+              ) : sliceAKind === "time_of_day" ? (
+                <select
+                  value={sliceAVal}
+                  onChange={(e) => setSliceAVal(e.target.value)}
+                  className="w-full rounded border border-white/10 bg-[#0F0F0F] px-2 py-1 font-mono text-white"
+                >
+                  <option value="night">Late Night (10 PM - 5 AM)</option>
+                  <option value="morning">Morning (5 AM - 12 PM)</option>
+                  <option value="afternoon">Afternoon (12 PM - 5 PM)</option>
+                  <option value="evening">Evening (5 PM - 10 PM)</option>
+                </select>
+              ) : pgData?.calendar?.available_years?.length ? (
+                <select
+                  value={sliceAVal}
+                  onChange={(e) => setSliceAVal(e.target.value)}
+                  className="w-full rounded border border-white/10 bg-[#0F0F0F] px-2 py-1 font-mono text-white"
+                >
+                  {pgData.calendar.available_years.map((yr) => (
+                    <option key={yr} value={String(yr)}>{yr}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={sliceAVal}
+                  onChange={(e) => setSliceAVal(e.target.value)}
+                  placeholder="2023"
+                  className="w-full rounded border border-white/10 bg-[#0F0F0F] px-2 py-1 font-mono text-white"
+                />
+              )}
             </div>
 
             <div className="space-y-1.5 rounded-xl border border-white/10 bg-[#161616] p-3">
@@ -303,8 +377,16 @@ export default function HistoryPlayground() {
               <select
                 value={sliceBKind}
                 onChange={(e) => {
-                  setSliceBKind(e.target.value);
-                  setSliceBVal(e.target.value === "platform" ? "youtube" : e.target.value === "time_of_day" ? "day" : "2026");
+                  const k = e.target.value;
+                  setSliceBKind(k);
+                  const years = pgData?.calendar?.available_years || [];
+                  setSliceBVal(
+                    k === "platform"
+                      ? "youtube"
+                      : k === "time_of_day"
+                      ? "day"
+                      : String(years[0] || 2026)
+                  );
                 }}
                 className="w-full rounded border border-white/10 bg-[#0F0F0F] px-2 py-1 text-white"
               >
@@ -312,13 +394,46 @@ export default function HistoryPlayground() {
                 <option value="platform">Platform</option>
                 <option value="time_of_day">Time of Day</option>
               </select>
-              <input
-                type="text"
-                value={sliceBVal}
-                onChange={(e) => setSliceBVal(e.target.value)}
-                placeholder="2026 / youtube / day"
-                className="w-full rounded border border-white/10 bg-[#0F0F0F] px-2 py-1 font-mono text-white"
-              />
+              {sliceBKind === "platform" ? (
+                <select
+                  value={sliceBVal}
+                  onChange={(e) => setSliceBVal(e.target.value)}
+                  className="w-full rounded border border-white/10 bg-[#0F0F0F] px-2 py-1 font-mono text-white"
+                >
+                  <option value="youtube">YouTube Music</option>
+                  <option value="spotify">Spotify</option>
+                </select>
+              ) : sliceBKind === "time_of_day" ? (
+                <select
+                  value={sliceBVal}
+                  onChange={(e) => setSliceBVal(e.target.value)}
+                  className="w-full rounded border border-white/10 bg-[#0F0F0F] px-2 py-1 font-mono text-white"
+                >
+                  <option value="day">Daytime (5 AM - 10 PM)</option>
+                  <option value="night">Late Night (10 PM - 5 AM)</option>
+                  <option value="morning">Morning (5 AM - 12 PM)</option>
+                  <option value="afternoon">Afternoon (12 PM - 5 PM)</option>
+                  <option value="evening">Evening (5 PM - 10 PM)</option>
+                </select>
+              ) : pgData?.calendar?.available_years?.length ? (
+                <select
+                  value={sliceBVal}
+                  onChange={(e) => setSliceBVal(e.target.value)}
+                  className="w-full rounded border border-white/10 bg-[#0F0F0F] px-2 py-1 font-mono text-white"
+                >
+                  {pgData.calendar.available_years.map((yr) => (
+                    <option key={yr} value={String(yr)}>{yr}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={sliceBVal}
+                  onChange={(e) => setSliceBVal(e.target.value)}
+                  placeholder="2026"
+                  className="w-full rounded border border-white/10 bg-[#0F0F0F] px-2 py-1 font-mono text-white"
+                />
+              )}
             </div>
           </div>
 
@@ -343,6 +458,7 @@ export default function HistoryPlayground() {
               </button>
             ) : null}
           </div>
+          {clashError && <p className="text-xs font-mono text-rose-300">{clashError}</p>}
 
           {clashData?.items?.length ? (
             <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
@@ -447,6 +563,7 @@ export default function HistoryPlayground() {
                     <button
                       type="button"
                       onClick={() => {
+                        stopSnippet();
                         setTriviaIdx((i) => i + 1);
                         setTriviaPick(null);
                       }}
@@ -458,6 +575,7 @@ export default function HistoryPlayground() {
                     <button
                       type="button"
                       onClick={() => {
+                        stopSnippet();
                         setTriviaIdx(0);
                         setTriviaPick(null);
                         setTriviaScore(0);
@@ -504,12 +622,17 @@ export default function HistoryPlayground() {
                 )}
                 <div className="space-y-1.5">
                   {w.signature_artists.map((a) => (
-                    <div key={a.artist} className="flex items-center justify-between gap-2 text-xs">
+                    <button
+                      key={a.artist}
+                      type="button"
+                      onClick={() => void playTrackByQuery(a.artist, "")}
+                      className="w-full flex items-center justify-between gap-2 text-xs rounded px-1.5 py-0.5 hover:bg-white/[0.06] text-left transition-colors"
+                    >
                       <span className="text-white truncate">{a.artist}</span>
                       <span className="font-mono text-[10px] text-emerald-300 shrink-0">
                         {a.lift}x
                       </span>
-                    </div>
+                    </button>
                   ))}
                   {w.signature_artists.length === 0 && (
                     <p className="text-[11px] text-[#717171]">Steady mix across hours.</p>
@@ -667,13 +790,16 @@ export default function HistoryPlayground() {
             <div className="flex flex-wrap gap-1.5">
               {pgData.calendar.days.map((d) => {
                 const alpha = 0.25 + Math.min(0.75, (d.hours / maxCalHours) * 0.75);
+                const isSelectedDay = selectedDate === d.date;
                 return (
                   <button
                     key={d.date}
                     type="button"
-                    onClick={() => void loadReliveDate(d.date)}
+                    onClick={() => void loadReliveDate(d.date, true)}
                     title={`${d.date}: ${d.hours}h (${d.plays} plays) · ${d.primary_genre || "Mixed"}`}
-                    className="h-3.5 w-3.5 rounded-[3px] transition-transform hover:scale-125"
+                    className={`h-3.5 w-3.5 rounded-[3px] transition-transform hover:scale-125 ${
+                      isSelectedDay ? "ring-2 ring-white scale-125" : ""
+                    }`}
                     style={{
                       backgroundColor: `hsla(${d.hue}, 80%, 56%, ${alpha.toFixed(2)})`,
                     }}

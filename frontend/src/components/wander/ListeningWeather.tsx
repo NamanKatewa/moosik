@@ -11,11 +11,14 @@ export default function ListeningWeather() {
   const [target, setTarget] = useState<string>("");
   const [data, setData] = useState<ListeningWeatherResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setErrorMsg(null);
     getListeningWeather(scope, target || undefined)
       .then((res) => {
         if (!cancelled) {
@@ -23,14 +26,18 @@ export default function ListeningWeather() {
           if (!target && res.target) setTarget(res.target);
         }
       })
-      .catch(() => {})
+      .catch((err) => {
+        if (!cancelled) {
+          setErrorMsg(err instanceof Error ? err.message : "Could not load weather forecast.");
+        }
+      })
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [scope, target]);
+  }, [scope, target, reloadKey]);
 
   // Soft animated atmospheric sky canvas
   useEffect(() => {
@@ -38,6 +45,20 @@ export default function ListeningWeather() {
     if (!canvas || !data) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+
+    let cssW = canvas.clientWidth || 640;
+    let cssH = canvas.clientHeight || 320;
+    const applySize = () => {
+      const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+      cssW = canvas.clientWidth || 640;
+      cssH = canvas.clientHeight || 320;
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    applySize();
+    const ro = new ResizeObserver(applySize);
+    ro.observe(canvas);
 
     const particles = Array.from({ length: 48 }, (_, i) => ({
       x: (i * 97) % 1000 / 1000,
@@ -48,8 +69,8 @@ export default function ListeningWeather() {
 
     let raf = 0;
     const render = (now: number) => {
-      const w = (canvas.width = canvas.clientWidth || 640);
-      const h = (canvas.height = canvas.clientHeight || 320);
+      const w = cssW;
+      const h = cssH;
 
       const grad = ctx.createLinearGradient(0, 0, 0, h);
       grad.addColorStop(0, data.palette.sky_top);
@@ -101,7 +122,10 @@ export default function ListeningWeather() {
     };
 
     raf = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
   }, [data]);
 
   const ConditionIcon =
@@ -187,6 +211,17 @@ export default function ListeningWeather() {
           <Loader2 className="h-4 w-4 animate-spin" />
           Reading atmospheric archive...
         </div>
+      ) : errorMsg && !data ? (
+        <div className="h-56 rounded-2xl border border-rose-500/25 bg-[#0F0F0F] flex flex-col items-center justify-center gap-3 text-xs font-mono text-rose-300">
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setReloadKey((k) => k + 1)}
+            className="rounded-full border border-white/15 bg-white/10 px-3.5 py-1.5 text-white hover:bg-white/15"
+          >
+            Retry
+          </button>
+        </div>
       ) : data ? (
         <div className="relative overflow-hidden rounded-2xl border border-white/15 bg-[#0B0C10]">
           <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
@@ -265,12 +300,14 @@ export default function ListeningWeather() {
                   </p>
                   <div className="space-y-2">
                     {data.featured_artists.map((a) => (
-                      <div
+                      <button
                         key={a.artist}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-white/5 bg-white/[0.03] px-3 py-2"
+                        type="button"
+                        onClick={() => void playTrackByQuery(a.artist, "")}
+                        className="w-full flex items-center justify-between gap-2 rounded-lg border border-white/5 bg-white/[0.03] hover:bg-white/10 px-3 py-2 text-left transition-colors group"
                       >
                         <div className="min-w-0">
-                          <p className="text-xs font-semibold text-white truncate">{a.artist}</p>
+                          <p className="text-xs font-semibold text-white truncate group-hover:underline">{a.artist}</p>
                           {a.genres.length > 0 && (
                             <p className="text-[10px] font-mono text-white/55 truncate">
                               {a.genres.join(" · ")}
@@ -280,7 +317,7 @@ export default function ListeningWeather() {
                         <span className="font-mono text-[11px] text-amber-300 shrink-0">
                           {a.plays} plays
                         </span>
-                      </div>
+                      </button>
                     ))}
                   </div>
                 </div>

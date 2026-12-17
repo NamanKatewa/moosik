@@ -58,12 +58,14 @@ export default function WanderPage() {
       </div>
 
       <div>
-        {tab === "rabbit-hole" && <RabbitHoleTrail initialSeed={rabbitSeed} />}
+        <div className={tab === "rabbit-hole" ? "block" : "hidden"}>
+          <RabbitHoleTrail initialSeed={rabbitSeed} />
+        </div>
         {tab === "weather" && <ListeningWeather />}
         {tab === "constellation" && (
           <ListeningConstellation
             onStartRabbitHole={(seed) => {
-              setRabbitSeed(seed);
+              setRabbitSeed({ ...seed });
               setTab("rabbit-hole");
             }}
           />

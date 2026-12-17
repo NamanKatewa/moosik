@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowRight,
   Compass,
@@ -48,45 +48,73 @@ export default function RabbitHoleTrail({ initialSeed }: RabbitHoleTrailProps) {
   const [trail, setTrail] = useState<RabbitHoleStep[]>([]);
   const [alternates, setAlternates] = useState<RabbitHoleStep[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadingDir, setLoadingDir] = useState<Direction | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [mixtapeOpen, setMixtapeOpen] = useState(false);
 
   const activeTip = trail[trail.length - 1] || null;
 
   const takeStep = async (
     direction: Direction,
-    overrideSeed?: { track?: string; artist?: string; video_id?: string }
+    overrideSeed?: { track?: string; artist?: string; video_id?: string | null; resetTrail?: boolean }
   ) => {
     setLoading(true);
+    setLoadingDir(direction);
+    setErrorMsg(null);
     try {
-      const seedT = overrideSeed?.track ?? activeTip?.track.title ?? seedTrackInput.trim();
-      const seedA = overrideSeed?.artist ?? activeTip?.track.artist ?? seedArtistInput.trim();
-      const seedV = overrideSeed?.video_id ?? activeTip?.track.video_id ?? undefined;
-      const exclude = trail.map(
+      const currentTrail = overrideSeed?.resetTrail ? [] : trail;
+      const tip = currentTrail[currentTrail.length - 1] || null;
+      const seedT = overrideSeed?.track ?? tip?.track.title ?? seedTrackInput.trim();
+      const seedA = overrideSeed?.artist ?? tip?.track.artist ?? seedArtistInput.trim();
+      const seedV = overrideSeed?.video_id ?? tip?.track.video_id ?? undefined;
+      const exclude = currentTrail.map(
         (s) => `${s.track.artist.toLowerCase()}::${s.track.title.toLowerCase()}`
       );
       const res = await stepRabbitHole({
         seed_track: seedT || undefined,
         seed_artist: seedA || undefined,
-        seed_video_id: seedV,
+        seed_video_id: seedV || undefined,
         direction,
         exclude_keys: exclude,
       });
       if (res.steps.length > 0) {
-        setTrail((prev) => [...prev, res.steps[0]]);
+        setTrail([...currentTrail, res.steps[0]]);
         setAlternates(res.steps.slice(1));
         if (!seedTrackInput && res.seed.track) setSeedTrackInput(res.seed.track);
         if (!seedArtistInput && res.seed.artist) setSeedArtistInput(res.seed.artist);
+      } else {
+        setErrorMsg("No matching next step found from here. Try another direction or reset.");
       }
-    } catch {
-      // Ignore transient errors
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Could not load the next step.");
     } finally {
       setLoading(false);
+      setLoadingDir(null);
     }
   };
 
-  const handleBranchPick = (alt: RabbitHoleStep) => {
-    setTrail((prev) => [...prev, alt]);
+  useEffect(() => {
+    if (!initialSeed) return;
+    setSeedTrackInput(initialSeed.track || "");
+    setSeedArtistInput(initialSeed.artist || "");
+    setTrail([]);
     setAlternates([]);
+    void takeStep("side_street", {
+      track: initialSeed.track,
+      artist: initialSeed.artist,
+      video_id: initialSeed.video_id,
+      resetTrail: true,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialSeed]);
+
+  const handleBranchPick = (alt: RabbitHoleStep) => {
+    setTrail((prev) => {
+      if (prev.length === 0) return [alt];
+      const oldTip = prev[prev.length - 1];
+      setAlternates((alts) => [oldTip, ...alts.filter((a) => a.track.video_id !== alt.track.video_id)]);
+      return [...prev.slice(0, -1), alt];
+    });
   };
 
   const handleTakeMeBack = () => {
@@ -161,6 +189,9 @@ export default function RabbitHoleTrail({ initialSeed }: RabbitHoleTrailProps) {
             type="text"
             value={seedTrackInput}
             onChange={(e) => setSeedTrackInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !loading) void takeStep("side_street");
+            }}
             placeholder="Starting song (leave blank to pick from top history)"
             className="sm:col-span-5 rounded-lg border border-white/10 bg-[#161616] px-3 py-2 text-xs text-white placeholder-[#717171] focus:border-white/30 focus:outline-none"
           />
@@ -168,6 +199,9 @@ export default function RabbitHoleTrail({ initialSeed }: RabbitHoleTrailProps) {
             type="text"
             value={seedArtistInput}
             onChange={(e) => setSeedArtistInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !loading) void takeStep("side_street");
+            }}
             placeholder="Artist name"
             className="sm:col-span-4 rounded-lg border border-white/10 bg-[#161616] px-3 py-2 text-xs text-white placeholder-[#717171] focus:border-white/30 focus:outline-none"
           />
@@ -182,6 +216,7 @@ export default function RabbitHoleTrail({ initialSeed }: RabbitHoleTrailProps) {
                   track: currentTrack.title,
                   artist: currentTrack.artist,
                   video_id: currentTrack.video_id,
+                  resetTrail: true,
                 });
               }}
               className="sm:col-span-3 inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs font-medium text-amber-200 hover:bg-amber-400/20"
@@ -203,7 +238,9 @@ export default function RabbitHoleTrail({ initialSeed }: RabbitHoleTrailProps) {
               title={opt.hint}
               className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] hover:bg-white/15 px-3.5 py-1.5 text-xs font-medium text-white disabled:opacity-50 transition-colors"
             >
-              {opt.id === "forgotten" ? (
+              {loadingDir === opt.id ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
+              ) : opt.id === "forgotten" ? (
                 <History className="h-3.5 w-3.5 text-amber-300" />
               ) : (
                 <Compass className="h-3.5 w-3.5 text-sky-300" />
@@ -211,8 +248,10 @@ export default function RabbitHoleTrail({ initialSeed }: RabbitHoleTrailProps) {
               <span>{opt.label}</span>
             </button>
           ))}
-          {loading && <Loader2 className="h-4 w-4 animate-spin text-amber-400 ml-1" />}
         </div>
+        {errorMsg && (
+          <p className="text-xs text-rose-300 font-mono pt-1">{errorMsg}</p>
+        )}
       </div>
 
       {/* Interactive Trail */}
