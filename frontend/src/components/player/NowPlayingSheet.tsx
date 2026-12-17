@@ -4,11 +4,14 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import Link from "next/link";
 import { BookmarkPlus, ListMusic, ListPlus, Loader2, Music2, Play, Radio, Trash2, X } from "lucide-react";
 import { getArtworkSrc, PlayerShelfItem } from "@/lib/api";
+import { useRoomMood } from "@/lib/roomMood";
 import BetterLyricsView from "./BetterLyricsView";
 import CustomVideoPlayer from "./CustomVideoPlayer";
+import DimRoomOverlay from "./DimRoomOverlay";
 import KawarpBackdrop from "./KawarpBackdrop";
 import OscilloscopeCanvas from "./OscilloscopeCanvas";
 import { usePlayer } from "./PlayerContext";
+import SwissPosterLyrics from "./SwissPosterLyrics";
 import TrackArtwork from "./TrackArtwork";
 import YouAndThisSongCard from "./YouAndThisSongCard";
 
@@ -105,20 +108,7 @@ export default function NowPlayingSheet() {
   }>({ left: 0, width: 0, ready: false, animate: false });
 
   const [drawerTab, setDrawerTab] = useState<"upnext" | "related" | null>(null);
-  const [roomMood, setRoomMoodState] = useState<"room" | "crt">(() => {
-    if (typeof window === "undefined") return "room";
-    try {
-      const saved = localStorage.getItem("moosik_room_mood");
-      if (saved === "room" || saved === "crt") return saved;
-    } catch {}
-    return "room";
-  });
-  const setRoomMood = useCallback((next: "room" | "crt") => {
-    setRoomMoodState(next);
-    try {
-      localStorage.setItem("moosik_room_mood", next);
-    } catch {}
-  }, []);
+  const [roomMood, setRoomMood] = useRoomMood();
 
   const [reducedMotion, setReducedMotion] = useState(false);
   const [artworkChoice, setArtworkChoice] = useState<"auto" | "apple" | "canvas" | "static">("auto");
@@ -130,15 +120,15 @@ export default function NowPlayingSheet() {
   const [coverVideoEl, setCoverVideoEl] = useState<HTMLVideoElement | null>(null);
   const [coverVideoReady, setCoverVideoReady] = useState(false);
   const [artworkSettled, setArtworkSettled] = useState(true);
-  const [lyricsViewStyle, setLyricsViewStyle] = useState<"word" | "line" | "hide">(() => {
-    if (typeof window === "undefined") return "word";
+  const [lyricsViewStyle, setLyricsViewStyle] = useState<"word" | "line" | "poster" | "hide">(() => {
+    if (typeof window === "undefined") return "poster";
     try {
       const saved = localStorage.getItem("moosik_lyrics_view_style");
-      if (saved === "word" || saved === "line" || saved === "hide") return saved;
+      if (saved === "word" || saved === "line" || saved === "poster" || saved === "hide") return saved;
     } catch {}
-    return "word";
+    return "poster";
   });
-  const setGlobalLyricsViewStyle = useCallback((next: "word" | "line" | "hide") => {
+  const setGlobalLyricsViewStyle = useCallback((next: "word" | "line" | "poster" | "hide") => {
     setLyricsViewStyle(next);
     try {
       localStorage.setItem("moosik_lyrics_view_style", next);
@@ -151,7 +141,7 @@ export default function NowPlayingSheet() {
     if (typeof window === "undefined") return;
     const onSync = (e: Event) => {
       const next = (e as CustomEvent).detail;
-      if (next === "word" || next === "line" || next === "hide") {
+      if (next === "word" || next === "line" || next === "poster" || next === "hide") {
         setLyricsViewStyle(next);
       }
     };
@@ -159,6 +149,11 @@ export default function NowPlayingSheet() {
     return () => window.removeEventListener("moosik:lyrics-style", onSync);
   }, []);
   const prevTrackForSettleRef = useRef<string | null>(null);
+  const roomBackdropRef = useRef<HTMLDivElement | null>(null);
+  const getRoomCanvas = useCallback(
+    () => roomBackdropRef.current?.querySelector("canvas") ?? null,
+    []
+  );
 
   useEffect(() => {
     const vid = currentTrack?.video_id ?? null;
@@ -361,21 +356,47 @@ export default function NowPlayingSheet() {
       style={{ visibility: sheetPaintHidden ? "hidden" : "visible", willChange: "transform, opacity" }}
     >
       {/* Room Mood Visual Backdrops */}
-      {roomMood === "room" ? (
+      {(roomMood === "room" || roomMood === "amber") && (
         <KawarpBackdrop
           artworkUrl={ambientArtwork}
           audioElement={showEmbedFallback ? null : audioElement}
           videoElement={backdropVideoElement}
           artworkStageRef={showCustomVideo || showEmbedFallback ? undefined : artworkStageRef}
+          backdropContainerRef={roomBackdropRef}
           active={sheetOpen}
           isPlaying={isPlaying}
           isBuffering={isBuffering}
+          opacity={roomMood === "amber" ? 0.26 : 0.95}
         />
-      ) : (
+      )}
+      {roomMood === "amber" && (
+        <DimRoomOverlay
+          artworkUrl={ambientArtwork}
+          videoElement={backdropVideoElement}
+          getRoomCanvas={getRoomCanvas}
+          audioElement={showEmbedFallback ? null : audioElement}
+          isPlaying={isPlaying}
+          active={sheetOpen}
+        />
+      )}
+      {roomMood === "crt" && (
         <OscilloscopeCanvas
           videoId={currentTrack?.video_id}
           artworkUrl={ambientArtwork}
           videoElement={backdropVideoElement}
+          audioElement={showEmbedFallback ? null : audioElement}
+          isPlaying={isPlaying}
+          active={sheetOpen}
+          getPlaybackTimeSec={getPlaybackTimeSec}
+        />
+      )}
+      {lyricsViewStyle === "poster" && currentTrack && (
+        <SwissPosterLyrics
+          track={currentTrack}
+          lyrics={lyrics}
+          artworkUrl={ambientArtwork}
+          videoElement={backdropVideoElement}
+          getRoomCanvas={getRoomCanvas}
           audioElement={showEmbedFallback ? null : audioElement}
           isPlaying={isPlaying}
           active={sheetOpen}
@@ -447,55 +468,63 @@ export default function NowPlayingSheet() {
             </div>
           )}
 
-          {/* 3-way Lyrics Toggle (Word / Line / Hide) */}
-          {lyrics && (lyrics.has_timestamps || lyrics.lyrics) && (
-            <div
-              role="tablist"
-              aria-label="Lyrics display mode"
-              className="inline-flex items-center gap-0.5 rounded-full bg-white/[0.08] border border-white/10 p-1 text-xs font-medium backdrop-blur-md"
-            >
-              {(
-                [
-                  ...(lyrics.sync_type === "richsync" || lyrics.has_word_sync
-                    ? [{ id: "word" as const, label: "Word" }]
-                    : []),
-                  { id: "line" as const, label: "Line" },
-                  { id: "hide" as const, label: "Hide" },
-                ] as const
-              ).map((opt) => {
-                const hasWord = Boolean(lyrics.sync_type === "richsync" || lyrics.has_word_sync);
-                const selected =
-                  lyricsViewStyle === opt.id ||
-                  (lyricsViewStyle === "word" && !hasWord && opt.id === "line");
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={selected}
-                    onClick={() => setGlobalLyricsViewStyle(opt.id)}
-                    className={`px-3 py-1 rounded-full transition-colors duration-200 ${
-                      selected
-                        ? "bg-white text-[#030303] font-semibold shadow-sm"
-                        : "text-white/70 hover:text-white"
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-              {lyrics.auto_sync_status === "syncing" &&
-                !(lyrics.sync_type === "richsync" || lyrics.has_word_sync) && (
-                  <span
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] text-white/60"
-                    title="Generating word-by-word timing in the background"
-                  >
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    <span>Word</span>
-                  </span>
-                )}
-            </div>
-          )}
+          {/* 4-way Lyrics Toggle (Poster / Word / Line / Hide) */}
+          {lyrics && (lyrics.has_timestamps || lyrics.lyrics) && (() => {
+            const hasWord = Boolean(lyrics.sync_type === "richsync" || lyrics.has_word_sync);
+            const isWordSyncing = lyrics.auto_sync_status === "syncing" && !hasWord;
+            return (
+              <div
+                role="tablist"
+                aria-label="Lyrics display mode"
+                className="inline-flex items-center gap-0.5 rounded-full bg-white/[0.08] border border-white/10 p-1 text-xs font-medium backdrop-blur-md"
+              >
+                {(
+                  [
+                    { id: "poster" as const, label: "Poster" },
+                    ...(hasWord
+                      ? [{ id: "word" as const, label: "Word" }]
+                      : isWordSyncing
+                      ? [{ id: "word-loading" as const, label: "Word" }]
+                      : []),
+                    { id: "line" as const, label: "Line" },
+                    { id: "hide" as const, label: "Hide" },
+                  ] as const
+                ).map((opt) => {
+                  if (opt.id === "word-loading") {
+                    return (
+                      <span
+                        key="word-loading"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] text-white/60"
+                        title="Generating word-by-word timing in the background"
+                      >
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        <span>Word</span>
+                      </span>
+                    );
+                  }
+                  const selected =
+                    lyricsViewStyle === opt.id ||
+                    (lyricsViewStyle === "word" && !hasWord && opt.id === "line");
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => setGlobalLyricsViewStyle(opt.id)}
+                      className={`px-3 py-1 rounded-full transition-colors duration-200 ${
+                        selected
+                          ? "bg-white text-[#030303] font-semibold shadow-sm"
+                          : "text-white/70 hover:text-white"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })()}
 
           {/* Room Visual Mode */}
           <div
@@ -507,6 +536,7 @@ export default function NowPlayingSheet() {
               [
                 { id: "room", label: "Room" },
                 { id: "crt", label: "Scope" },
+                { id: "amber", label: "Dim" },
               ] as const
             ).map((m) => (
               <button
@@ -710,26 +740,29 @@ export default function NowPlayingSheet() {
           )}
         </div>
 
-        {/* Bottom Lyrics Strip */}
-        {currentTrack && (
-          <div className="w-full max-w-3xl shrink-0 pb-2 px-2 sm:px-16">
-            <BetterLyricsView
-              key={currentTrack.video_id}
-              videoId={currentTrack.video_id}
-              syncMode={showCustomVideo ? "video" : "song"}
-              syncTargetId={showCustomVideo ? musicVideo?.music_video_id || currentTrack.video_id : currentTrack.video_id}
-              lyrics={lyrics}
-              loading={loadingLyrics}
-              isPlaying={isPlaying}
-              active={nowPlayingOpen}
-              seekNonce={seekNonce}
-              getPlaybackTimeSec={getPlaybackTimeSec}
-              onSeek={seek}
-              onSwitchSource={switchLyricsSource}
-              singleLineBottom
-            />
-          </div>
-        )}
+        {/* Bottom Lyrics Strip (preserve height in poster mode so artwork size never shifts) */}
+        {currentTrack &&
+          (lyricsViewStyle === "poster" ? (
+            <div className="w-full max-w-3xl shrink-0 pb-2 px-2 sm:px-16 min-h-[88px]" aria-hidden="true" />
+          ) : (
+            <div className="w-full max-w-3xl shrink-0 pb-2 px-2 sm:px-16">
+              <BetterLyricsView
+                key={currentTrack.video_id}
+                videoId={currentTrack.video_id}
+                syncMode={showCustomVideo ? "video" : "song"}
+                syncTargetId={showCustomVideo ? musicVideo?.music_video_id || currentTrack.video_id : currentTrack.video_id}
+                lyrics={lyrics}
+                loading={loadingLyrics}
+                isPlaying={isPlaying}
+                active={nowPlayingOpen}
+                seekNonce={seekNonce}
+                getPlaybackTimeSec={getPlaybackTimeSec}
+                onSeek={seek}
+                onSwitchSource={switchLyricsSource}
+                singleLineBottom
+              />
+            </div>
+          ))}
 
         {/* Bottom-Right Floating Up Next & Related Overlay + Pills */}
         <div className="fixed bottom-24 right-4 sm:right-6 z-40 flex flex-col items-end gap-2">
