@@ -107,6 +107,7 @@ export default function SwissPosterLyrics({
   const activeSlotSetRef = useRef<number[]>([]);
   const stampSeqRef = useRef<number>(0);
   const lastVideoSampleMsRef = useRef<number>(0);
+  const lastPlainAdvanceMsRef = useRef<number>(0);
   const liveScaleRef = useRef<number>(1);
   const liveTiltOffsetRef = useRef<number>(0);
   const lastTiltDirRef = useRef<1 | -1>(1);
@@ -241,7 +242,7 @@ export default function SwissPosterLyrics({
 
       if (lines.length > 0) {
         let idx = 0;
-        if (lyrics?.synced_lines?.length) {
+        if (lyricsForTrack?.synced_lines?.length) {
           const ms = getPlaybackTimeSec() * 1000;
           idx = -1;
           for (let i = 0; i < lines.length; i++) {
@@ -268,15 +269,17 @@ export default function SwissPosterLyrics({
             }
           }
         } else {
-          // Plain lyrics fallback: advance gently on strong beat hits
+          // Plain lyrics fallback (also while word/line sync is processing): advance on beat after 1.8s or every 3.4s
           idx = lastLineIdxRef.current < 0 ? 0 : lastLineIdxRef.current;
-          if (playingNow && bands.beat > 0.72 && now - lastVideoSampleMsRef.current > 1800) {
+          const elapsed = now - lastPlainAdvanceMsRef.current;
+          if (playingNow && ((bands.beat > 0.68 && elapsed > 1800) || elapsed > 3400)) {
             idx = (idx + 1) % lines.length;
           }
         }
 
         if (idx >= 0 && idx !== lastLineIdxRef.current) {
           lastLineIdxRef.current = idx;
+          lastPlainAdvanceMsRef.current = now;
           const lineObj = lines[idx];
           // Pick a random peripheral slot not occupied by any currently visible stamp
           const occupied = new Set(activeSlotSetRef.current);
@@ -317,7 +320,7 @@ export default function SwissPosterLyrics({
 
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [active, tabVisible, audioElement, videoElement, getRoomCanvas, lines, lyrics?.synced_lines?.length, getPlaybackTimeSec, track.video_id]);
+  }, [active, tabVisible, audioElement, videoElement, getRoomCanvas, lines, lyricsForTrack?.synced_lines?.length, getPlaybackTimeSec, track.video_id]);
 
   if (loading || !lyricsForTrack || stamps.length === 0) return null;
 
