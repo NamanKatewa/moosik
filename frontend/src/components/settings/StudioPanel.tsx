@@ -46,6 +46,8 @@ export default function StudioPanel() {
 
   const [prompt, setPrompt] = useState("");
   const [trackCount, setTrackCount] = useState(25);
+  const [useHistory, setUseHistory] = useState(true);
+  const [adventurousness, setAdventurousness] = useState(50);
   const [generating, setGenerating] = useState(false);
   const [generatedData, setGeneratedData] = useState<StudioGenerateResponse | null>(null);
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
@@ -67,7 +69,10 @@ export default function StudioPanel() {
     setErrorMsg(null);
     setCreationSuccess(null);
     try {
-      const resp = await generateStudioTracks(text, trackCount);
+      const resp = await generateStudioTracks(text, trackCount, {
+        use_history: useHistory,
+        adventurousness,
+      });
       setGeneratedData(resp);
 
       const matched = new Set<number>();
@@ -192,20 +197,47 @@ export default function StudioPanel() {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-white/10">
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-[#AAAAAA]">Tracks</span>
-            <div className="inline-flex rounded-lg border border-white/10 bg-[#030303] p-0.5">
-              {[15, 25, 40, 50].map((num) => (
-                <button
-                  key={num}
-                  onClick={() => setTrackCount(num)}
-                  className={`rounded-md px-2.5 py-1 text-xs font-mono transition-colors ${
-                    trackCount === num ? "bg-white text-[#030303] font-semibold" : "text-[#AAAAAA] hover:text-white"
-                  }`}
-                >
-                  {num}
-                </button>
-              ))}
+          <div className="flex flex-wrap items-center gap-4 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="text-[#AAAAAA]">Tracks</span>
+              <div className="inline-flex rounded-lg border border-white/10 bg-[#030303] p-0.5">
+                {[15, 25, 40, 50].map((num) => (
+                  <button
+                    key={num}
+                    onClick={() => setTrackCount(num)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-mono transition-colors ${
+                      trackCount === num ? "bg-white text-[#030303] font-semibold" : "text-[#AAAAAA] hover:text-white"
+                    }`}
+                  >
+                    {num}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-[#AAAAAA] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={useHistory}
+                onChange={(e) => setUseHistory(e.target.checked)}
+                className="accent-amber-400"
+              />
+              <span>Ground in my history</span>
+            </label>
+
+            <div className="flex items-center gap-2">
+              <span className="text-[#AAAAAA]">
+                {adventurousness <= 30 ? "Comfort Zone" : adventurousness <= 70 ? "Side Street" : "Deep Crate Dig"}
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={adventurousness}
+                onChange={(e) => setAdventurousness(Number(e.target.value))}
+                aria-label="Adventurousness"
+                className="w-24 h-1 accent-amber-400 cursor-pointer"
+              />
             </div>
           </div>
 

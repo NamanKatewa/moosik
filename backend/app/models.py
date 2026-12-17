@@ -368,6 +368,8 @@ class StudioGenerateRequest(BaseModel):
     track_count: int = 25
     seed_genres: List[str] = Field(default_factory=list)
     include_ytm_search: bool = True
+    use_history: bool = True
+    adventurousness: int = 50
 
 
 class StudioTrackRecommendation(BaseModel):

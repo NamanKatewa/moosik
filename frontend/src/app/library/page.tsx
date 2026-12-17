@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Heart, Music2, Play, Plus } from "lucide-react";
+import { Heart, Loader2, Music2, Play, Plus, Sparkles } from "lucide-react";
 import {
+  findDeepCut,
   getArtworkSrc,
   getLikedSongs,
   getPlayerHistory,
@@ -27,6 +28,8 @@ export default function LibraryPage() {
   const [tab, setTab] = useState<"playlists" | "history">("playlists");
   const [loading, setLoading] = useState(true);
   const [retryNonce, setRetryNonce] = useState(0);
+  const [findingDeepCut, setFindingDeepCut] = useState(false);
+  const [deepCutNote, setDeepCutNote] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -124,6 +127,37 @@ export default function LibraryPage() {
         <h1 className="text-2xl font-bold tracking-tight text-white">Library</h1>
 
         <div className="flex flex-wrap items-center gap-2">
+          {(liked.length > 0 || history.length > 0) && (
+            <button
+              type="button"
+              disabled={findingDeepCut}
+              onClick={async () => {
+                setFindingDeepCut(true);
+                setDeepCutNote(null);
+                try {
+                  const pool = liked.length > 0 ? liked : history;
+                  const res = await findDeepCut(pool);
+                  if (res.found && res.queue.length > 0) {
+                    playList(res.queue, 0, false);
+                    setDeepCutNote(
+                      `Deep Cut: ${res.deep_cut?.title || ""} (${res.reason})`
+                    );
+                  }
+                } catch {
+                } finally {
+                  setFindingDeepCut(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/30 px-4 py-2 text-xs font-medium text-amber-200 disabled:opacity-50 transition-all duration-200"
+            >
+              {findingDeepCut ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              <span>Deep cut</span>
+            </button>
+          )}
           {home?.is_authenticated && tab === "playlists" && (
             <button
               type="button"
@@ -156,6 +190,12 @@ export default function LibraryPage() {
           </div>
         </div>
       </div>
+
+      {deepCutNote && (
+        <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-2.5 text-xs font-mono text-amber-200">
+          {deepCutNote}
+        </div>
+      )}
 
       {loading ? (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-5">
