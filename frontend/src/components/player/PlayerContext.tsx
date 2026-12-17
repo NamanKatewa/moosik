@@ -41,6 +41,7 @@ import {
   ensureAudioAnalyser,
   getDeckAudioControls,
   sampleAudioBands,
+  sampleSpectrumBars,
 } from "@/lib/audioAnalyser";
 import {
   analyzeTrackBeats,
@@ -91,6 +92,7 @@ export interface MixStatusInfo {
   nextBpm: number | null;
   beatMatched: boolean;
   label: string;
+  preparing?: boolean;
 }
 
 /**
@@ -361,7 +363,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setMixStatus((prev) =>
       prev.phase === "mixing"
         ? prev
-        : { ...prev, phase: prev.phase === "idle" ? "ready" : prev.phase, label: prev.label || "Preparing mix..." }
+        : { ...prev, phase: prev.phase === "idle" ? "ready" : prev.phase, label: prev.label || "Preparing mix...", preparing: true }
     );
   }, []);
   const [nowPlayingOpen, setNowPlayingOpenState] = useState(false);
@@ -530,11 +532,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const cancelMixTransition = useCallback(() => {
     const tr = mixTransitionRef.current;
     if (tr.rafId !== null) {
-      cancelAnimationFrame(tr.rafId);
+      window.clearInterval(tr.rafId);
       tr.rafId = null;
     }
     if (tr.easeRafId !== null) {
-      cancelAnimationFrame(tr.easeRafId);
+      window.clearInterval(tr.easeRafId);
       tr.easeRafId = null;
     }
     if (tr.active) {
@@ -1911,6 +1913,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         : null,
       isPlaying,
       dspPreset,
+      mixStatus,
+      volume,
+      isMuted,
     };
     try {
       localStorage.setItem("moosik_mini_snapshot", JSON.stringify(snapshot));
@@ -1919,69 +1924,82 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (window.moosik?.sendMiniWidgetMessage) window.moosik.sendMiniWidgetMessage({ type: "state", payload: snapshot });
       else getMiniSyncChannel()?.postMessage({ type: "state", payload: snapshot });
     } catch {}
-  }, [currentTrack, isPlaying, dspPreset]);
+  }, [currentTrack, isPlaying, dspPreset, mixStatus, volume, isMuted]);
 
-  // Feed the mini widget the same live bands the Kawarp backdrop reads, so its
-  // planet and wings react identically without needing its own audio element.
+  // Feed the mini widget the same live bands + 16-bin FFT spectrum the main backdrop reads.
+  // Use setInterval instead of requestAnimationFrame because mainWindow is hidden
+  // while PiP is open, which pauses rAF in Chromium.
   const miniBandsScratchRef = useRef(createAudioBandsScratch());
+  const miniSpectrumRef = useRef(new Float32Array(16));
   useEffect(() => {
     if (!isPlaying) return;
-    let rafId = 0;
-    let lastPublish = 0;
-    const step = (now: number) => {
-      if (now - lastPublish >= 32) {
-        lastPublish = now;
-        const bands = sampleAudioBands(audioRef.current, isPlaying, now, miniBandsScratchRef.current);
-        try {
-          const message = {
-            type: "bands",
-            payload: {
-              bass: bands.bass,
-              mid: bands.mid,
-              high: bands.high,
-              energy: bands.energy,
-              beat: bands.beat,
-            },
-          };
-          if (window.moosik?.sendMiniWidgetMessage) window.moosik.sendMiniWidgetMessage(message);
-          else getMiniSyncChannel()?.postMessage(message);
-        } catch {}
-      }
-      rafId = requestAnimationFrame(step);
-    };
-    rafId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafId);
+    const id = window.setInterval(() => {
+      const now = performance.now();
+      const bands = sampleAudioBands(audioRef.current, isPlaying, now, miniBandsScratchRef.current);
+      sampleSpectrumBars(audioRef.current, isPlaying, now, miniSpectrumRef.current);
+      const bins = Array.from(miniSpectrumRef.current, (v) => Math.round(v * 1000) / 1000);
+      try {
+        const message = {
+          type: "bands",
+          payload: {
+            bass: bands.bass,
+            mid: bands.mid,
+            high: bands.high,
+            energy: bands.energy,
+            beat: bands.beat,
+            bins,
+          },
+        };
+        if (window.moosik?.sendMiniWidgetMessage) window.moosik.sendMiniWidgetMessage(message);
+        else getMiniSyncChannel()?.postMessage(message);
+      } catch {}
+    }, 33);
+    return () => window.clearInterval(id);
   }, [isPlaying]);
 
-  // Route transport commands from the mini widget into the real player controls.
+  const setVolume = useCallback((vol: number) => {
+    const v = Math.max(0, Math.min(1, vol));
+    setVolumeState(v);
+    if (v > 0) setIsMuted(false);
+    try {
+      localStorage.setItem("moosik_player_vol", String(v));
+    } catch {}
+  }, []);
+
+  // Route transport and volume commands from the mini widget into the real player controls.
   useEffect(() => {
     const publishSnapshot = () => {
       const snapshot = {
         track: currentTrack ? { video_id: currentTrack.video_id, title: currentTrack.title, artist: currentTrack.artist, artwork_url: currentTrack.artwork_url ?? null } : null,
         isPlaying,
         dspPreset,
+        mixStatus,
+        volume,
+        isMuted,
       };
-      window.moosik?.sendMiniWidgetMessage?.({ type: "state", payload: snapshot });
+      if (window.moosik?.sendMiniWidgetMessage) window.moosik.sendMiniWidgetMessage({ type: "state", payload: snapshot });
+      else getMiniSyncChannel()?.postMessage({ type: "state", payload: snapshot });
+    };
+    const handleMiniCmd = (msg: { cmd?: string; value?: number; delta?: number }) => {
+      if (msg.cmd === "toggle") togglePlay();
+      else if (msg.cmd === "next") nextTrack();
+      else if (msg.cmd === "prev") prevTrack();
+      else if (msg.cmd === "volume") {
+        if (typeof msg.value === "number") setVolume(msg.value);
+        else if (typeof msg.delta === "number") setVolume(volumeRef.current + msg.delta);
+      }
     };
     const unsubscribe = window.moosik?.onMiniWidgetMessage?.((message) => {
       if (message?.type === "request-snapshot") publishSnapshot();
-      if (message?.type === "cmd") {
-        if (message.cmd === "toggle") togglePlay();
-        else if (message.cmd === "next") nextTrack();
-        else if (message.cmd === "prev") prevTrack();
-      }
+      if (message?.type === "cmd") handleMiniCmd(message);
     });
     const channel = getMiniSyncChannel();
     const onMessage = (event: MessageEvent) => {
-      if (event.data?.type === "cmd") {
-        if (event.data.cmd === "toggle") togglePlay();
-        else if (event.data.cmd === "next") nextTrack();
-        else if (event.data.cmd === "prev") prevTrack();
-      }
+      if (event.data?.type === "cmd") handleMiniCmd(event.data);
     };
     channel?.addEventListener("message", onMessage);
     return () => { unsubscribe?.(); channel?.removeEventListener("message", onMessage); };
-  }, [currentTrack, isPlaying, dspPreset, togglePlay, nextTrack, prevTrack]);
+  }, [currentTrack, isPlaying, dspPreset, mixStatus, volume, isMuted, togglePlay, nextTrack, prevTrack, setVolume]);
 
   const seek = useCallback(
     (seconds: number) => {
@@ -2002,15 +2020,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     },
     [effectiveEngine, setProgressSafe, cancelMixTransition]
   );
-
-  const setVolume = useCallback((vol: number) => {
-    const v = Math.max(0, Math.min(1, vol));
-    setVolumeState(v);
-    if (v > 0) setIsMuted(false);
-    try {
-      localStorage.setItem("moosik_player_vol", String(v));
-    } catch {}
-  }, []);
 
   const toggleMute = useCallback(() => {
     setIsMuted((m) => !m);
@@ -2761,10 +2770,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           }
 
           if (t < 1) {
-            tr.rafId = requestAnimationFrame(step);
-          } else {
-            tr.active = false;
+            return;
+          }
+          if (tr.rafId !== null) {
+            window.clearInterval(tr.rafId);
             tr.rafId = null;
+          }
+          {
+            tr.active = false;
             activeEl.pause();
             activeEl.removeAttribute("src");
             resetDeckAudioProcessing(activeEl);
@@ -2780,21 +2793,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               const easeStep = (eNow: number) => {
                 const et = Math.min(1, (eNow - easeStart) / easeMs);
                 standbyEl.playbackRate = startRate + (targetBaseRate - startRate) * et;
-                if (et < 1 && audioRef.current === standbyEl) {
-                  tr.easeRafId = requestAnimationFrame(easeStep);
-                } else {
+                if (et >= 1 || audioRef.current !== standbyEl) {
                   standbyEl.playbackRate = targetBaseRate;
-                  tr.easeRafId = null;
+                  if (tr.easeRafId !== null) {
+                    window.clearInterval(tr.easeRafId);
+                    tr.easeRafId = null;
+                  }
                 }
               };
-              tr.easeRafId = requestAnimationFrame(easeStep);
+              tr.easeRafId = window.setInterval(() => easeStep(performance.now()), 16);
             } else {
               standbyEl.playbackRate = targetBaseRate;
             }
           }
         };
 
-        tr.rafId = requestAnimationFrame(step);
+        // Use setInterval instead of requestAnimationFrame so mixes run even when mainWindow is hidden for PiP.
+        tr.rafId = window.setInterval(() => step(performance.now()), 16);
       }
     }, 150);
 

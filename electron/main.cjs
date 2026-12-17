@@ -15,28 +15,39 @@ let frontendProcess;
 let mainWindow;
 let miniWindow = null;
 let miniBoundsSaveTimer = null;
-let mainHiddenForMini = false;
+let miniHoverTimer = null;
+let miniLastHovered = false;
 
-function hideMainForMini() {
-  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
-    mainHiddenForMini = true;
-    mainWindow.hide();
-  }
+function startMiniHoverWatch() {
+  if (miniHoverTimer) return;
+  miniLastHovered = false;
+  miniHoverTimer = setInterval(() => {
+    if (!miniWindow || miniWindow.isDestroyed() || !miniWindow.isVisible()) {
+      stopMiniHoverWatch();
+      return;
+    }
+    try {
+      const pt = screen.getCursorScreenPoint();
+      const b = miniWindow.getBounds();
+      const hovered = pt.x >= b.x && pt.x <= b.x + b.width && pt.y >= b.y && pt.y <= b.y + b.height;
+      if (hovered !== miniLastHovered) {
+        miniLastHovered = hovered;
+        miniWindow.webContents.send("moosik:mini-message", { type: "hover", hovered });
+      }
+    } catch {}
+  }, 30);
 }
 
-function restoreMainAfterMini() {
-  // Restore unconditionally on PiP close; the main window may have been
-  // hidden by another native path after the PiP was opened.
-  const shouldRestore = mainHiddenForMini;
-  mainHiddenForMini = false;
-  if (shouldRestore && mainWindow && !mainWindow.isDestroyed()) {
-    setTimeout(() => {
-      if (!mainWindow || mainWindow.isDestroyed()) return;
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.moveTop();
-      mainWindow.focus();
-    }, 120);
+function stopMiniHoverWatch() {
+  if (miniHoverTimer) {
+    clearInterval(miniHoverTimer);
+    miniHoverTimer = null;
+  }
+  if (miniLastHovered && miniWindow && !miniWindow.isDestroyed()) {
+    miniLastHovered = false;
+    try {
+      miniWindow.webContents.send("moosik:mini-message", { type: "hover", hovered: false });
+    } catch {}
   }
 }
 
@@ -355,6 +366,7 @@ function makeWindow() {
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true, nodeIntegration: false, sandbox: true,
+      backgroundThrottling: false,
       additionalArguments: [
         `--moosik-api-port=${apiPort}`,
         `--moosik-packaged=${app.isPackaged ? "1" : "0"}`,
@@ -372,8 +384,14 @@ function makeWindow() {
   mainWindow.loadURL(`http://127.0.0.1:${webPort}`);
   mainWindow.on("close", (event) => {
     if (quitting) return;
-    if (minimizeToTray && tray) { event.preventDefault(); mainWindow.hide(); }
-    else { quitting = true; app.quit(); }
+    if (minimizeToTray && tray) {
+      event.preventDefault();
+      mainWindow.hide();
+      openMiniWidget();
+    } else {
+      quitting = true;
+      app.quit();
+    }
   });
   if (app.isPackaged) {
     const supportsInPlaceUpdate = process.platform === "win32" || (process.platform === "linux" && Boolean(process.env.APPIMAGE));
@@ -516,19 +534,14 @@ function notifyMiniClosed() {
   try { mainWindow?.webContents.send("moosik:mini-widget-closed"); } catch {}
 }
 
-ipcMain.handle("moosik:toggle-mini-widget", () => {
+function openMiniWidget() {
   // Reuse a single window so reopening is instant and never races creation/teardown.
   if (miniWindow && !miniWindow.isDestroyed()) {
-    if (miniWindow.isVisible()) {
-      writeMiniBounds(miniWindow);
-      miniWindow.hide();
-      notifyMiniClosed();
-      restoreMainAfterMini();
-      return false;
+    if (!miniWindow.isVisible()) {
+      miniWindow.show();
     }
-    hideMainForMini();
-    miniWindow.show();
     miniWindow.focus();
+    startMiniHoverWatch();
     miniWindow.webContents.send("moosik:mini-message", { type: "request-snapshot" });
     return true;
   }
@@ -554,6 +567,7 @@ ipcMain.handle("moosik:toggle-mini-widget", () => {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: false,
       additionalArguments: [
         `--moosik-api-port=${apiPort}`,
         `--moosik-packaged=${app.isPackaged ? "1" : "0"}`,
@@ -561,18 +575,23 @@ ipcMain.handle("moosik:toggle-mini-widget", () => {
     },
   });
   const win = miniWindow;
-  hideMainForMini();
   win.setAspectRatio(1);
   win.loadURL(`http://127.0.0.1:${webPort}/mini`);
+  startMiniHoverWatch();
   win.on("move", () => scheduleMiniBoundsSave(win));
   win.on("resize", () => scheduleMiniBoundsSave(win));
-  win.on("hide", () => writeMiniBounds(win));
+  win.on("hide", () => {
+    writeMiniBounds(win);
+    stopMiniHoverWatch();
+  });
   win.on("show", () => {
     // Reassert the square after native window restore/display changes.
     if (!win.isDestroyed()) win.setSize(MINI_SIZE, MINI_SIZE, false);
+    startMiniHoverWatch();
   });
   // The widget's X and the PiP button both hide instead of destroying it.
   win.on("close", (event) => {
+    if (quitting) return;
     event.preventDefault();
     if (miniBoundsSaveTimer) {
       clearTimeout(miniBoundsSaveTimer);
@@ -581,12 +600,22 @@ ipcMain.handle("moosik:toggle-mini-widget", () => {
     writeMiniBounds(win);
     win.hide();
     notifyMiniClosed();
-    restoreMainAfterMini();
   });
   win.on("closed", () => {
+    stopMiniHoverWatch();
     miniWindow = null;
   });
   return true;
+}
+
+ipcMain.handle("moosik:toggle-mini-widget", () => {
+  if (miniWindow && !miniWindow.isDestroyed() && miniWindow.isVisible()) {
+    writeMiniBounds(miniWindow);
+    miniWindow.hide();
+    notifyMiniClosed();
+    return false;
+  }
+  return openMiniWidget();
 });
 ipcMain.on("moosik:mini-message", (event, message) => {
   const senderIsMini = miniWindow && event.sender === miniWindow.webContents;
@@ -598,6 +627,13 @@ ipcMain.on("moosik:mini-message", (event, message) => {
 ipcMain.on("moosik:mini-request-snapshot", (event) => {
   if (miniWindow && event.sender === miniWindow.webContents && mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send("moosik:mini-message", { type: "request-snapshot" });
+    try {
+      const pt = screen.getCursorScreenPoint();
+      const b = miniWindow.getBounds();
+      const hovered = pt.x >= b.x && pt.x <= b.x + b.width && pt.y >= b.y && pt.y <= b.y + b.height;
+      miniLastHovered = hovered;
+      miniWindow.webContents.send("moosik:mini-message", { type: "hover", hovered });
+    } catch {}
   }
 });
 ipcMain.handle("moosik:get-minimize-to-tray", () => minimizeToTray);

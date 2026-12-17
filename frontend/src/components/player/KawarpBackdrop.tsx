@@ -52,7 +52,7 @@ export const VISUALIZER_TUNING = {
   backdropHighSaturation: 1.05,
 } as const;
 
-const TINT_DARK: [number, number, number] = [0.03, 0.03, 0.05];
+export const TINT_DARK: [number, number, number] = [0.03, 0.03, 0.05];
 const VIDEO_OPTIONS = {
   frameRate: 24,
   smoothing: 420,
