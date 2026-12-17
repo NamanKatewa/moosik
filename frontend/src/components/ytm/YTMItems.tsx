@@ -192,11 +192,19 @@ export function YTMShelfCard({ item, fluid = false }: { item: PlayerShelfItem; f
     if (!item.video_id) return;
     e.preventDefault();
     e.stopPropagation();
+    const cleanSubtitle = (item.subtitle || "")
+      .replace(/\s*[•·]\s*\d+\s+plays?(?:\s+this\s+week)?\s*$/i, "")
+      .trim();
+    const artistFromRefs =
+      item.artists && item.artists.length > 0
+        ? item.artists.map((a) => a.name).filter(Boolean).join(", ")
+        : "";
     playTrack({
       video_id: item.video_id,
       title: item.title,
-      artist: item.subtitle || "YouTube Music",
+      artist: artistFromRefs || cleanSubtitle || "YouTube Music",
       artist_id: item.artist_id,
+      artists: item.artists,
       artwork_url: item.artwork_url,
       duration_seconds: item.duration_seconds,
       duration_text: item.duration_text,

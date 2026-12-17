@@ -546,9 +546,11 @@ def _build_quick_picks_pool(
             recency_boost = max(0.0, 1.5 - (days_ago / 30.0))
 
         weight = math.sqrt(total_plays) * (1.0 + recent_count * 0.45 + recency_boost)
-        artist_refs = _load_track_artists_from_meta(meta)
+        artist_refs = _load_track_artists_from_meta(meta, expected_artist=artist)
         if not artist_refs and pending_enrichment is not None:
             pending_enrichment.append((artist, track))
+        if not artist_refs and artist:
+            artist_refs = _split_fallback_artist_refs(artist)
         artist_id = next((a.get("id") for a in artist_refs if a.get("id")), None)
         artist_name = ", ".join([a.get("name") for a in artist_refs if a.get("name")]) or artist
         item = PlayerTrackItem(
@@ -670,6 +672,58 @@ def _resolve_artist_browse_id(artist_name: Optional[str]) -> Optional[str]:
         pass
     return None
 
+def _split_artist_tokens(artist_name: Optional[str]) -> List[str]:
+    parts = [
+        p.strip()
+        for p in re.split(r"[,&]|\bfeat\.?\b|\bft\.?\b", artist_name or "", flags=re.IGNORECASE)
+        if p and p.strip()
+    ]
+    return [p for p in parts if p.lower() != "unknown artist"]
+
+
+def _split_fallback_artist_refs(artist_name: Optional[str]) -> List[Dict[str, Optional[str]]]:
+    tokens = _split_artist_tokens(artist_name)
+    if not tokens and artist_name:
+        tokens = [artist_name.strip()]
+    return [{"name": tok, "id": None} for tok in tokens if tok]
+
+
+def _artist_refs_match_expected(expected_artist: Optional[str], refs: List[Dict[str, Optional[str]]]) -> bool:
+    if not expected_artist or not refs:
+        return False
+    expected_tokens = [t.lower() for t in _split_artist_tokens(expected_artist)]
+    if not expected_tokens:
+        return False
+    ref_names = [(r.get("name") or "").strip().lower() for r in refs if r.get("name")]
+    if not ref_names:
+        return False
+    for et in expected_tokens:
+        for rn in ref_names:
+            if et == rn or (len(et) >= 3 and (et in rn or rn in et)):
+                return True
+    return False
+
+
+def _merge_expected_artists(
+    expected_artist: Optional[str],
+    refs: List[Dict[str, Optional[str]]],
+    resolve_ids: bool = False,
+) -> List[Dict[str, Optional[str]]]:
+    """Keep all YTM artist refs while ensuring the original expected artist is never dropped."""
+    out = [dict(r) for r in refs if r.get("name")]
+    for tok in _split_artist_tokens(expected_artist):
+        t_low = tok.lower()
+        present = any(
+            t_low == (r.get("name") or "").strip().lower()
+            or (len(t_low) >= 3 and t_low in (r.get("name") or "").strip().lower())
+            for r in out
+        )
+        if not present:
+            aid = _resolve_artist_browse_id(tok) if resolve_ids else None
+            out.insert(0, {"name": tok, "id": aid})
+    return out
+
+
 def _resolve_song_id_for_history(title: str, artist: str, fallback_vid: Optional[str]) -> Optional[str]:
     key = f"{(artist or '').lower()}::{(title or '').lower()}"
     cached = _SONG_ID_RESOLVE_CACHE.get(key)
@@ -678,14 +732,19 @@ def _resolve_song_id_for_history(title: str, artist: str, fallback_vid: Optional
     try:
         ytm = _get_ytm(require_auth=False)
         q = f"{title} {artist}".strip()
-        results = ytm.search(q, filter="songs", limit=1) or []
-        if results:
-            r = results[0]
-            vid = r.get("videoId")
+        results = ytm.search(q, filter="songs", limit=5) or []
+        chosen = None
+        for r in results:
             artists = _extract_artist_refs(r)
+            if _artist_refs_match_expected(artist, artists):
+                chosen = r
+                break
+        if chosen:
+            vid = chosen.get("videoId")
+            artists = _merge_expected_artists(artist, _extract_artist_refs(chosen), resolve_ids=True)
             if artists:
                 _SONG_ARTISTS_RESOLVE_CACHE[key] = artists
-            if vid and not _looks_like_video_title(r.get("title") or title):
+            if vid and not _looks_like_video_title(chosen.get("title") or title):
                 _SONG_ID_RESOLVE_CACHE[key] = vid
                 return vid
     except Exception:
@@ -696,12 +755,18 @@ def _resolve_song_id_for_history(title: str, artist: str, fallback_vid: Optional
 def _resolve_song_artists_for_history(title: str, artist: str) -> List[Dict[str, Optional[str]]]:
     key = f"{(artist or '').lower()}::{(title or '').lower()}"
     cached = _SONG_ARTISTS_RESOLVE_CACHE.get(key)
-    if cached:
+    if cached and _artist_refs_match_expected(artist, cached):
         return cached
-    # Only use artists discovered during song-id resolution (no extra YTM search burst).
-    # Fallback: single artist name with resolved browse id.
-    aid = _resolve_artist_browse_id(artist)
-    return [{"name": artist, "id": aid}] if artist else []
+    _resolve_song_id_for_history(title, artist, None)
+    cached = _SONG_ARTISTS_RESOLVE_CACHE.get(key)
+    if cached and _artist_refs_match_expected(artist, cached):
+        return cached
+    tokens = _split_artist_tokens(artist)
+    if tokens:
+        refs = [{"name": tok, "id": _resolve_artist_browse_id(tok)} for tok in tokens]
+        _SONG_ARTISTS_RESOLVE_CACHE[key] = refs
+        return refs
+    return []
 
 
 def _enrich_quick_picks_artists_sync(entries: List[Tuple[str, str]]) -> None:
@@ -715,6 +780,7 @@ def _enrich_quick_picks_artists_sync(entries: List[Tuple[str, str]]) -> None:
 
     db = SessionLocal()
     changed = False
+    changed_count = 0
     try:
         for artist, track in entries:
             if not artist or not track:
@@ -724,6 +790,10 @@ def _enrich_quick_picks_artists_sync(entries: List[Tuple[str, str]]) -> None:
                 if refs and any(ref.get("id") for ref in refs):
                     _store_track_artists(db, artist, track, refs)
                     changed = True
+                    changed_count += 1
+                    if changed_count % 5 == 0:
+                        with _FEED_LOCK:
+                            _QUICK_PICKS_POOL_CACHE.clear()
             except Exception as e:
                 logger.debug(f"Quick pick artist enrichment failed for '{track}': {e}")
     finally:
@@ -752,7 +822,10 @@ def _schedule_quick_picks_enrichment(entries: List[Tuple[str, str]]) -> None:
             _QUICK_PICKS_ENRICH_IN_FLIGHT = False
 
 
-def _load_track_artists_from_meta(meta: Optional[TrackMetadata]) -> List[Dict[str, Optional[str]]]:
+def _load_track_artists_from_meta(
+    meta: Optional[TrackMetadata],
+    expected_artist: Optional[str] = None,
+) -> List[Dict[str, Optional[str]]]:
     if not meta or not getattr(meta, "artists_json", None):
         return []
     try:
@@ -762,6 +835,13 @@ def _load_track_artists_from_meta(meta: Optional[TrackMetadata]) -> List[Dict[st
             for a in raw:
                 if isinstance(a, dict) and a.get("name"):
                     out.append({"name": str(a.get("name")), "id": a.get("id")})
+            if not out:
+                return []
+            if expected_artist and not _artist_refs_match_expected(expected_artist, out):
+                return []
+            # Force re-enrichment if an older cache stored merged multi-artist text in a single entry
+            if len(out) == 1 and re.search(r"[,&]|\bfeat\.?\b|\bft\.?\b", out[0]["name"], re.IGNORECASE):
+                return []
             return out
     except Exception:
         return []
@@ -815,14 +895,16 @@ def _db_song_items_from_rows(db: Session, rows, subtitle_fn=None, resolve_missin
         artwork = optimize_thumb_url(raw_artwork, size=240) or f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"
         dur_sec = int(dur_ms / 1000) if dur_ms else None
         subtitle_base = subtitle_fn(row) if subtitle_fn else artist
-        artist_refs = _load_track_artists_from_meta(meta)
+        artist_refs = _load_track_artists_from_meta(meta, expected_artist=artist)
         if not artist_refs and resolve_missing:
             artist_refs = _resolve_song_artists_for_history(track, artist)
             if artist_refs and any(a.get("id") for a in artist_refs):
                 _store_track_artists(db, artist, track, artist_refs)
+        if not artist_refs and artist:
+            artist_refs = _split_fallback_artist_refs(artist)
         artist_id = next((a.get("id") for a in artist_refs if a.get("id")), None)
         if not artist_id and resolve_missing:
-            artist_id = _resolve_artist_browse_id(artist)
+            artist_id = _resolve_artist_browse_id(artist_refs[0]["name"] if artist_refs else artist)
         artist_name = ", ".join([a.get("name") for a in artist_refs if a.get("name")]) or artist
         subtitle = subtitle_fn(row) if subtitle_fn else artist_name
         items.append(PlayerShelfItem(
