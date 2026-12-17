@@ -20,6 +20,86 @@ HEADERS = {
 _is_syncing = False
 
 
+_MB_REL_CACHE: Dict[str, Dict[str, Any]] = {}
+
+
+async def fetch_artist_relationships_from_mb(artist_name: str) -> Dict[str, Any]:
+    """Fetch MusicBrainz artist relations (members, collaborators, producers, tags) with caching."""
+    key = (artist_name or "").strip().lower()
+    if not key or key == "unknown artist":
+        return {"artist": artist_name, "mbid": None, "tags": [], "relations": []}
+    if key in _MB_REL_CACHE:
+        return _MB_REL_CACHE[key]
+
+    result: Dict[str, Any] = {
+        "artist": artist_name,
+        "mbid": None,
+        "country": None,
+        "type": None,
+        "disambiguation": None,
+        "tags": [],
+        "relations": [],
+    }
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            search_resp = await client.get(
+                "https://musicbrainz.org/ws/2/artist/",
+                params={"query": f'artist:"{artist_name}"', "fmt": "json", "limit": "1"},
+                headers=HEADERS,
+            )
+            if search_resp.status_code != 200:
+                return result
+            artists = search_resp.json().get("artists", [])
+            if not artists:
+                _MB_REL_CACHE[key] = result
+                return result
+            primary = artists[0]
+            mbid = primary.get("id")
+            result["mbid"] = mbid
+            result["country"] = primary.get("country")
+            result["type"] = primary.get("type")
+            result["disambiguation"] = primary.get("disambiguation")
+            tags = primary.get("tags", [])
+            result["tags"] = [t["name"] for t in tags if t.get("name")][:8]
+
+            if mbid:
+                await asyncio.sleep(MUSICBRAINZ_RATE_LIMIT_SECONDS)
+                detail_resp = await client.get(
+                    f"https://musicbrainz.org/ws/2/artist/{mbid}",
+                    params={"inc": "artist-rels+tags", "fmt": "json"},
+                    headers=HEADERS,
+                )
+                if detail_resp.status_code == 200:
+                    detail = detail_resp.json()
+                    rels = []
+                    seen_rel = set()
+                    for rel in detail.get("relations", []):
+                        target_artist = rel.get("artist") or {}
+                        target_name = (target_artist.get("name") or "").strip()
+                        rel_type = (rel.get("type") or "related").strip()
+                        if not target_name or target_name.lower() == key:
+                            continue
+                        dedup_key = (target_name.lower(), rel_type.lower())
+                        if dedup_key in seen_rel:
+                            continue
+                        seen_rel.add(dedup_key)
+                        rels.append({
+                            "name": target_name,
+                            "mbid": target_artist.get("id"),
+                            "relation": rel_type,
+                            "direction": rel.get("direction") or "forward",
+                            "attributes": rel.get("attributes") or [],
+                        })
+                    result["relations"] = rels[:24]
+                    if not result["tags"]:
+                        result["tags"] = [t["name"] for t in detail.get("tags", []) if t.get("name")][:8]
+    except Exception as e:
+        logger.warning(f"Error querying MusicBrainz relationships for {artist_name}: {e}")
+
+    _MB_REL_CACHE[key] = result
+    return result
+
+
 async def fetch_artist_genres_from_mb(client: httpx.AsyncClient, artist_name: str) -> List[str]:
     """Query MusicBrainz API for artist genres and tags."""
     if not artist_name or artist_name == "Unknown Artist":

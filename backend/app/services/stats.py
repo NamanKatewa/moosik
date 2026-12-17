@@ -27,6 +27,11 @@ _STATS_CACHE: Dict[str, Any] = {}
 def invalidate_stats_cache():
     """Clear in-memory cache when new data is ingested."""
     _STATS_CACHE.clear()
+    try:
+        from .playground import invalidate_playground_cache
+        invalidate_playground_cache()
+    except Exception:
+        pass
     logger.info("Cleared moosik stats in-memory cache.")
 
 

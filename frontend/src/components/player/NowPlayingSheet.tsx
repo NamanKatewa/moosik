@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { BookmarkPlus, ListMusic, ListPlus, Loader2, Music2, Play, Radio, Trash2, X } from "lucide-react";
+import { BookmarkPlus, Disc3, ListMusic, ListPlus, Loader2, Music2, Play, Radio, Trash2, X } from "lucide-react";
 import { getArtworkSrc, PlayerShelfItem } from "@/lib/api";
 import type { DspPreset } from "@/lib/audioAnalyser";
 import { useRoomMood } from "@/lib/roomMood";
@@ -14,6 +14,7 @@ import { usePlayer } from "./PlayerContext";
 import SwissPosterLyrics from "./SwissPosterLyrics";
 import TrackArtwork from "./TrackArtwork";
 import YouAndThisSongCard from "./YouAndThisSongCard";
+import MixtapeJCardModal from "@/components/wander/MixtapeJCardModal";
 
 function resolveShelfHref(item: PlayerShelfItem): string {
   if (item.playlist_id) {
@@ -111,6 +112,7 @@ export default function NowPlayingSheet() {
 
   const [drawerTab, setDrawerTab] = useState<"upnext" | "related" | null>(null);
   const [roomMood, setRoomMood] = useRoomMood();
+  const [mixtapeModalOpen, setMixtapeModalOpen] = useState(false);
 
   const [reducedMotion, setReducedMotion] = useState(false);
   const [artworkChoice, setArtworkChoice] = useState<"auto" | "apple" | "canvas" | "static">("auto");
@@ -748,6 +750,13 @@ export default function NowPlayingSheet() {
                   Start radio
                 </button>
                 <button
+                  onClick={() => setMixtapeModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/15 px-3.5 py-1.5 text-xs font-medium text-white transition-colors"
+                >
+                  <Disc3 className="h-3.5 w-3.5" />
+                  Mixtape
+                </button>
+                <button
                   onClick={() => openSaveToPlaylistModal(currentTrack)}
                   className="inline-flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/15 px-3.5 py-1.5 text-xs font-medium text-white transition-colors"
                 >
@@ -1172,6 +1181,20 @@ export default function NowPlayingSheet() {
           </div>
         </div>
       </div>
+
+      {currentTrack && (
+        <MixtapeJCardModal
+          key={`${currentTrack.video_id}-${mixtapeModalOpen ? "open" : "closed"}`}
+          open={mixtapeModalOpen}
+          onClose={() => setMixtapeModalOpen(false)}
+          seedTrack={{
+            title: currentTrack.title,
+            artist: currentTrack.artist,
+            video_id: currentTrack.video_id,
+            artwork_url: currentTrack.artwork_url,
+          }}
+        />
+      )}
     </div>
   );
 }

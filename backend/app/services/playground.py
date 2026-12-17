@@ -1,0 +1,2046 @@
+import datetime
+import json
+import logging
+import math
+import random
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Dict, List, Optional, Tuple
+
+from sqlalchemy import Integer, case, desc, func, text
+from sqlalchemy.orm import Session
+
+from ..config import DEFAULT_TIMEZONE
+from ..models import (
+    ArtistGenre,
+    LocalPlaylistTrack,
+    PlayerTrackItem,
+    Stream,
+    SyncedLyricsCache,
+    TrackMetadata,
+)
+from ..normalizer.cleaner import clean_artist_name, clean_track_title
+from .ai_provider import generate_ai_json
+from .musicbrainz import fetch_artist_relationships_from_mb
+from .stats import get_timezone_modifier
+from .wrapped import normalize_genre
+from .wrapped_enrichment import make_track_meta_key
+from .ytm_player import _get_ytm, _normalize_track
+
+logger = logging.getLogger("moosik.playground")
+
+_PLAYGROUND_CACHE: Dict[str, Any] = {}
+_TRACK_RESOLVE_CACHE: Dict[Tuple[str, str], PlayerTrackItem] = {}
+_RESOLVE_POOL = ThreadPoolExecutor(max_workers=6)
+
+GENRE_HUE_MAP: List[Tuple[str, int]] = [
+    ("hip hop", 265),
+    ("rap", 272),
+    ("trap", 280),
+    ("r&b", 328),
+    ("soul", 336),
+    ("pop", 348),
+    ("indie", 168),
+    ("rock", 14),
+    ("shoegaze", 215),
+    ("electronic", 190),
+    ("house", 184),
+    ("ambient", 205),
+    ("bollywood", 38),
+    ("punjabi", 28),
+    ("jazz", 45),
+    ("classical", 55),
+]
+
+BLIND_SPOT_SEEDS = [
+    {"bucket": "1970s Soul & Funk", "decade": 1970, "genre": "Soul", "seed_query": "1970s funk soul classics Marvin Gaye Curtis Mayfield"},
+    {"bucket": "1980s Synth & New Wave", "decade": 1980, "genre": "New Wave", "seed_query": "1980s synth pop new wave Depeche Mode Talking Heads"},
+    {"bucket": "1990s Shoegaze & Trip-Hop", "decade": 1990, "genre": "Shoegaze & Dream Pop", "seed_query": "90s shoegaze trip hop Portishead Slowdive"},
+    {"bucket": "Jazz & Fusion", "decade": None, "genre": "Jazz", "seed_query": "spiritual jazz modern fusion Yussef Dayes Miles Davis"},
+    {"bucket": "Ambient & Neo-Classical", "decade": None, "genre": "Ambient", "seed_query": "ambient neo classical Brian Eno Nils Frahm"},
+    {"bucket": "Bossa Nova & MPB", "decade": 1960, "genre": "Bossa Nova", "seed_query": "classic bossa nova Joao Gilberto Antonio Carlos Jobim"},
+    {"bucket": "UK Garage & 2-Step", "decade": None, "genre": "Electronic", "seed_query": "UK garage 2-step soulful electronic Burial Disclosure"},
+    {"bucket": "Desert Blues & Afrobeat", "decade": None, "genre": "Afrobeat", "seed_query": "Tuareg desert blues Tinariwen Tony Allen"},
+]
+
+
+def invalidate_playground_cache() -> None:
+    _PLAYGROUND_CACHE.clear()
+
+
+def _tz_modifier(tz_name: str) -> str:
+    """Return a single SQLite-safe bound modifier string like '+330 minutes'."""
+    raw = get_timezone_modifier(tz_name)
+    # get_timezone_modifier returns e.g. "+5 hours', '+30 minutes" for f-string interpolation;
+    # convert into a single "+330 minutes" modifier safe for bound :tz parameters.
+    import re
+    total_mins = 0
+    for sign_s, val_s, unit in re.findall(r"([+-])(\d+)\s+(hour|minute)", raw):
+        sign = -1 if sign_s == "-" else 1
+        val = int(val_s)
+        total_mins += sign * (val * 60 if unit == "hour" else val)
+    return f"{'+' if total_mins >= 0 else '-'}{abs(total_mins)} minutes"
+
+
+def _format_duration_text(seconds: Optional[int]) -> Optional[str]:
+    if not seconds or seconds <= 0:
+        return None
+    m, s = divmod(int(seconds), 60)
+    return f"{m}:{s:02d}"
+
+
+def _genre_to_hue(genre: Optional[str]) -> int:
+    if not genre:
+        return 215
+    low = genre.lower()
+    for needle, hue in GENRE_HUE_MAP:
+        if needle in low:
+            return hue
+    return (sum(ord(c) for c in low) * 29) % 360
+
+
+def _time_window_label(hour: int) -> str:
+    if 5 <= hour < 12:
+        return "morning"
+    if 12 <= hour < 17:
+        return "afternoon"
+    if 17 <= hour < 22:
+        return "evening"
+    return "late at night"
+
+
+def _clean_for_match(value: Optional[str]) -> str:
+    return (value or "").strip().lower()
+
+
+def _get_artist_genre_map(db: Session) -> Dict[str, List[str]]:
+    rows = db.query(ArtistGenre.artist_name, ArtistGenre.genres).all()
+    out: Dict[str, List[str]] = {}
+    for artist_name, raw_genres in rows:
+        if not artist_name:
+            continue
+        try:
+            tags = json.loads(raw_genres or "[]")
+        except Exception:
+            tags = []
+        normed: List[str] = []
+        for t in tags:
+            g = normalize_genre(t)
+            if g and g not in normed:
+                normed.append(g)
+        if normed:
+            out[artist_name.strip().lower()] = normed
+    return out
+
+
+def _get_track_meta_map(db: Session) -> Dict[str, TrackMetadata]:
+    rows = db.query(TrackMetadata).all()
+    return {r.id: r for r in rows if r.id}
+
+
+def _resolve_ytm_track_cached(
+    title: str,
+    artist: str,
+    fallback_duration_sec: Optional[int] = None,
+    fallback_artwork: Optional[str] = None,
+) -> Optional[PlayerTrackItem]:
+    key = (_clean_for_match(artist), _clean_for_match(title))
+    if key in _TRACK_RESOLVE_CACHE:
+        return _TRACK_RESOLVE_CACHE[key]
+    try:
+        ytm = _get_ytm(require_auth=False)
+        query = f"{artist} - {title}" if artist and artist != "Unknown Artist" else title
+        results = ytm.search(query, filter="songs", limit=2) or ytm.search(query, limit=2) or []
+        for raw in results:
+            norm = _normalize_track(raw, fallback_artwork=fallback_artwork)
+            if norm and norm.video_id:
+                if not norm.duration_seconds and fallback_duration_sec:
+                    norm.duration_seconds = fallback_duration_sec
+                    norm.duration_text = _format_duration_text(fallback_duration_sec)
+                if len(_TRACK_RESOLVE_CACHE) > 600:
+                    _TRACK_RESOLVE_CACHE.clear()
+                _TRACK_RESOLVE_CACHE[key] = norm
+                return norm
+    except Exception as e:
+        logger.debug(f"YTM resolve skipped for {artist} - {title}: {e}")
+    return None
+
+
+def _resolve_items_parallel(
+    candidates: List[Dict[str, Any]],
+    max_items: int = 8,
+) -> List[PlayerTrackItem]:
+    """Resolve a list of {title, artist, duration_seconds?, artwork_url?, video_id?} into playable tracks."""
+    picked = candidates[:max_items]
+    out: List[Optional[PlayerTrackItem]] = [None] * len(picked)
+
+    def _work(idx: int, item: Dict[str, Any]) -> Tuple[int, Optional[PlayerTrackItem]]:
+        vid = item.get("video_id")
+        title = (item.get("title") or "").strip()
+        artist = (item.get("artist") or "Unknown Artist").strip()
+        dur = item.get("duration_seconds")
+        art = item.get("artwork_url")
+        if vid and art:
+            return idx, PlayerTrackItem(
+                video_id=vid,
+                title=title,
+                artist=artist,
+                album=item.get("album"),
+                duration_seconds=dur,
+                duration_text=_format_duration_text(dur),
+                artwork_url=art,
+                source="history",
+            )
+        resolved = _resolve_ytm_track_cached(title, artist, dur, art)
+        if vid and resolved:
+            if not resolved.artwork_url:
+                resolved.artwork_url = f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+            return idx, PlayerTrackItem(
+                video_id=vid,
+                title=title or resolved.title,
+                artist=artist or resolved.artist,
+                album=resolved.album or item.get("album"),
+                duration_seconds=dur or resolved.duration_seconds,
+                duration_text=_format_duration_text(dur or resolved.duration_seconds),
+                artwork_url=resolved.artwork_url,
+                source="history",
+            )
+        if vid and not resolved:
+            return idx, PlayerTrackItem(
+                video_id=vid,
+                title=title,
+                artist=artist,
+                album=item.get("album"),
+                duration_seconds=dur,
+                duration_text=_format_duration_text(dur),
+                artwork_url=f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+                source="history",
+            )
+        return idx, resolved
+
+    futures = [_RESOLVE_POOL.submit(_work, i, c) for i, c in enumerate(picked)]
+    for fut in futures:
+        try:
+            idx, track = fut.result(timeout=10)
+            out[idx] = track
+        except Exception:
+            pass
+    return [t for t in out if t is not None]
+
+
+# ---------------------------------------------------------------------------
+# 1. "You and this song" card
+# ---------------------------------------------------------------------------
+
+def get_track_story(
+    db: Session,
+    title: str,
+    artist: str,
+    video_id: Optional[str] = None,
+    tz_name: str = DEFAULT_TIMEZONE,
+) -> Dict[str, Any]:
+    tz_mod = _tz_modifier(tz_name)
+    cleaned_title = clean_track_title(title)
+    cleaned_artist = clean_artist_name(artist) if artist else ""
+    t_low = _clean_for_match(cleaned_title or title)
+    a_low = _clean_for_match(cleaned_artist or artist)
+    raw_t_low = _clean_for_match(title)
+    raw_a_low = _clean_for_match(artist)
+
+    # Prefer cleaned (track_clean, artist_clean) match, fall back to raw, video_id, or primary artist
+    rows = []
+    for cand_t, cand_a in [(t_low, a_low), (raw_t_low, raw_a_low)]:
+        if cand_t and cand_a:
+            rows = (
+                db.query(
+                    Stream.played_at,
+                    Stream.duration_ms,
+                    Stream.is_qualified_play,
+                    Stream.album_clean,
+                    Stream.artist_clean,
+                    Stream.track_clean,
+                )
+                .filter(
+                    func.lower(Stream.track_clean) == cand_t,
+                    func.lower(Stream.artist_clean) == cand_a,
+                )
+                .order_by(Stream.played_at.asc())
+                .all()
+            )
+            if rows:
+                break
+    if not rows and video_id:
+        rows = (
+            db.query(
+                Stream.played_at,
+                Stream.duration_ms,
+                Stream.is_qualified_play,
+                Stream.album_clean,
+                Stream.artist_clean,
+                Stream.track_clean,
+            )
+            .filter(Stream.video_id == video_id)
+            .order_by(Stream.played_at.asc())
+            .all()
+        )
+    if not rows and t_low:
+        # Handle feat. differences by checking cleaned track match + primary artist substring
+        primary_artist = a_low.split(",")[0].split("&")[0].strip()
+        if primary_artist:
+            rows = (
+                db.query(
+                    Stream.played_at,
+                    Stream.duration_ms,
+                    Stream.is_qualified_play,
+                    Stream.album_clean,
+                    Stream.artist_clean,
+                    Stream.track_clean,
+                )
+                .filter(
+                    func.lower(Stream.track_clean) == t_low,
+                    func.lower(Stream.artist_clean).contains(primary_artist),
+                )
+                .order_by(Stream.played_at.asc())
+                .all()
+            )
+
+    artist_total_plays = 0
+    if a_low:
+        primary_artist = a_low.split(",")[0].split("&")[0].strip()
+        artist_total_plays = (
+            db.query(func.count(Stream.id))
+            .filter(
+                Stream.is_qualified_play == True,
+                func.lower(Stream.artist_clean) == (primary_artist or a_low),
+            )
+            .scalar()
+            or 0
+        )
+
+    if not rows:
+        return {
+            "found": False,
+            "play_count": 0,
+            "qualified_plays": 0,
+            "total_minutes": 0.0,
+            "completion_rate": None,
+            "first_played_at": None,
+            "last_played_at": None,
+            "peak_hour": None,
+            "time_of_day_label": None,
+            "artist_total_plays": artist_total_plays,
+            "companion_track": None,
+            "headline": (
+                f"First listen to this track · {artist_total_plays} plays for {cleaned_artist or artist}"
+                if artist_total_plays > 0
+                else "Fresh discovery, not in your archive yet"
+            ),
+        }
+
+    # Shift timestamps to user's timezone via SQLite datetime modifier for accurate hour buckets
+    hour_sql = text(
+        "SELECT CAST(strftime('%H', datetime(played_at, :tz)) AS INTEGER) as hr, COUNT(*) as cnt "
+        "FROM streams WHERE lower(track_clean) = :t AND lower(artist_clean) = :a "
+        "GROUP BY hr ORDER BY cnt DESC LIMIT 1"
+    )
+    hr_row = None
+    try:
+        hr_row = db.execute(
+            hour_sql,
+            {"tz": tz_mod, "t": _clean_for_match(rows[0].track_clean), "a": _clean_for_match(rows[0].artist_clean)},
+        ).fetchone()
+    except Exception:
+        hr_row = None
+
+    total_streams = len(rows)
+    qualified = sum(1 for r in rows if r.is_qualified_play)
+    total_ms = sum(r.duration_ms or 0 for r in rows)
+    first_dt = rows[0].played_at
+    last_dt = rows[-1].played_at
+    peak_hour = int(hr_row[0]) if hr_row and hr_row[0] is not None else first_dt.hour
+    tod_label = _time_window_label(peak_hour)
+    completion_rate = round((qualified / total_streams) * 100) if total_streams else 100
+
+    # Find what track most often immediately preceded or followed this one
+    companion = None
+    try:
+        sample_ts = [r.played_at for r in rows[-12:]]
+        sibling_counts: Counter[Tuple[str, str]] = Counter()
+        for ts in sample_ts:
+            lo = ts - datetime.timedelta(minutes=8)
+            hi = ts + datetime.timedelta(minutes=8)
+            nearby = (
+                db.query(Stream.track_clean, Stream.artist_clean)
+                .filter(Stream.played_at >= lo, Stream.played_at <= hi, Stream.is_qualified_play == True)
+                .limit(10)
+                .all()
+            )
+            for nt, na in nearby:
+                if _clean_for_match(nt) not in (t_low, raw_t_low):
+                    sibling_counts[(nt, na)] += 1
+        if sibling_counts:
+            (sib_t, sib_a), sib_c = sibling_counts.most_common(1)[0]
+            if sib_c >= 2:
+                companion = {"track": sib_t, "artist": sib_a, "co_plays": sib_c}
+    except Exception:
+        pass
+
+    display_count = qualified if qualified > 0 else total_streams
+    first_str = first_dt.strftime("%b %Y")
+    headline = f"{display_count} play{'s' if display_count != 1 else ''} · First heard {first_str} · Usually {tod_label}"
+
+    return {
+        "found": True,
+        "play_count": display_count,
+        "total_attempts": total_streams,
+        "qualified_plays": qualified,
+        "total_minutes": round(total_ms / 60000.0, 1),
+        "completion_rate": completion_rate,
+        "first_played_at": first_dt.isoformat(),
+        "last_played_at": last_dt.isoformat(),
+        "peak_hour": peak_hour,
+        "time_of_day_label": tod_label,
+        "artist_total_plays": artist_total_plays,
+        "companion_track": companion,
+        "headline": headline,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 2. "Your listening, as weather"
+# ---------------------------------------------------------------------------
+
+def get_listening_weather(
+    db: Session,
+    scope: str = "month",
+    target: Optional[str] = None,
+    tz_name: str = DEFAULT_TIMEZONE,
+) -> Dict[str, Any]:
+    tz_mod = _tz_modifier(tz_name)
+    genre_map = _get_artist_genre_map(db)
+    meta_map = _get_track_meta_map(db)
+
+    # Determine available months & notable days
+    month_rows = db.execute(
+        text(
+            "SELECT strftime('%Y-%m', datetime(played_at, :tz)) as ym, COUNT(*) as cnt "
+            "FROM streams WHERE is_qualified_play = 1 "
+            "GROUP BY ym HAVING ym IS NOT NULL ORDER BY ym DESC LIMIT 36"
+        ),
+        {"tz": tz_mod},
+    ).fetchall()
+    available_months = [{"ym": r[0], "plays": r[1]} for r in month_rows if r[0]]
+
+    day_rows = db.execute(
+        text(
+            "SELECT strftime('%Y-%m-%d', datetime(played_at, :tz)) as d, COUNT(*) as cnt "
+            "FROM streams WHERE is_qualified_play = 1 "
+            "GROUP BY d HAVING d IS NOT NULL ORDER BY cnt DESC LIMIT 12"
+        ),
+        {"tz": tz_mod},
+    ).fetchall()
+    notable_days = [{"date": r[0], "plays": r[1]} for r in day_rows if r[0]]
+
+    if not available_months:
+        return {
+            "empty": True,
+            "scope": scope,
+            "target": target,
+            "condition": "clear",
+            "title": "Quiet Sky",
+            "summary": "Import your history or listen to a few tracks to generate your first listening forecast.",
+            "metrics": {"repeat_pct": 0, "late_night_pct": 0, "variety_pct": 0, "hours": 0, "plays": 0},
+            "palette": {"sky_top": "#0D1321", "sky_bottom": "#1D2D44", "glow": "#748CAB", "particle": "stars"},
+            "featured_tracks": [],
+            "featured_artists": [],
+            "available_months": [],
+            "notable_days": [],
+        }
+
+    if scope == "day":
+        chosen = target or (notable_days[0]["date"] if notable_days else datetime.date.today().isoformat())
+        fmt = "%Y-%m-%d"
+    else:
+        scope = "month"
+        chosen = target or available_months[0]["ym"]
+        fmt = "%Y-%m"
+
+    rows = db.execute(
+        text(
+            "SELECT track_clean, artist_clean, duration_ms, is_qualified_play, platform, "
+            "CAST(strftime('%H', datetime(played_at, :tz)) AS INTEGER) as hr, video_id "
+            "FROM streams WHERE strftime(:fmt, datetime(played_at, :tz)) = :chosen "
+            "ORDER BY played_at ASC"
+        ),
+        {"tz": tz_mod, "fmt": fmt, "chosen": chosen},
+    ).fetchall()
+
+    if not rows:
+        return {
+            "empty": True,
+            "scope": scope,
+            "target": chosen,
+            "condition": "clear",
+            "title": "No Signals Logged",
+            "summary": f"No streams recorded for {chosen}. Try another date or month.",
+            "metrics": {"repeat_pct": 0, "late_night_pct": 0, "variety_pct": 0, "hours": 0, "plays": 0},
+            "palette": {"sky_top": "#0D1321", "sky_bottom": "#1D2D44", "glow": "#748CAB", "particle": "stars"},
+            "featured_tracks": [],
+            "featured_artists": [],
+            "available_months": available_months,
+            "notable_days": notable_days,
+        }
+
+    qualified_rows = [r for r in rows if r[3]]
+    active_rows = qualified_rows or rows
+    total_plays = len(active_rows)
+    total_ms = sum(r[2] or 0 for r in active_rows)
+    hours = round(total_ms / 3600000.0, 1)
+
+    track_counter: Counter[Tuple[str, str]] = Counter()
+    artist_counter: Counter[str] = Counter()
+    track_vids: Dict[Tuple[str, str], str] = {}
+    late_night_count = 0
+    genre_counter: Counter[str] = Counter()
+
+    for track_c, artist_c, _dur, _qual, _plat, hr, vid in active_rows:
+        t = (track_c or "").strip()
+        a = (artist_c or "Unknown Artist").strip()
+        if t:
+            track_counter[(t, a)] += 1
+            if vid and (t, a) not in track_vids:
+                track_vids[(t, a)] = vid
+        if a:
+            artist_counter[a] += 1
+            for g in genre_map.get(a.lower(), [])[:2]:
+                genre_counter[g] += 1
+        if hr is not None and (hr >= 22 or hr < 5):
+            late_night_count += 1
+
+    unique_tracks = len(track_counter)
+    repeat_ratio = max(0.0, 1.0 - (unique_tracks / max(1, total_plays)))
+    repeat_pct = round(repeat_ratio * 100)
+    late_night_pct = round((late_night_count / max(1, total_plays)) * 100)
+    unique_artists = len(artist_counter)
+    variety_pct = min(100, round((unique_artists / max(1, total_plays)) * 180))
+    skip_pct = round(((len(rows) - len(qualified_rows)) / max(1, len(rows))) * 100)
+
+    top_track_item = track_counter.most_common(1)[0] if track_counter else None
+    top_artist_item = artist_counter.most_common(1)[0] if artist_counter else None
+    top_genre = genre_counter.most_common(1)[0][0] if genre_counter else "Mixed Signals"
+
+    # Classify atmospheric weather condition
+    if repeat_pct >= 52 and total_plays >= 12:
+        condition = "storm"
+        title = "High-Voltage Loop"
+        summary = (
+            f"Heavy fixation weather in {chosen}: {repeat_pct}% repeat density across {hours}h, "
+            f"led by {top_track_item[0][0]} ({top_track_item[1]} plays)."
+            if top_track_item
+            else f"Heavy fixation across {hours}h of listening."
+        )
+        palette = {"sky_top": "#160D28", "sky_bottom": "#3B185F", "glow": "#F43F5E", "particle": "lightning"}
+    elif late_night_pct >= 42:
+        condition = "haze"
+        title = "Late-Night Haze"
+        summary = (
+            f"{late_night_pct}% of your {hours}h landed after 10 PM, drifting through {top_genre} "
+            f"with {top_artist_item[0]} anchoring the air."
+            if top_artist_item
+            else f"{late_night_pct}% of plays landed late at night."
+        )
+        palette = {"sky_top": "#070B19", "sky_bottom": "#162447", "glow": "#818CF8", "particle": "stars"}
+    elif variety_pct >= 62 or skip_pct >= 30:
+        condition = "prism"
+        title = "Restless Prism"
+        summary = (
+            f"Scattered gusts across {unique_artists} distinct artists in {total_plays} plays "
+            f"({variety_pct}% variety, {skip_pct}% quick skips)."
+        )
+        palette = {"sky_top": "#0D1B2A", "sky_bottom": "#1B4965", "glow": "#38BDF8", "particle": "rain"}
+    elif repeat_pct <= 22 and hours >= 2:
+        condition = "golden"
+        title = "Golden Hour Drift"
+        summary = (
+            f"Warm, unhurried flow across {hours}h and {unique_tracks} unique songs, "
+            f"centered around {top_genre}."
+        )
+        palette = {"sky_top": "#1F1309", "sky_bottom": "#4A2511", "glow": "#FBBF24", "particle": "sunbeams"}
+    else:
+        condition = "clear"
+        title = "Clear & Steady"
+        summary = (
+            f"Balanced horizon with {total_plays} plays over {hours}h, "
+            f"{top_artist_item[0] if top_artist_item else 'your rotation'} leading {top_genre}."
+        )
+        palette = {"sky_top": "#081C15", "sky_bottom": "#1B4332", "glow": "#34D399", "particle": "breeze"}
+
+    featured_tracks = []
+    for (t_name, a_name), cnt in track_counter.most_common(6):
+        meta = meta_map.get(make_track_meta_key(a_name, t_name))
+        featured_tracks.append({
+            "title": t_name,
+            "artist": a_name,
+            "plays": cnt,
+            "video_id": track_vids.get((t_name, a_name)) or (meta.ytm_video_id if meta else None),
+            "artwork_url": meta.artwork_url if meta else None,
+        })
+
+    featured_artists = []
+    for a_name, cnt in artist_counter.most_common(6):
+        featured_artists.append({
+            "artist": a_name,
+            "plays": cnt,
+            "genres": genre_map.get(a_name.lower(), [])[:2],
+        })
+
+    return {
+        "empty": False,
+        "scope": scope,
+        "target": chosen,
+        "condition": condition,
+        "title": title,
+        "summary": summary,
+        "top_genre": top_genre,
+        "metrics": {
+            "repeat_pct": repeat_pct,
+            "late_night_pct": late_night_pct,
+            "variety_pct": variety_pct,
+            "skip_pct": skip_pct,
+            "hours": hours,
+            "plays": total_plays,
+            "unique_artists": unique_artists,
+            "unique_tracks": unique_tracks,
+        },
+        "palette": palette,
+        "featured_tracks": featured_tracks,
+        "featured_artists": featured_artists,
+        "available_months": available_months,
+        "notable_days": notable_days,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 3. Listening Constellations
+# ---------------------------------------------------------------------------
+
+def get_constellation(db: Session, limit: int = 34) -> Dict[str, Any]:
+    limit = max(10, min(60, limit))
+    genre_map = _get_artist_genre_map(db)
+    meta_map = _get_track_meta_map(db)
+
+    top_rows = (
+        db.query(
+            Stream.artist_clean,
+            func.count(Stream.id).label("plays"),
+            func.sum(Stream.duration_ms).label("ms"),
+        )
+        .filter(Stream.is_qualified_play == True, Stream.artist_clean != "", Stream.artist_clean != "Unknown Artist")
+        .group_by(Stream.artist_clean)
+        .order_by(desc("ms"))
+        .limit(limit)
+        .all()
+    )
+    if not top_rows:
+        return {"nodes": [], "edges": [], "genres": []}
+
+    artist_names = [r[0] for r in top_rows]
+    artist_set_low = {a.lower(): a for a in artist_names}
+
+    # Find each artist's top track + artwork
+    top_track_by_artist: Dict[str, Dict[str, Any]] = {}
+    t_rows = (
+        db.query(
+            Stream.artist_clean,
+            Stream.track_clean,
+            func.count(Stream.id).label("cnt"),
+            func.max(Stream.video_id).label("vid"),
+        )
+        .filter(Stream.is_qualified_play == True, Stream.artist_clean.in_(artist_names))
+        .group_by(Stream.artist_clean, Stream.track_clean)
+        .order_by(desc("cnt"))
+        .all()
+    )
+    for a, t, cnt, vid in t_rows:
+        if a not in top_track_by_artist:
+            meta = meta_map.get(make_track_meta_key(a, t))
+            top_track_by_artist[a] = {
+                "title": t,
+                "plays": cnt,
+                "video_id": vid or (meta.ytm_video_id if meta else None),
+                "artwork_url": meta.artwork_url if meta else None,
+            }
+
+    # Build session co-occurrence edges from recent 18k streams
+    recent_streams = (
+        db.query(Stream.artist_clean, Stream.played_at)
+        .filter(Stream.is_qualified_play == True, Stream.artist_clean.in_(artist_names))
+        .order_by(Stream.played_at.desc())
+        .limit(18000)
+        .all()
+    )
+    session_edges: Counter[Tuple[str, str]] = Counter()
+    for i in range(len(recent_streams) - 1):
+        a1, t1 = recent_streams[i]
+        a2, t2 = recent_streams[i + 1]
+        if not a1 or not a2 or a1 == a2:
+            continue
+        if abs((t1 - t2).total_seconds()) <= 1500:
+            pair = tuple(sorted([a1, a2]))
+            session_edges[(pair[0], pair[1])] += 1
+
+    # Playlist co-occurrence edges
+    playlist_edges: Counter[Tuple[str, str]] = Counter()
+    pl_rows = db.query(LocalPlaylistTrack.playlist_id, LocalPlaylistTrack.artist).all()
+    by_pl: Dict[str, set] = defaultdict(set)
+    for pid, art in pl_rows:
+        if art and art.strip().lower() in artist_set_low:
+            by_pl[pid].add(artist_set_low[art.strip().lower()])
+    for arts in by_pl.values():
+        sorted_arts = sorted(arts)
+        for i in range(len(sorted_arts)):
+            for j in range(i + 1, min(len(sorted_arts), i + 8)):
+                playlist_edges[(sorted_arts[i], sorted_arts[j])] += 1
+
+    # Genre clusters to initialize clean star coordinates
+    genre_angle_base: Dict[str, float] = {}
+    unique_primary_genres: List[str] = []
+    for a in artist_names:
+        gs = genre_map.get(a.lower(), [])
+        pg = gs[0] if gs else "Unclassified"
+        if pg not in unique_primary_genres:
+            unique_primary_genres.append(pg)
+    for idx, g in enumerate(unique_primary_genres):
+        genre_angle_base[g] = (idx / max(1, len(unique_primary_genres))) * math.tau
+
+    nodes = []
+    max_ms = max((r[2] or 1) for r in top_rows)
+    for idx, (artist_name, plays, total_ms) in enumerate(top_rows):
+        gs = genre_map.get(artist_name.lower(), [])
+        pg = gs[0] if gs else "Unclassified"
+        base_angle = genre_angle_base.get(pg, 0.0)
+        jitter_angle = base_angle + (((idx * 37) % 100) / 100.0 - 0.5) * 0.95
+        radius = 0.22 + (1.0 - min(1.0, (total_ms or 0) / max_ms)) * 0.62
+        x = 0.5 + math.cos(jitter_angle) * radius * 0.46
+        y = 0.5 + math.sin(jitter_angle) * radius * 0.44
+        sig = top_track_by_artist.get(artist_name, {})
+        nodes.append({
+            "id": artist_name,
+            "artist": artist_name,
+            "plays": plays,
+            "hours": round((total_ms or 0) / 3600000.0, 1),
+            "primary_genre": pg,
+            "genres": gs[:3],
+            "hue": _genre_to_hue(pg),
+            "top_track": sig.get("title"),
+            "video_id": sig.get("video_id"),
+            "artwork_url": sig.get("artwork_url"),
+            "x": round(max(0.08, min(0.92, x)), 4),
+            "y": round(max(0.08, min(0.92, y)), 4),
+        })
+
+    # Combine genre + session + playlist edges cleanly
+    edges = []
+    seen_pairs = set()
+    for i in range(len(artist_names)):
+        for j in range(i + 1, len(artist_names)):
+            a1, a2 = artist_names[i], artist_names[j]
+            pair = tuple(sorted([a1, a2]))
+            g1 = set(genre_map.get(a1.lower(), []))
+            g2 = set(genre_map.get(a2.lower(), []))
+            shared_g = sorted(g1 & g2)
+            sess_cnt = session_edges.get((pair[0], pair[1]), 0)
+            pl_cnt = playlist_edges.get((pair[0], pair[1]), 0)
+            score = len(shared_g) * 2 + min(6, sess_cnt) + pl_cnt * 2
+            if score >= 3 and (sess_cnt >= 2 or len(shared_g) >= 1 or pl_cnt >= 1):
+                reasons = []
+                if shared_g:
+                    reasons.append(f"Shared {shared_g[0]}")
+                if sess_cnt >= 2:
+                    reasons.append(f"{sess_cnt} back-to-back sessions")
+                if pl_cnt >= 1:
+                    reasons.append("In same playlist")
+                seen_pairs.add(pair)
+                edges.append({
+                    "source": a1,
+                    "target": a2,
+                    "weight": score,
+                    "reason": " · ".join(reasons),
+                })
+
+    edges.sort(key=lambda e: -e["weight"])
+    return {
+        "nodes": nodes,
+        "edges": edges[:95],
+        "genres": [
+            {"genre": g, "hue": _genre_to_hue(g)}
+            for g in unique_primary_genres[:10]
+        ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# 4. History Playground (Split-Brain, Obsessions, Loyalty, Sonics Calendar,
+#    Forgotten Gems, Blind-Spot Map)
+# ---------------------------------------------------------------------------
+
+def get_history_playground(
+    db: Session,
+    tz_name: str = DEFAULT_TIMEZONE,
+    calendar_year: Optional[int] = None,
+) -> Dict[str, Any]:
+    tz_mod = _tz_modifier(tz_name)
+    total_count = db.query(func.count(Stream.id)).scalar() or 0
+    cache_key = f"pg:{total_count}:{tz_mod}:{calendar_year or 'latest'}"
+    if cache_key in _PLAYGROUND_CACHE:
+        return _PLAYGROUND_CACHE[cache_key]
+
+    genre_map = _get_artist_genre_map(db)
+    meta_map = _get_track_meta_map(db)
+
+    if total_count == 0:
+        return {
+            "empty": True,
+            "split_brain": [],
+            "obsessions": [],
+            "loyalty": {"never_skip": [], "false_starts": []},
+            "calendar": {"year": datetime.date.today().year, "available_years": [], "days": []},
+            "forgotten_gems": [],
+            "blind_spots": BLIND_SPOT_SEEDS[:6],
+        }
+
+    # --- A. 2 AM vs 2 PM Split-Brain ---
+    win_rows = db.execute(
+        text(
+            "SELECT "
+            "CASE "
+            "  WHEN CAST(strftime('%H', datetime(played_at, :tz)) AS INTEGER) BETWEEN 5 AND 11 THEN 'morning' "
+            "  WHEN CAST(strftime('%H', datetime(played_at, :tz)) AS INTEGER) BETWEEN 12 AND 16 THEN 'afternoon' "
+            "  WHEN CAST(strftime('%H', datetime(played_at, :tz)) AS INTEGER) BETWEEN 17 AND 21 THEN 'evening' "
+            "  ELSE 'night' "
+            "END as win, artist_clean, COUNT(*) as cnt "
+            "FROM streams WHERE is_qualified_play = 1 AND artist_clean != '' AND artist_clean != 'Unknown Artist' "
+            "GROUP BY win, artist_clean"
+        ),
+        {"tz": tz_mod},
+    ).fetchall()
+
+    win_totals: Counter[str] = Counter()
+    artist_totals: Counter[str] = Counter()
+    win_artist: Dict[str, Counter[str]] = defaultdict(Counter)
+    for win, artist_c, cnt in win_rows:
+        win_totals[win] += cnt
+        artist_totals[artist_c] += cnt
+        win_artist[win][artist_c] += cnt
+
+    grand_total = sum(win_totals.values()) or 1
+    window_meta = [
+        ("night", "Late Night", "10 PM - 5 AM"),
+        ("morning", "Morning", "5 AM - 12 PM"),
+        ("afternoon", "Afternoon", "12 PM - 5 PM"),
+        ("evening", "Evening", "5 PM - 10 PM"),
+    ]
+    split_brain = []
+    min_window_plays = 5 if grand_total >= 5000 else 2
+    min_artist_total = 12 if grand_total >= 5000 else 3
+    for wid, label, span in window_meta:
+        w_tot = win_totals.get(wid, 0)
+        if w_tot == 0:
+            continue
+        scored = []
+        for art, cnt in win_artist[wid].items():
+            if cnt < min_window_plays or artist_totals[art] < min_artist_total:
+                continue
+            win_share = cnt / w_tot
+            global_share = artist_totals[art] / grand_total
+            lift = win_share / max(1e-6, global_share)
+            scored.append((lift * math.log1p(cnt), lift, cnt, art))
+        scored.sort(reverse=True)
+        g_counts: Counter[str] = Counter()
+        for _, _, cnt, art in scored[:15]:
+            for g in genre_map.get(art.lower(), [])[:2]:
+                g_counts[g] += cnt
+        split_brain.append({
+            "window": wid,
+            "label": label,
+            "span": span,
+            "plays": w_tot,
+            "share_pct": round((w_tot / grand_total) * 100),
+            "top_genre": g_counts.most_common(1)[0][0] if g_counts else None,
+            "signature_artists": [
+                {
+                    "artist": art,
+                    "plays": cnt,
+                    "lift": round(lift, 1),
+                    "genres": genre_map.get(art.lower(), [])[:2],
+                }
+                for _, lift, cnt, art in scored[:5]
+            ],
+        })
+
+    # --- B. Obsession Spikes vs Lifers + Gateway Tracks ---
+    top_35 = [a for a, _ in artist_totals.most_common(35)]
+    obs_rows = (
+        db.execute(
+            text(
+                "SELECT artist_clean, strftime('%Y-%m', datetime(played_at, :tz)) as ym, COUNT(*) as cnt "
+                "FROM streams WHERE is_qualified_play = 1 AND artist_clean IN ("
+                + ",".join([f":a{i}" for i in range(len(top_35))])
+                + ") GROUP BY artist_clean, ym ORDER BY ym ASC"
+            ),
+            {"tz": tz_mod, **{f"a{i}": a for i, a in enumerate(top_35)}},
+        ).fetchall()
+        if top_35
+        else []
+    )
+    by_artist_month: Dict[str, List[Tuple[str, int]]] = defaultdict(list)
+    for a, ym, cnt in obs_rows:
+        if ym:
+            by_artist_month[a].append((ym, cnt))
+
+    # First stream ever ("Gateway Track") per top artist
+    gateway_rows = (
+        db.execute(
+            text(
+                "SELECT s.artist_clean, s.track_clean, s.played_at "
+                "FROM streams s INNER JOIN ("
+                "  SELECT artist_clean, MIN(played_at) as first_at "
+                "  FROM streams WHERE is_qualified_play = 1 AND artist_clean IN ("
+                + ",".join([f":a{i}" for i in range(len(top_35))])
+                + ") GROUP BY artist_clean"
+                ") m ON s.artist_clean = m.artist_clean AND s.played_at = m.first_at"
+            ),
+            {f"a{i}": a for i, a in enumerate(top_35)},
+        ).fetchall()
+        if top_35
+        else []
+    )
+    gateway_map: Dict[str, Dict[str, Any]] = {}
+    for a, t, dt_val in gateway_rows:
+        if a not in gateway_map:
+            gateway_map[a] = {
+                "track": t,
+                "first_played_at": str(dt_val)[:10],
+            }
+
+    obsessions = []
+    for a in top_35[:20]:
+        series = by_artist_month.get(a, [])
+        if not series:
+            continue
+        counts = [c for _, c in series]
+        peak_ym, peak_cnt = max(series, key=lambda x: x[1])
+        avg_cnt = sum(counts) / len(counts)
+        burstiness = round(peak_cnt / max(1.0, avg_cnt), 2)
+        archetype = "Fever Spike" if burstiness >= 2.6 or len(counts) <= 4 else "Lifer"
+        obsessions.append({
+            "artist": a,
+            "total_plays": artist_totals[a],
+            "active_months": len(counts),
+            "peak_month": peak_ym,
+            "peak_plays": peak_cnt,
+            "burstiness": burstiness,
+            "archetype": archetype,
+            "gateway": gateway_map.get(a),
+            "timeline": [{"ym": ym, "plays": cnt} for ym, cnt in series[-24:]],
+        })
+
+    # --- C. Never-Skip Loyalty vs False-Start Hall of Shame ---
+    min_loyalty_tot = 10 if grand_total >= 5000 else 3
+    loyalty_rows = db.execute(
+        text(
+            "SELECT track_clean, artist_clean, COUNT(*) as total_cnt, "
+            "SUM(CASE WHEN is_qualified_play = 1 THEN 1 ELSE 0 END) as qual_cnt "
+            "FROM streams WHERE track_clean != '' AND artist_clean != '' "
+            "GROUP BY lower(track_clean), lower(artist_clean) "
+            "HAVING total_cnt >= :min_tot"
+        ),
+        {"min_tot": min_loyalty_tot},
+    ).fetchall()
+    never_skip = []
+    false_starts = []
+    min_ns_qual = 10 if grand_total >= 5000 else 3
+    min_fs_skips = 4 if grand_total >= 5000 else 1
+    for t, a, tot, qual in loyalty_rows:
+        rate = qual / tot
+        if qual >= min_ns_qual and rate >= 0.90:
+            never_skip.append((rate, qual, tot, t, a))
+        if (tot - qual) >= min_fs_skips and rate <= 0.72:
+            false_starts.append((1.0 - rate, tot - qual, tot, t, a))
+    never_skip.sort(key=lambda x: (-x[0], -x[1]))
+    false_starts.sort(key=lambda x: (-x[0], -x[1]))
+
+    def _pack_loyalty(items, is_skip: bool):
+        res = []
+        for metric, part, tot, t, a in items[:8]:
+            meta = meta_map.get(make_track_meta_key(a, t))
+            res.append({
+                "track": t,
+                "artist": a,
+                "total_attempts": tot,
+                "qualified_plays": tot - part if is_skip else part,
+                "skip_count": part if is_skip else tot - part,
+                "rate_pct": round(metric * 100),
+                "artwork_url": meta.artwork_url if meta else None,
+                "video_id": meta.ytm_video_id if meta else None,
+            })
+        return res
+
+    # --- D. Genre-Colored Sonics Calendar ---
+    year_rows = db.execute(
+        text(
+            "SELECT DISTINCT CAST(strftime('%Y', datetime(played_at, :tz)) AS INTEGER) as yr "
+            "FROM streams WHERE is_qualified_play = 1 ORDER BY yr DESC"
+        ),
+        {"tz": tz_mod},
+    ).fetchall()
+    available_years = [int(r[0]) for r in year_rows if r[0]]
+    chosen_year = calendar_year if calendar_year in available_years else (available_years[0] if available_years else datetime.date.today().year)
+
+    cal_rows = db.execute(
+        text(
+            "SELECT strftime('%Y-%m-%d', datetime(played_at, :tz)) as d, artist_clean, "
+            "COUNT(*) as cnt, SUM(duration_ms) as ms "
+            "FROM streams WHERE is_qualified_play = 1 "
+            "AND CAST(strftime('%Y', datetime(played_at, :tz)) AS INTEGER) = :yr "
+            "GROUP BY d, artist_clean"
+        ),
+        {"tz": tz_mod, "yr": chosen_year},
+    ).fetchall()
+    day_genre_counts: Dict[str, Counter[str]] = defaultdict(Counter)
+    day_totals: Dict[str, Dict[str, Any]] = defaultdict(lambda: {"plays": 0, "ms": 0})
+    for d, art, cnt, ms in cal_rows:
+        if not d:
+            continue
+        day_totals[d]["plays"] += cnt
+        day_totals[d]["ms"] += (ms or 0)
+        for g in genre_map.get((art or "").lower(), [])[:1]:
+            day_genre_counts[d][g] += cnt
+
+    cal_days = []
+    for d in sorted(day_totals.keys()):
+        pg = day_genre_counts[d].most_common(1)[0][0] if day_genre_counts[d] else None
+        cal_days.append({
+            "date": d,
+            "plays": day_totals[d]["plays"],
+            "hours": round(day_totals[d]["ms"] / 3600000.0, 2),
+            "primary_genre": pg,
+            "hue": _genre_to_hue(pg),
+        })
+
+    # --- E. Forgotten Gems ("Unfinished Business") ---
+    latest_stream_dt = db.query(func.max(Stream.played_at)).scalar() or datetime.datetime.utcnow()
+    earliest_stream_dt = db.query(func.min(Stream.played_at)).scalar() or latest_stream_dt
+    archive_span_days = max(1, (latest_stream_dt - earliest_stream_dt).days)
+    gap_days = 120 if archive_span_days > 180 else max(3, archive_span_days // 3)
+    min_gem_cnt = 8 if grand_total >= 5000 else 2
+    cutoff_str = (latest_stream_dt - datetime.timedelta(days=gap_days)).strftime("%Y-%m-%d %H:%M:%S")
+    gem_rows = db.execute(
+        text(
+            "SELECT track_clean, artist_clean, COUNT(*) as cnt, MAX(played_at) as last_at, MAX(video_id) as vid "
+            "FROM streams WHERE is_qualified_play = 1 AND track_clean != '' AND artist_clean != '' "
+            "GROUP BY lower(track_clean), lower(artist_clean) "
+            "HAVING cnt >= :min_cnt AND last_at < :cutoff "
+            "ORDER BY cnt DESC LIMIT 16"
+        ),
+        {"min_cnt": min_gem_cnt, "cutoff": cutoff_str},
+    ).fetchall()
+    forgotten_gems = []
+    for t, a, cnt, last_at, vid in gem_rows:
+        meta = meta_map.get(make_track_meta_key(a, t))
+        forgotten_gems.append({
+            "track": t,
+            "artist": a,
+            "plays": cnt,
+            "last_played_at": str(last_at)[:10],
+            "video_id": vid or (meta.ytm_video_id if meta else None),
+            "artwork_url": meta.artwork_url if meta else None,
+        })
+
+    # --- F. Taste Blind-Spot Map ---
+    heard_genres_low = {g.lower() for gs in genre_map.values() for g in gs}
+    heard_decades = {
+        (m.release_year // 10) * 10
+        for m in meta_map.values()
+        if m.release_year and 1950 <= m.release_year <= 2030
+    }
+    blind_spots = []
+    for spot in BLIND_SPOT_SEEDS:
+        g_low = (spot["genre"] or "").lower()
+        has_genre = any(g_low in hg or hg in g_low for hg in heard_genres_low)
+        has_decade = spot["decade"] is None or spot["decade"] in heard_decades
+        if not has_genre or not has_decade:
+            blind_spots.append({
+                **spot,
+                "reason": (
+                    f"You have 0 enriched {spot['decade']}s tracks"
+                    if spot["decade"] and not has_decade
+                    else f"Near-zero plays in {spot['genre']}"
+                ),
+            })
+    if not blind_spots:
+        blind_spots = [{**s, "reason": "Adjacent sonic territory"} for s in BLIND_SPOT_SEEDS[:4]]
+
+    payload = {
+        "empty": False,
+        "split_brain": split_brain,
+        "obsessions": obsessions,
+        "loyalty": {
+            "never_skip": _pack_loyalty(never_skip, False),
+            "false_starts": _pack_loyalty(false_starts, True),
+        },
+        "calendar": {
+            "year": chosen_year,
+            "available_years": available_years,
+            "days": cal_days,
+        },
+        "forgotten_gems": forgotten_gems,
+        "blind_spots": blind_spots[:6],
+    }
+    _PLAYGROUND_CACHE[cache_key] = payload
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# 5. Re-live That Day (Time Machine Queue)
+# ---------------------------------------------------------------------------
+
+def get_relive_day(
+    db: Session,
+    date_str: Optional[str] = None,
+    tz_name: str = DEFAULT_TIMEZONE,
+) -> Dict[str, Any]:
+    tz_mod = _tz_modifier(tz_name)
+    meta_map = _get_track_meta_map(db)
+
+    # Quick-jump notable days
+    biggest_row = db.execute(
+        text(
+            "SELECT strftime('%Y-%m-%d', datetime(played_at, :tz)) as d, COUNT(*) as cnt, SUM(duration_ms) as ms "
+            "FROM streams WHERE is_qualified_play = 1 GROUP BY d ORDER BY ms DESC LIMIT 1"
+        ),
+        {"tz": tz_mod},
+    ).fetchone()
+    late_row = db.execute(
+        text(
+            "SELECT strftime('%Y-%m-%d', datetime(played_at, :tz)) as d, COUNT(*) as cnt "
+            "FROM streams WHERE is_qualified_play = 1 "
+            "AND (CAST(strftime('%H', datetime(played_at, :tz)) AS INTEGER) >= 23 "
+            "OR CAST(strftime('%H', datetime(played_at, :tz)) AS INTEGER) <= 4) "
+            "GROUP BY d ORDER BY cnt DESC LIMIT 1"
+        ),
+        {"tz": tz_mod},
+    ).fetchone()
+    all_days = db.execute(
+        text(
+            "SELECT strftime('%Y-%m-%d', datetime(played_at, :tz)) as d, COUNT(*) as cnt "
+            "FROM streams WHERE is_qualified_play = 1 GROUP BY d HAVING cnt >= 6 ORDER BY d DESC LIMIT 400"
+        ),
+        {"tz": tz_mod},
+    ).fetchall()
+
+    quick_jumps = []
+    if biggest_row and biggest_row[0]:
+        quick_jumps.append({"label": "Biggest Marathon Day", "date": biggest_row[0], "plays": biggest_row[1]})
+    if late_row and late_row[0]:
+        quick_jumps.append({"label": "Midnight Session Peak", "date": late_row[0], "plays": late_row[1]})
+    if all_days:
+        quick_jumps.append({"label": "Latest Full Day", "date": all_days[0][0], "plays": all_days[0][1]})
+        if len(all_days) > 5:
+            rand_day = random.choice(all_days)
+            quick_jumps.append({"label": "Random Day", "date": rand_day[0], "plays": rand_day[1]})
+
+    chosen_date = date_str or (biggest_row[0] if biggest_row else None) or (all_days[0][0] if all_days else None)
+    if not chosen_date:
+        return {"date": None, "quick_jumps": [], "streams": [], "summary": None}
+
+    rows = db.execute(
+        text(
+            "SELECT track_clean, artist_clean, album_clean, platform, duration_ms, is_qualified_play, "
+            "datetime(played_at, :tz) as local_dt, video_id "
+            "FROM streams WHERE strftime('%Y-%m-%d', datetime(played_at, :tz)) = :d "
+            "ORDER BY played_at ASC LIMIT 250"
+        ),
+        {"tz": tz_mod, "d": chosen_date},
+    ).fetchall()
+
+    streams = []
+    total_ms = 0
+    sp = 0
+    yt = 0
+    for t, a, alb, plat, dur_ms, qual, local_dt, vid in rows:
+        meta = meta_map.get(make_track_meta_key(a, t))
+        total_ms += dur_ms or 0
+        if plat == "spotify":
+            sp += 1
+        else:
+            yt += 1
+        streams.append({
+            "track": t,
+            "artist": a,
+            "album": alb or (meta.album_name if meta else None),
+            "platform": plat,
+            "duration_seconds": int((dur_ms or 0) / 1000),
+            "is_qualified_play": bool(qual),
+            "local_time": str(local_dt)[11:16] if local_dt else "",
+            "local_dt": str(local_dt),
+            "video_id": vid or (meta.ytm_video_id if meta else None),
+            "artwork_url": meta.artwork_url if meta else None,
+        })
+
+    return {
+        "date": chosen_date,
+        "quick_jumps": quick_jumps,
+        "streams": streams,
+        "summary": {
+            "total_streams": len(streams),
+            "qualified_plays": sum(1 for s in streams if s["is_qualified_play"]),
+            "hours": round(total_ms / 3600000.0, 2),
+            "spotify_count": sp,
+            "youtube_count": yt,
+        },
+    }
+
+
+# ---------------------------------------------------------------------------
+# 6. Era Clash (Interleave two slices of history into a playable queue)
+# ---------------------------------------------------------------------------
+
+def _query_slice_tracks(db: Session, slice_spec: Dict[str, Any], limit: int = 12) -> List[Dict[str, Any]]:
+    kind = slice_spec.get("kind", "year")
+    value = str(slice_spec.get("value", "")).strip()
+    q = db.query(
+        Stream.track_clean,
+        Stream.artist_clean,
+        func.count(Stream.id).label("cnt"),
+        func.max(Stream.video_id).label("vid"),
+        func.avg(Stream.duration_ms).label("avg_ms"),
+    ).filter(Stream.is_qualified_play == True, Stream.track_clean != "", Stream.artist_clean != "")
+
+    if kind == "year" and value.isdigit():
+        q = q.filter(func.strftime("%Y", Stream.played_at) == value)
+    elif kind == "platform" and value in ("spotify", "youtube"):
+        q = q.filter(Stream.platform == value)
+    elif kind == "time_of_day":
+        if value == "night":
+            q = q.filter(
+                (func.cast(func.strftime("%H", Stream.played_at), Integer) >= 22)
+                | (func.cast(func.strftime("%H", Stream.played_at), Integer) < 5)
+            )
+        else:
+            q = q.filter(
+                func.cast(func.strftime("%H", Stream.played_at), Integer).between(9, 18)
+            )
+
+    rows = (
+        q.group_by(func.lower(Stream.track_clean), func.lower(Stream.artist_clean))
+        .order_by(desc("cnt"))
+        .limit(limit * 2)
+        .all()
+    )
+    meta_map = _get_track_meta_map(db)
+    out = []
+    for t, a, cnt, vid, avg_ms in rows[:limit]:
+        meta = meta_map.get(make_track_meta_key(a, t))
+        out.append({
+            "title": t,
+            "artist": a,
+            "plays": cnt,
+            "video_id": vid or (meta.ytm_video_id if meta else None),
+            "duration_seconds": int((avg_ms or 180000) / 1000),
+            "artwork_url": meta.artwork_url if meta else None,
+        })
+    return out
+
+
+def build_era_clash(
+    db: Session,
+    slice_a: Dict[str, Any],
+    slice_b: Dict[str, Any],
+    limit_per_side: int = 6,
+) -> Dict[str, Any]:
+    raw_a = _query_slice_tracks(db, slice_a, limit=limit_per_side + 4)
+    raw_b = _query_slice_tracks(db, slice_b, limit=limit_per_side + 4)
+
+    # Prefer tracks distinctive to each side if both slices overlap heavily
+    keys_b = {(_clean_for_match(x["title"]), _clean_for_match(x["artist"])) for x in raw_b}
+    keys_a = {(_clean_for_match(x["title"]), _clean_for_match(x["artist"])) for x in raw_a}
+    distinct_a = [x for x in raw_a if (_clean_for_match(x["title"]), _clean_for_match(x["artist"])) not in keys_b] or raw_a
+    distinct_b = [x for x in raw_b if (_clean_for_match(x["title"]), _clean_for_match(x["artist"])) not in keys_a] or raw_b
+
+    resolved_a = _resolve_items_parallel(distinct_a, max_items=limit_per_side)
+    resolved_b = _resolve_items_parallel(distinct_b, max_items=limit_per_side)
+
+    interleaved: List[Dict[str, Any]] = []
+    label_a = f"{slice_a.get('kind', '')}:{slice_a.get('value', '')}"
+    label_b = f"{slice_b.get('kind', '')}:{slice_b.get('value', '')}"
+    for i in range(max(len(resolved_a), len(resolved_b))):
+        if i < len(resolved_a):
+            interleaved.append({"side": "A", "label": label_a, "track": resolved_a[i].model_dump()})
+        if i < len(resolved_b):
+            interleaved.append({"side": "B", "label": label_b, "track": resolved_b[i].model_dump()})
+
+    return {
+        "slice_a": label_a,
+        "slice_b": label_b,
+        "items": interleaved,
+        "tracks": [item["track"] for item in interleaved],
+    }
+
+
+# ---------------------------------------------------------------------------
+# 7. Personal Vault Trivia
+# ---------------------------------------------------------------------------
+
+def get_vault_trivia(db: Session, count: int = 6) -> Dict[str, Any]:
+    rounds: List[Dict[str, Any]] = []
+    top_tracks = (
+        db.query(
+            Stream.track_clean,
+            Stream.artist_clean,
+            func.count(Stream.id).label("plays"),
+            func.sum(Stream.duration_ms).label("ms"),
+        )
+        .filter(Stream.is_qualified_play == True, Stream.track_clean != "", Stream.artist_clean != "")
+        .group_by(func.lower(Stream.track_clean), func.lower(Stream.artist_clean))
+        .order_by(desc("ms"))
+        .limit(40)
+        .all()
+    )
+    if len(top_tracks) < 4:
+        return {"rounds": []}
+
+    meta_map = _get_track_meta_map(db)
+
+    # Round type 1: Audio snippet guess from TrackMetadata.preview_url
+    preview_metas = [
+        m for m in meta_map.values()
+        if m.preview_url and m.track_clean and m.artist_clean
+    ]
+    random.shuffle(preview_metas)
+    for m in preview_metas[:2]:
+        distractors = [
+            f"{t} - {a}"
+            for t, a, _, _ in random.sample(top_tracks, min(8, len(top_tracks)))
+            if _clean_for_match(t) != _clean_for_match(m.track_clean)
+        ][:3]
+        if len(distractors) == 3:
+            answer = f"{m.track_clean} - {m.artist_clean}"
+            opts = distractors + [answer]
+            random.shuffle(opts)
+            rounds.append({
+                "id": f"clip-{m.id}",
+                "kind": "intro_clip",
+                "prompt": "Name this track from a 1.8-second snippet from your archive.",
+                "preview_url": m.preview_url,
+                "artwork_url": m.artwork_url,
+                "options": opts,
+                "answer": answer,
+                "fact": f"Release year: {m.release_year or 'Unknown'} · {m.album_name or 'Single'}",
+            })
+
+    # Round type 2: Hours Duel
+    pool = list(top_tracks[:24])
+    random.shuffle(pool)
+    for i in range(0, min(len(pool) - 1, 4), 2):
+        t1, a1, p1, ms1 = pool[i]
+        t2, a2, p2, ms2 = pool[i + 1]
+        if abs((ms1 or 0) - (ms2 or 0)) < 60000:
+            continue
+        winner = f"{t1} - {a1}" if (ms1 or 0) >= (ms2 or 0) else f"{t2} - {a2}"
+        h1 = round((ms1 or 0) / 3600000.0, 1)
+        h2 = round((ms2 or 0) / 3600000.0, 1)
+        rounds.append({
+            "id": f"duel-{i}",
+            "kind": "hours_duel",
+            "prompt": "Which of these two tracks holds more listening hours in your vault?",
+            "options": [f"{t1} - {a1}", f"{t2} - {a2}"],
+            "answer": winner,
+            "fact": f"{t1}: {h1}h ({p1} plays) vs. {t2}: {h2}h ({p2} plays)",
+        })
+
+    # Round type 3: First discovery year for a top artist
+    artist_years = (
+        db.query(
+            Stream.artist_clean,
+            func.min(Stream.played_at).label("first_at"),
+            func.count(Stream.id).label("cnt"),
+        )
+        .filter(Stream.is_qualified_play == True, Stream.artist_clean != "", Stream.artist_clean != "Unknown Artist")
+        .group_by(Stream.artist_clean)
+        .order_by(desc("cnt"))
+        .limit(18)
+        .all()
+    )
+    if artist_years:
+        chosen_a, first_dt, cnt = random.choice(artist_years[:12])
+        actual_yr = first_dt.year
+        opts_yr = sorted({actual_yr, actual_yr - 1, actual_yr + 1, actual_yr - 2})
+        rounds.append({
+            "id": f"year-{chosen_a}",
+            "kind": "first_year",
+            "prompt": f"What year did you first log a play for {chosen_a}?",
+            "options": [str(y) for y in opts_yr],
+            "answer": str(actual_yr),
+            "fact": f"First played on {first_dt.strftime('%b %d, %Y')} ({cnt} total plays since).",
+        })
+
+    # Round type 4: Redacted lyric guess from SyncedLyricsCache
+    cached_lyrics = db.query(SyncedLyricsCache).limit(20).all()
+    random.shuffle(cached_lyrics)
+    for cl in cached_lyrics:
+        stream_match = (
+            db.query(Stream.track_clean, Stream.artist_clean)
+            .filter(Stream.video_id == cl.video_id)
+            .first()
+        )
+        if not stream_match:
+            continue
+        try:
+            lines = json.loads(cl.synced_lines_json or "[]")
+            texts = [
+                (ln.get("text") or "").strip()
+                for ln in lines
+                if isinstance(ln, dict) and len((ln.get("text") or "").strip()) > 14
+            ]
+            if len(texts) < 3:
+                continue
+            snippet = " / ".join(texts[1:3])
+            ans = f"{stream_match[0]} - {stream_match[1]}"
+            distractors = [
+                f"{t} - {a}"
+                for t, a, _, _ in random.sample(top_tracks, min(8, len(top_tracks)))
+                if _clean_for_match(t) != _clean_for_match(stream_match[0])
+            ][:3]
+            if len(distractors) == 3:
+                opts = distractors + [ans]
+                random.shuffle(opts)
+                rounds.append({
+                    "id": f"lyric-{cl.video_id}",
+                    "kind": "lyric_guess",
+                    "prompt": f'Which track from your history opens with: "{snippet}"',
+                    "options": opts,
+                    "answer": ans,
+                    "fact": f"Pulled straight from your local synced lyrics cache ({cl.video_id}).",
+                })
+                break
+        except Exception:
+            continue
+
+    return {"rounds": rounds[:count]}
+
+
+# ---------------------------------------------------------------------------
+# 8. Musical Rabbit Hole & Closer/Weirder Step Engine
+# ---------------------------------------------------------------------------
+
+def step_rabbit_hole(
+    db: Session,
+    seed_track: Optional[str] = None,
+    seed_artist: Optional[str] = None,
+    seed_video_id: Optional[str] = None,
+    direction: str = "side_street",
+    closer_weirder: Optional[int] = None,
+    exclude_keys: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """
+    Generate the next interactive step in a branching musical rabbit hole,
+    anchored in the user's history + YTM watch/related graph + optional AI.
+    """
+    exclude = {k.strip().lower() for k in (exclude_keys or []) if k}
+    if seed_track and seed_artist:
+        exclude.add(f"{seed_artist.strip().lower()}::{seed_track.strip().lower()}")
+
+    genre_map = _get_artist_genre_map(db)
+    meta_map = _get_track_meta_map(db)
+
+    # Gather listener context around seed artist
+    seed_artist_clean = (seed_artist or "").strip()
+    seed_track_clean = (seed_track or "").strip()
+    seed_plays = 0
+    if seed_artist_clean:
+        seed_plays = (
+            db.query(func.count(Stream.id))
+            .filter(
+                Stream.is_qualified_play == True,
+                func.lower(Stream.artist_clean) == seed_artist_clean.lower(),
+            )
+            .scalar()
+            or 0
+        )
+    else:
+        # Pick a strong recent or top artist from history if no seed supplied
+        top_r = (
+            db.query(Stream.artist_clean, Stream.track_clean, func.count(Stream.id).label("cnt"))
+            .filter(Stream.is_qualified_play == True, Stream.artist_clean != "", Stream.track_clean != "")
+            .group_by(Stream.artist_clean, Stream.track_clean)
+            .order_by(desc("cnt"))
+            .limit(10)
+            .all()
+        )
+        if top_r:
+            pick = random.choice(top_r)
+            seed_artist_clean, seed_track_clean, seed_plays = pick[0], pick[1], pick[2]
+
+    seed_genres = genre_map.get(seed_artist_clean.lower(), [])
+
+    # Normalize direction vs closer_weirder slider (0..100)
+    if closer_weirder is not None:
+        if closer_weirder <= 33:
+            direction = "stay_close"
+        elif closer_weirder <= 68:
+            direction = "side_street"
+        else:
+            direction = "go_new"
+
+    candidates: List[Dict[str, Any]] = []
+
+    # Branch A: "forgotten" -> dig right out of local SQLite history!
+    if direction == "forgotten":
+        latest_dt = db.query(func.max(Stream.played_at)).scalar() or datetime.datetime.utcnow()
+        earliest_dt = db.query(func.min(Stream.played_at)).scalar() or latest_dt
+        span_days = max(1, (latest_dt - earliest_dt).days)
+        gap_days = 120 if span_days > 180 else max(3, span_days // 3)
+        cutoff = (latest_dt - datetime.timedelta(days=gap_days)).strftime("%Y-%m-%d %H:%M:%S")
+        gems = db.execute(
+            text(
+                "SELECT track_clean, artist_clean, COUNT(*) as cnt, MAX(played_at) as last_at, MAX(video_id) as vid "
+                "FROM streams WHERE is_qualified_play = 1 AND track_clean != '' AND artist_clean != '' "
+                "GROUP BY lower(track_clean), lower(artist_clean) "
+                "HAVING cnt >= 2 AND last_at < :cutoff ORDER BY cnt DESC LIMIT 25"
+            ),
+            {"cutoff": cutoff},
+        ).fetchall()
+        random.shuffle(gems)
+        for t, a, cnt, last_at, vid in gems[:6]:
+            key = f"{a.lower()}::{t.lower()}"
+            if key in exclude:
+                continue
+            meta = meta_map.get(make_track_meta_key(a, t))
+            candidates.append({
+                "title": t,
+                "artist": a,
+                "video_id": vid or (meta.ytm_video_id if meta else None),
+                "artwork_url": meta.artwork_url if meta else None,
+                "why": f"You played this {cnt} times before {str(last_at)[:7]}, then left it behind.",
+                "tag": "Forgotten Gem",
+            })
+
+    # Branch B: YTM watch playlist / related artists + optional AI step
+    ytm = _get_ytm(require_auth=False)
+    vid = seed_video_id
+    if not vid and seed_track_clean:
+        resolved_seed = _resolve_ytm_track_cached(seed_track_clean, seed_artist_clean)
+        if resolved_seed:
+            vid = resolved_seed.video_id
+
+    if direction in ("stay_close", "side_street") and vid:
+        try:
+            watch = ytm.get_watch_playlist(videoId=vid, limit=18)
+            watch_tracks = []
+            for raw in (watch or {}).get("tracks") or []:
+                norm = _normalize_track(raw)
+                if not norm or norm.video_id == vid:
+                    continue
+                key = f"{norm.artist.lower()}::{norm.title.lower()}"
+                if key in exclude:
+                    continue
+                is_same_artist = norm.artist.lower() == seed_artist_clean.lower()
+                if direction == "stay_close" and is_same_artist:
+                    watch_tracks.insert(0, norm)
+                elif direction == "side_street" and not is_same_artist:
+                    watch_tracks.append(norm)
+                else:
+                    watch_tracks.append(norm)
+            for norm in watch_tracks[:6]:
+                if direction == "stay_close":
+                    why = (
+                        f"Lives right inside {seed_artist_clean}'s orbit"
+                        + (f" ({seed_plays} plays in your history)." if seed_plays else ".")
+                    )
+                    tag = "Stay Close"
+                else:
+                    why = (
+                        f"Shares a sonic lane with {seed_track_clean or seed_artist_clean}"
+                        + (f" via {seed_genres[0]}." if seed_genres else ".")
+                    )
+                    tag = "Side Street"
+                candidates.append({
+                    "title": norm.title,
+                    "artist": norm.artist,
+                    "video_id": norm.video_id,
+                    "duration_seconds": norm.duration_seconds,
+                    "artwork_url": norm.artwork_url,
+                    "why": why,
+                    "tag": tag,
+                })
+        except Exception as e:
+            logger.debug(f"Rabbit hole watch lookup skipped: {e}")
+
+    # Branch C: "go_new" or "surprise" -> try AI curator for an imaginative jump, else YTM related artist / genre search
+    if direction in ("go_new", "surprise") or len(candidates) < 3:
+        ai_picks = []
+        try:
+            prompt = (
+                f"Seed track: '{seed_track_clean}' by {seed_artist_clean} "
+                f"(listener genres: {', '.join(seed_genres) or 'eclectic'}; plays for artist: {seed_plays}). "
+                f"Direction: {direction} (closer_weirder={closer_weirder if closer_weirder is not None else 75}/100). "
+                "Suggest 3 specific non-obvious tracks that form an intriguing next step with a crisp thread back to the seed. "
+                'Return JSON array: [{"title":"...","artist":"...","why":"1 sentence connecting back to seed"}]'
+            )
+            parsed, _ = generate_ai_json(prompt, timeout=14)
+            if isinstance(parsed, list):
+                ai_picks = [p for p in parsed if isinstance(p, dict) and p.get("title") and p.get("artist")]
+        except Exception:
+            ai_picks = []
+
+        for item in ai_picks[:4]:
+            key = f"{item['artist'].strip().lower()}::{item['title'].strip().lower()}"
+            if key in exclude:
+                continue
+            candidates.append({
+                "title": item["title"].strip(),
+                "artist": item["artist"].strip(),
+                "why": item.get("why") or f"Bold branch out from {seed_artist_clean}.",
+                "tag": "Surprise Jump" if direction == "surprise" else "Go Somewhere New",
+            })
+
+        # Non-AI fallback via YTM artist related + genre query
+        if len(candidates) < 3 and seed_artist_clean:
+            try:
+                res = ytm.search(seed_artist_clean, filter="artists", limit=1)
+                bid = (res or [{}])[0].get("browseId")
+                if bid:
+                    art_data = ytm.get_artist(bid)
+                    rel_artists = ((art_data or {}).get("related") or {}).get("results") or []
+                    random.shuffle(rel_artists)
+                    for rel in rel_artists[:4]:
+                        r_name = rel.get("title") or rel.get("artist")
+                        if not r_name:
+                            continue
+                        songs = ytm.search(r_name, filter="songs", limit=2) or []
+                        for raw in songs:
+                            norm = _normalize_track(raw)
+                            if not norm:
+                                continue
+                            key = f"{norm.artist.lower()}::{norm.title.lower()}"
+                            if key in exclude:
+                                continue
+                            candidates.append({
+                                "title": norm.title,
+                                "artist": norm.artist,
+                                "video_id": norm.video_id,
+                                "duration_seconds": norm.duration_seconds,
+                                "artwork_url": norm.artwork_url,
+                                "why": f"Connected through {seed_artist_clean}'s neighboring circle"
+                                + (f" ({seed_genres[0]})." if seed_genres else "."),
+                                "tag": "Go Somewhere New" if direction == "go_new" else "Side Street",
+                            })
+                            break
+            except Exception as e:
+                logger.debug(f"Rabbit hole related artist fallback failed: {e}")
+
+    # Resolve any items lacking video_id
+    resolved_tracks = _resolve_items_parallel(candidates, max_items=4)
+    # Pair reasons/tags back by index/title match
+    meta_lookup = {
+        (_clean_for_match(c["title"]), _clean_for_match(c["artist"])): c
+        for c in candidates
+    }
+    steps = []
+    for t in resolved_tracks:
+        c = meta_lookup.get((_clean_for_match(t.title), _clean_for_match(t.artist)))
+        if not c:
+            # Fuzzy fallback to any candidate matching artist
+            c = next((x for x in candidates if _clean_for_match(x["artist"]) in _clean_for_match(t.artist)), {})
+        steps.append({
+            "track": t.model_dump(),
+            "why": c.get("why") or f"Branched from {seed_track_clean or seed_artist_clean}.",
+            "tag": c.get("tag") or direction.replace("_", " ").title(),
+        })
+
+    return {
+        "seed": {"track": seed_track_clean, "artist": seed_artist_clean, "plays": seed_plays, "genres": seed_genres[:3]},
+        "direction": direction,
+        "steps": steps,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 9. "Make a mixtape from this moment" + "Sonic Bridge"
+# ---------------------------------------------------------------------------
+
+def build_moment_mixtape(
+    db: Session,
+    seed_track: str,
+    seed_artist: str,
+    seed_video_id: Optional[str] = None,
+    nudge: str = "balanced",
+    bridge_target: Optional[Dict[str, str]] = None,
+    tz_name: str = DEFAULT_TIMEZONE,
+) -> Dict[str, Any]:
+    tz_mod = _tz_modifier(tz_name)
+    local_hr_row = db.execute(text("SELECT CAST(strftime('%H', datetime('now', :tz)) AS INTEGER)"), {"tz": tz_mod}).fetchone()
+    local_hr = int(local_hr_row[0]) if local_hr_row and local_hr_row[0] is not None else datetime.datetime.now().hour
+    moment_word = _time_window_label(local_hr).title()
+
+    candidates: List[Dict[str, Any]] = []
+    if bridge_target and bridge_target.get("title"):
+        target_t = bridge_target["title"].strip()
+        target_a = (bridge_target.get("artist") or "").strip()
+        mix_title = f"Bridge: {seed_artist} to {target_a or target_t}"
+        mix_subtitle = f"8 stepping stones from {seed_track} into {target_t}"
+        ytm = _get_ytm(require_auth=False)
+        candidates = [{"title": seed_track, "artist": seed_artist, "video_id": seed_video_id}]
+        for query in [seed_artist, f"{seed_artist} {target_a}".strip(), target_a or target_t]:
+            try:
+                res = ytm.search(query, filter="songs", limit=4) or []
+                for raw in res[:2]:
+                    norm = _normalize_track(raw)
+                    if norm:
+                        candidates.append({
+                            "title": norm.title,
+                            "artist": norm.artist,
+                            "video_id": norm.video_id,
+                            "duration_seconds": norm.duration_seconds,
+                            "artwork_url": norm.artwork_url,
+                        })
+            except Exception:
+                pass
+        candidates.append({"title": target_t, "artist": target_a})
+    else:
+        nudge_labels = {
+            "balanced": f"{seed_track} Mix",
+            "softer": f"Softer around {seed_track}",
+            "familiar": f"Familiar around {seed_track}",
+            "new": f"Further from {seed_track}",
+        }
+        nudge_subtitles = {
+            "balanced": f"{moment_word} mix from {seed_artist}",
+            "softer": f"Lower-key picks around {seed_artist}",
+            "familiar": f"From your history with {seed_artist}",
+            "new": f"New artists near {seed_artist}",
+        }
+        mix_title = nudge_labels.get(nudge, f"{seed_track} Mix")
+        mix_subtitle = nudge_subtitles.get(nudge, f"{moment_word} mix from {seed_artist}")
+
+        candidates.append({"title": seed_track, "artist": seed_artist, "video_id": seed_video_id})
+
+        if nudge == "familiar":
+            seed_clean = _clean_for_match(seed_track)
+            artist_clean = _clean_for_match(seed_artist)
+            # 1. Familiar tracks by the same artist in local listening history
+            same_artist_rows = (
+                db.query(Stream.track_clean, Stream.artist_clean, func.count(Stream.id).label("cnt"), func.max(Stream.video_id))
+                .filter(
+                    Stream.is_qualified_play == True,
+                    Stream.track_clean != "",
+                    func.lower(Stream.artist_clean).contains(artist_clean) if artist_clean else Stream.artist_clean != "",
+                )
+                .group_by(func.lower(Stream.track_clean), func.lower(Stream.artist_clean))
+                .order_by(desc("cnt"))
+                .limit(12)
+                .all()
+            )
+            for t, a, _, vid in same_artist_rows:
+                if _clean_for_match(t) != seed_clean and len(candidates) < 5:
+                    candidates.append({"title": t, "artist": a, "video_id": vid})
+
+            # 2. Session neighbors: tracks played around the same time as the seed artist
+            seed_times = (
+                db.query(Stream.played_at)
+                .filter(
+                    Stream.is_qualified_play == True,
+                    func.lower(Stream.artist_clean).contains(artist_clean) if artist_clean else func.lower(Stream.track_clean) == seed_clean,
+                )
+                .order_by(Stream.played_at.desc())
+                .limit(8)
+                .all()
+            )
+            for (played_dt,) in seed_times:
+                if len(candidates) >= 8:
+                    break
+                lo = played_dt - datetime.timedelta(minutes=25)
+                hi = played_dt + datetime.timedelta(minutes=25)
+                neighbors = (
+                    db.query(Stream.track_clean, Stream.artist_clean, func.max(Stream.video_id))
+                    .filter(
+                        Stream.is_qualified_play == True,
+                        Stream.played_at >= lo,
+                        Stream.played_at <= hi,
+                        Stream.track_clean != "",
+                    )
+                    .group_by(func.lower(Stream.track_clean), func.lower(Stream.artist_clean))
+                    .limit(6)
+                    .all()
+                )
+                for t, a, vid in neighbors:
+                    if _clean_for_match(t) != seed_clean and len(candidates) < 9:
+                        candidates.append({"title": t, "artist": a, "video_id": vid})
+
+            # 3. Backfill from all-time favorites only if still under 8 tracks
+            if len(candidates) < 8:
+                favs = (
+                    db.query(Stream.track_clean, Stream.artist_clean, func.count(Stream.id).label("cnt"), func.max(Stream.video_id))
+                    .filter(Stream.is_qualified_play == True, Stream.track_clean != "", Stream.artist_clean != "")
+                    .group_by(func.lower(Stream.track_clean), func.lower(Stream.artist_clean))
+                    .order_by(desc("cnt"))
+                    .limit(20)
+                    .all()
+                )
+                random.shuffle(favs)
+                for t, a, _, vid in favs:
+                    if _clean_for_match(t) != seed_clean and len(candidates) < 10:
+                        candidates.append({"title": t, "artist": a, "video_id": vid})
+        else:
+            # Pure YTM graph + local listening history (no AI)
+            vid = seed_video_id
+            if not vid:
+                res_seed = _resolve_ytm_track_cached(seed_track, seed_artist)
+                vid = res_seed.video_id if res_seed else None
+            ytm = _get_ytm(require_auth=False)
+
+            watch_tracks: List[Dict[str, Any]] = []
+            if vid:
+                try:
+                    watch = ytm.get_watch_playlist(videoId=vid, limit=25)
+                    for raw in (watch or {}).get("tracks") or []:
+                        norm = _normalize_track(raw)
+                        if norm and norm.video_id != vid:
+                            watch_tracks.append({
+                                "title": norm.title,
+                                "artist": norm.artist,
+                                "video_id": norm.video_id,
+                                "duration_seconds": norm.duration_seconds,
+                                "artwork_url": norm.artwork_url,
+                            })
+                except Exception:
+                    pass
+
+            if nudge == "balanced":
+                candidates.extend(watch_tracks[:12])
+                if len(candidates) < 8:
+                    try:
+                        for raw in (ytm.search(f"{seed_artist} {seed_track}", filter="songs", limit=8) or []):
+                            norm = _normalize_track(raw)
+                            if norm:
+                                candidates.append({
+                                    "title": norm.title,
+                                    "artist": norm.artist,
+                                    "video_id": norm.video_id,
+                                    "duration_seconds": norm.duration_seconds,
+                                    "artwork_url": norm.artwork_url,
+                                })
+                    except Exception:
+                        pass
+            elif nudge == "softer":
+                for q in (f"{seed_artist} acoustic mellow", f"{seed_artist} ambient chill"):
+                    try:
+                        for raw in (ytm.search(q, filter="songs", limit=6) or []):
+                            norm = _normalize_track(raw)
+                            if norm:
+                                candidates.append({
+                                    "title": norm.title,
+                                    "artist": norm.artist,
+                                    "video_id": norm.video_id,
+                                    "duration_seconds": norm.duration_seconds,
+                                    "artwork_url": norm.artwork_url,
+                                })
+                    except Exception:
+                        pass
+                for wt in watch_tracks:
+                    tl = (wt.get("title") or "").lower()
+                    if not any(word in tl for word in ("remix", "club", "hard", "sped up")):
+                        candidates.append(wt)
+            else:
+                # "new": pick watch-playlist tracks from artists not yet in the user's local history
+                known_artists = {
+                    (r[0] or "").strip().lower()
+                    for r in db.query(Stream.artist_clean).filter(Stream.artist_clean != "").distinct().all()
+                }
+                seed_artist_low = (seed_artist or "").strip().lower()
+                for wt in watch_tracks:
+                    wa = (wt.get("artist") or "").strip().lower()
+                    if wa and wa != seed_artist_low and wa not in known_artists:
+                        candidates.append(wt)
+                if len(candidates) < 8:
+                    try:
+                        for raw in (ytm.search(f"{seed_artist} deep cuts", filter="songs", limit=8) or []):
+                            norm = _normalize_track(raw)
+                            if norm and (norm.artist or "").strip().lower() not in known_artists:
+                                candidates.append({
+                                    "title": norm.title,
+                                    "artist": norm.artist,
+                                    "video_id": norm.video_id,
+                                    "duration_seconds": norm.duration_seconds,
+                                    "artwork_url": norm.artwork_url,
+                                })
+                    except Exception:
+                        pass
+                if len(candidates) < 8:
+                    candidates.extend(watch_tracks)
+
+    # Deduplicate and resolve
+    seen = set()
+    deduped = []
+    for c in candidates:
+        k = (_clean_for_match(c.get("title")), _clean_for_match(c.get("artist")))
+        if not k[0] or k in seen:
+            continue
+        seen.add(k)
+        deduped.append(c)
+
+    resolved = _resolve_items_parallel(deduped, max_items=8)
+    total_sec = sum((t.duration_seconds or 200) for t in resolved)
+    half = max(1, len(resolved) // 2)
+    side_a = [t.model_dump() for t in resolved[:half]]
+    side_b = [t.model_dump() for t in resolved[half:]]
+
+    return {
+        "title": mix_title[:64],
+        "subtitle": mix_subtitle,
+        "nudge": nudge,
+        "total_duration_text": _format_duration_text(total_sec) or "28:00",
+        "side_a_duration_text": _format_duration_text(sum((t.get("duration_seconds") or 200) for t in side_a)) or "14:00",
+        "side_b_duration_text": _format_duration_text(sum((t.get("duration_seconds") or 200) for t in side_b)) or "14:00",
+        "side_a": side_a,
+        "side_b": side_b,
+        "tracks": [t.model_dump() for t in resolved],
+    }
+
+
+# ---------------------------------------------------------------------------
+# 10. Deep Cut Finder (Playlist / Library)
+# ---------------------------------------------------------------------------
+
+def find_deep_cut(db: Session, tracks: List[Dict[str, Any]]) -> Dict[str, Any]:
+    if not tracks:
+        return {"found": False, "reason": "No tracks provided", "queue": []}
+
+    now = datetime.datetime.utcnow()
+    scored = []
+    for idx, item in enumerate(tracks[:120]):
+        t = (item.get("title") or "").strip()
+        a = (item.get("artist") or "").strip()
+        if not t:
+            continue
+        rows = (
+            db.query(Stream.played_at, Stream.is_qualified_play)
+            .filter(func.lower(Stream.track_clean) == t.lower())
+            .order_by(Stream.played_at.desc())
+            .limit(40)
+            .all()
+        )
+        if not rows:
+            score = 100.0 + random.random() * 5.0
+            reason = "Never logged in your listening archive, waiting to be discovered."
+        else:
+            last_dt = rows[0][0]
+            days_ago = max(0, (now - last_dt).days)
+            qual = sum(1 for _, q in rows if q)
+            comp = qual / len(rows)
+            score = min(90.0, days_ago * 0.25) + (1.0 - comp) * 40.0 + random.random() * 3.0
+            if days_ago >= 90:
+                reason = f"Last played {days_ago} days ago. Time to bring it back."
+            elif comp < 0.7:
+                reason = f"Started {len(rows)} times but finished only {round(comp * 100)}% of the time."
+            else:
+                reason = f"Only {qual} full play{'s' if qual != 1 else ''} in your vault."
+        scored.append((score, idx, item, reason))
+
+    if not scored:
+        return {"found": False, "reason": "Could not score tracks", "queue": []}
+
+    scored.sort(key=lambda x: -x[0])
+    _, best_idx, best_item, reason = scored[0]
+    others = [item for _, _, item, _ in scored[1:10]]
+    return {
+        "found": True,
+        "deep_cut": best_item,
+        "reason": reason,
+        "queue": [best_item] + others,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 11. Blind Taste Flight (White-label vinyl sleeves)
+# ---------------------------------------------------------------------------
+
+def get_blind_flight(db: Session, count: int = 6) -> Dict[str, Any]:
+    genre_map = _get_artist_genre_map(db)
+    heard_keys = {
+        (_clean_for_match(r[0]), _clean_for_match(r[1]))
+        for r in db.query(Stream.track_clean, Stream.artist_clean).distinct().limit(5000).all()
+        if r[0] and r[1]
+    }
+    top_artists = [
+        r[0]
+        for r in db.query(Stream.artist_clean, func.count(Stream.id).label("cnt"))
+        .filter(Stream.is_qualified_play == True, Stream.artist_clean != "")
+        .group_by(Stream.artist_clean)
+        .order_by(desc("cnt"))
+        .limit(12)
+        .all()
+    ]
+
+    ytm = _get_ytm(require_auth=False)
+    flight: List[Dict[str, Any]] = []
+    seen_vid = set()
+
+    seeds = random.sample(top_artists, min(3, len(top_artists))) if top_artists else ["indie electronic", "alt r&b", "dream pop"]
+    for seed in seeds:
+        try:
+            res = ytm.search(seed, filter="songs", limit=2) or []
+            vid = (res[0] or {}).get("videoId") if res else None
+            if not vid:
+                continue
+            watch = ytm.get_watch_playlist(videoId=vid, limit=14)
+            for raw in (watch or {}).get("tracks") or []:
+                norm = _normalize_track(raw)
+                if not norm or norm.video_id in seen_vid:
+                    continue
+                if (_clean_for_match(norm.title), _clean_for_match(norm.artist)) in heard_keys:
+                    continue
+                seen_vid.add(norm.video_id)
+                g_hint = (genre_map.get(seed.lower(), []) or ["Crate Find"])[0]
+                flight.append({
+                    "sleeve_label": f"WHITE LABEL #{len(flight) + 1:02d}",
+                    "clue": f"Seeded from {g_hint} · {norm.duration_text or '3:30'}",
+                    "track": norm.model_dump(),
+                })
+                if len(flight) >= count:
+                    break
+        except Exception:
+            continue
+        if len(flight) >= count:
+            break
+
+    return {"items": flight}
+
+
+# ---------------------------------------------------------------------------
+# 12. MusicBrainz Collaborator & Producer Rabbit Hole
+# ---------------------------------------------------------------------------
+
+async def get_artist_credits_hole(db: Session, artist_name: str) -> Dict[str, Any]:
+    mb_data = await fetch_artist_relationships_from_mb(artist_name)
+    rels = mb_data.get("relations", [])
+    # Resolve playable sample tracks for the top 6 linked artists
+    sample_candidates = [{"title": r["name"], "artist": r["name"]} for r in rels[:6]]
+    resolved = _resolve_items_parallel(sample_candidates, max_items=6) if sample_candidates else []
+    track_by_idx = {i: resolved[i].model_dump() for i in range(len(resolved))}
+    enriched_rels = []
+    for idx, r in enumerate(rels):
+        enriched_rels.append({
+            **r,
+            "sample_track": track_by_idx.get(idx),
+        })
+    return {
+        "artist": artist_name,
+        "mbid": mb_data.get("mbid"),
+        "country": mb_data.get("country"),
+        "type": mb_data.get("type"),
+        "disambiguation": mb_data.get("disambiguation"),
+        "tags": mb_data.get("tags", []),
+        "relations": enriched_rels,
+    }
