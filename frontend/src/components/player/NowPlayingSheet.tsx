@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import Link from "next/link";
 import { BookmarkPlus, ListMusic, ListPlus, Loader2, Music2, Play, Radio, Trash2, X } from "lucide-react";
 import { getArtworkSrc, PlayerShelfItem } from "@/lib/api";
+import type { DspPreset } from "@/lib/audioAnalyser";
 import { useRoomMood } from "@/lib/roomMood";
 import BetterLyricsView from "./BetterLyricsView";
 import CustomVideoPlayer from "./CustomVideoPlayer";
@@ -48,6 +49,8 @@ export default function NowPlayingSheet() {
     playMode,
     effectiveEngine,
     autoRadio,
+    dspPreset,
+    setDspPreset,
     shuffle,
     nowPlayingOpen,
     lyrics,
@@ -544,6 +547,39 @@ export default function NowPlayingSheet() {
               </button>
             ))}
           </div>
+
+          {/* Live Web Audio DSP Modes */}
+          {!showEmbedFallback && (
+            <div
+              role="tablist"
+              aria-label="Audio room effect"
+              className="inline-flex items-center gap-0.5 rounded-full bg-white/[0.08] border border-white/10 p-1 text-xs font-medium backdrop-blur-md"
+            >
+              {(
+                [
+                  { id: "clean", label: "Clean" },
+                  { id: "slowed", label: "Slowed" },
+                  { id: "wall", label: "Next Room" },
+                  { id: "vinyl", label: "Vinyl" },
+                ] as Array<{ id: DspPreset; label: string }>
+              ).map((fx) => (
+                <button
+                  key={fx.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={dspPreset === fx.id}
+                  onClick={() => setDspPreset(fx.id)}
+                  className={`px-2.5 py-1 rounded-full transition-colors duration-200 ${
+                    dspPreset === fx.id
+                      ? "bg-white text-[#030303] font-semibold shadow-sm"
+                      : "text-white/70 hover:text-white"
+                  }`}
+                >
+                  {fx.label}
+                </button>
+              ))}
+            </div>
+          )}
           </div>
 
           {/* Media Frame */}
