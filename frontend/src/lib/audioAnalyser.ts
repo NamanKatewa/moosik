@@ -495,3 +495,45 @@ export function sampleSpectrumBars(
   }
   return false;
 }
+
+let timeDomainScratch: Uint8Array<ArrayBuffer> | null = null;
+
+export function sampleWaveform(
+  audio: HTMLAudioElement | null,
+  isPlaying: boolean,
+  timeMs: number,
+  outWave: Float32Array
+): boolean {
+  const count = outWave.length;
+  if (count === 0) return false;
+
+  if (!isPlaying) {
+    for (let i = 0; i < count; i++) {
+      outWave[i] *= 0.85;
+    }
+    return false;
+  }
+
+  const cached = getCachedEntry(audio);
+  const entry = cached && cached.ctx.state === "running" ? cached : ensureAudioAnalyser(audio);
+  if (entry && entry.ctx.state === "running") {
+    const fftLen = entry.analyser.fftSize;
+    if (!timeDomainScratch || timeDomainScratch.length !== fftLen) {
+      timeDomainScratch = new Uint8Array(new ArrayBuffer(fftLen));
+    }
+    entry.analyser.getByteTimeDomainData(timeDomainScratch);
+    const step = fftLen / count;
+    for (let i = 0; i < count; i++) {
+      const sample = (timeDomainScratch[Math.min(fftLen - 1, Math.floor(i * step))] - 128) / 128;
+      outWave[i] = outWave[i] * 0.3 + sample * 0.7;
+    }
+    return true;
+  }
+
+  const t = timeMs * 0.004;
+  for (let i = 0; i < count; i++) {
+    const p = (i / count) * Math.PI * 4;
+    outWave[i] = Math.sin(p + t) * 0.28 + Math.sin(p * 2.3 - t * 1.4) * 0.12;
+  }
+  return false;
+}

@@ -7,6 +7,7 @@ import { getArtworkSrc, PlayerShelfItem } from "@/lib/api";
 import BetterLyricsView from "./BetterLyricsView";
 import CustomVideoPlayer from "./CustomVideoPlayer";
 import KawarpBackdrop from "./KawarpBackdrop";
+import OscilloscopeCanvas from "./OscilloscopeCanvas";
 import { usePlayer } from "./PlayerContext";
 import TrackArtwork from "./TrackArtwork";
 import YouAndThisSongCard from "./YouAndThisSongCard";
@@ -104,6 +105,20 @@ export default function NowPlayingSheet() {
   }>({ left: 0, width: 0, ready: false, animate: false });
 
   const [drawerTab, setDrawerTab] = useState<"upnext" | "related" | null>(null);
+  const [roomMood, setRoomMoodState] = useState<"room" | "crt">(() => {
+    if (typeof window === "undefined") return "room";
+    try {
+      const saved = localStorage.getItem("moosik_room_mood");
+      if (saved === "room" || saved === "crt") return saved;
+    } catch {}
+    return "room";
+  });
+  const setRoomMood = useCallback((next: "room" | "crt") => {
+    setRoomMoodState(next);
+    try {
+      localStorage.setItem("moosik_room_mood", next);
+    } catch {}
+  }, []);
 
   const [reducedMotion, setReducedMotion] = useState(false);
   const [artworkChoice, setArtworkChoice] = useState<"auto" | "apple" | "canvas" | "static">("auto");
@@ -345,16 +360,28 @@ export default function NowPlayingSheet() {
       }`}
       style={{ visibility: sheetPaintHidden ? "hidden" : "visible", willChange: "transform, opacity" }}
     >
-      {/* Better Lyrics Kawarp WebGL fluid background */}
-      <KawarpBackdrop
-        artworkUrl={ambientArtwork}
-        audioElement={showEmbedFallback ? null : audioElement}
-        videoElement={backdropVideoElement}
-        artworkStageRef={showCustomVideo || showEmbedFallback ? undefined : artworkStageRef}
-        active={sheetOpen}
-        isPlaying={isPlaying}
-        isBuffering={isBuffering}
-      />
+      {/* Room Mood Visual Backdrops */}
+      {roomMood === "room" ? (
+        <KawarpBackdrop
+          artworkUrl={ambientArtwork}
+          audioElement={showEmbedFallback ? null : audioElement}
+          videoElement={backdropVideoElement}
+          artworkStageRef={showCustomVideo || showEmbedFallback ? undefined : artworkStageRef}
+          active={sheetOpen}
+          isPlaying={isPlaying}
+          isBuffering={isBuffering}
+        />
+      ) : (
+        <OscilloscopeCanvas
+          videoId={currentTrack?.video_id}
+          artworkUrl={ambientArtwork}
+          videoElement={backdropVideoElement}
+          audioElement={showEmbedFallback ? null : audioElement}
+          isPlaying={isPlaying}
+          active={sheetOpen}
+          getPlaybackTimeSec={getPlaybackTimeSec}
+        />
+      )}
 
       <div
         className="relative mx-auto h-full w-full max-w-none px-4 sm:px-8 py-3 flex flex-col items-center justify-between gap-2 overflow-hidden"
@@ -469,6 +496,35 @@ export default function NowPlayingSheet() {
                 )}
             </div>
           )}
+
+          {/* Room Visual Mode */}
+          <div
+            role="tablist"
+            aria-label="Room visual mood"
+            className="inline-flex items-center gap-0.5 rounded-full bg-white/[0.08] border border-white/10 p-1 text-xs font-medium backdrop-blur-md"
+          >
+            {(
+              [
+                { id: "room", label: "Room" },
+                { id: "crt", label: "Scope" },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                role="tab"
+                aria-selected={roomMood === m.id}
+                onClick={() => setRoomMood(m.id)}
+                className={`px-2.5 py-1 rounded-full transition-colors duration-200 ${
+                  roomMood === m.id
+                    ? "bg-white text-[#030303] font-semibold shadow-sm"
+                    : "text-white/70 hover:text-white"
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
           </div>
 
           {/* Media Frame */}
