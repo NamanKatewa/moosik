@@ -20,13 +20,18 @@ export default function ListeningConstellation({
   const { playTrackByQuery } = usePlayer();
   const [data, setData] = useState<ConstellationResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [focusedGenre, setFocusedGenre] = useState<string | null>(null);
   const [selectedNode, setSelectedNode] = useState<ConstellationNode | null>(null);
+  const [canvasTick, setCanvasTick] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setErrorMsg(null);
     getConstellation(34)
       .then((res) => {
         if (!cancelled) {
@@ -34,14 +39,26 @@ export default function ListeningConstellation({
           setSelectedNode(res.nodes[0] || null);
         }
       })
-      .catch(() => {})
+      .catch((err) => {
+        if (!cancelled) {
+          setErrorMsg(err instanceof Error ? err.message : "Could not load constellation.");
+        }
+      })
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ro = new ResizeObserver(() => setCanvasTick((t) => t + 1));
+    ro.observe(canvas);
+    return () => ro.disconnect();
+  }, [data]);
 
   const nodeMap = useMemo(() => {
     const m = new Map<string, ConstellationNode>();
@@ -114,7 +131,9 @@ export default function ListeningConstellation({
       const nx = n.x * w;
       const ny = n.y * h;
       const r = 4.5 + Math.sqrt(n.hours / maxHours) * 11;
-      const focused = !activeFocusId || neighborIds.has(n.id);
+      const focused =
+        (!activeFocusId || neighborIds.has(n.id)) &&
+        (!focusedGenre || n.primary_genre === focusedGenre || n.genres.includes(focusedGenre));
       const isSelected = selectedNode?.id === n.id;
 
       ctx.beginPath();
@@ -136,10 +155,16 @@ export default function ListeningConstellation({
       if (focused) {
         ctx.font = isSelected ? "bold 11px sans-serif" : "10px sans-serif";
         ctx.fillStyle = isSelected ? "#FFFFFF" : "rgba(255,255,255,0.78)";
-        ctx.fillText(n.artist, nx + r + 5, ny + 3);
+        if (nx > w * 0.72) {
+          ctx.textAlign = "right";
+          ctx.fillText(n.artist, nx - r - 6, ny + 3);
+        } else {
+          ctx.textAlign = "left";
+          ctx.fillText(n.artist, nx + r + 5, ny + 3);
+        }
       }
     }
-  }, [data, nodeMap, activeFocusId, connectedEdges, selectedNode, hoveredId]);
+  }, [data, nodeMap, activeFocusId, connectedEdges, selectedNode, hoveredId, focusedGenre, canvasTick]);
 
   const hitTestNode = (clientX: number, clientY: number): ConstellationNode | null => {
     const canvas = canvasRef.current;
@@ -172,18 +197,27 @@ export default function ListeningConstellation({
         </div>
         {data && data.genres.length > 0 && (
           <div className="flex flex-wrap gap-2">
-            {data.genres.slice(0, 6).map((g) => (
-              <span
-                key={g.genre}
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#121212] px-2.5 py-0.5 text-[10px] font-mono text-white/75"
-              >
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: `hsl(${g.hue}, 82%, 62%)` }}
-                />
-                {g.genre}
-              </span>
-            ))}
+            {data.genres.slice(0, 6).map((g) => {
+              const active = focusedGenre === g.genre;
+              return (
+                <button
+                  key={g.genre}
+                  type="button"
+                  onClick={() => setFocusedGenre(active ? null : g.genre)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-mono transition-colors ${
+                    active
+                      ? "border-white bg-white/15 text-white"
+                      : "border-white/10 bg-[#121212] text-white/75 hover:border-white/25"
+                  }`}
+                >
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: `hsl(${g.hue}, 82%, 62%)` }}
+                  />
+                  {g.genre}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -193,13 +227,24 @@ export default function ListeningConstellation({
           <Loader2 className="h-4 w-4 animate-spin" />
           Mapping star connections...
         </div>
+      ) : errorMsg ? (
+        <div className="h-64 rounded-2xl border border-rose-500/25 bg-[#0F0F0F] flex flex-col items-center justify-center gap-3 text-xs font-mono text-rose-300">
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => setReloadKey((k) => k + 1)}
+            className="rounded-full border border-white/15 bg-white/10 px-3.5 py-1.5 text-white hover:bg-white/15"
+          >
+            Retry
+          </button>
+        </div>
       ) : !data || data.nodes.length === 0 ? (
         <div className="h-64 rounded-2xl border border-white/10 bg-[#0F0F0F] flex items-center justify-center text-xs font-mono text-[#717171]">
           Play or import music to map your listening constellation.
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-8 rounded-2xl border border-white/10 overflow-hidden bg-[#08090D]">
+          <div className="relative lg:col-span-8 rounded-2xl border border-white/10 overflow-hidden bg-[#08090D]">
             <canvas
               ref={canvasRef}
               onMouseMove={(e) => {
@@ -213,6 +258,14 @@ export default function ListeningConstellation({
               }}
               className="w-full h-[420px] cursor-pointer block"
             />
+            {hoveredId && nodeMap.get(hoveredId) && (
+              <div className="pointer-events-none absolute bottom-3 left-3 rounded-lg border border-white/15 bg-black/80 px-3 py-1.5 text-xs text-white">
+                <span className="font-semibold">{nodeMap.get(hoveredId)!.artist}</span>
+                <span className="ml-2 font-mono text-[10px] text-[#AAAAAA]">
+                  {nodeMap.get(hoveredId)!.primary_genre} · {nodeMap.get(hoveredId)!.hours}h
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="lg:col-span-4 rounded-2xl border border-white/10 bg-[#0F0F0F] p-5 flex flex-col justify-between gap-4">
