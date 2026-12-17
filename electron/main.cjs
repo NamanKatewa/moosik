@@ -487,7 +487,20 @@ async function connectYtm() {
   });
 }
 
-app.on("second-instance", () => { if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); } });
+function showMainWindow() {
+  if (miniWindow && !miniWindow.isDestroyed() && miniWindow.isVisible()) {
+    writeMiniBounds(miniWindow);
+    miniWindow.hide();
+    notifyMiniClosed();
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+}
+
+app.on("second-instance", showMainWindow);
 app.whenReady().then(async () => {
   if (!gotLock) return;
   try {
@@ -510,11 +523,11 @@ app.whenReady().then(async () => {
     tray = new Tray(icon);
     tray.setToolTip("moosik");
     tray.setContextMenu(Menu.buildFromTemplate([
-      { label: "Open moosik", click: () => mainWindow.show() },
+      { label: "Open moosik", click: showMainWindow },
       { type: "separator" },
       { label: "Quit", click: () => { quitting = true; app.quit(); } },
     ]));
-    tray.on("double-click", () => mainWindow.show());
+    tray.on("double-click", showMainWindow);
   } catch (error) { showStartupError(error.message); }
 });
 
@@ -525,7 +538,7 @@ app.on("before-quit", () => {
   stopServices();
 });
 app.on("window-all-closed", () => { if (process.platform !== "darwin" && !tray) app.quit(); });
-app.on("activate", () => { if (mainWindow) mainWindow.show(); });
+app.on("activate", showMainWindow);
 
 const { ipcMain } = require("electron");
 ipcMain.handle("moosik:open-data-folder", () => shell.openPath(app.getPath("userData")));
