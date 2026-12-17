@@ -387,13 +387,16 @@ export default function SwissPosterLyrics({
                   key={pIdx}
                   className="poster-word-fill"
                   style={{
-                    color: pIdx < activeWordIndex ? accentColor : pIdx === activeWordIndex ? "#FFFFFF" : "rgba(255,255,255,0.45)",
-                    backgroundImage: `linear-gradient(90deg, ${accentColor} 0%, ${accentColor} 100%)`,
+                    color: pIdx < activeWordIndex ? accentColor : pIdx === activeWordIndex ? "transparent" : "rgba(255,255,255,0.45)",
+                    backgroundImage: pIdx === activeWordIndex
+                      ? `linear-gradient(90deg, ${accentColor} 0%, ${accentColor} ${wordFill * 100}%, #FFFFFF ${wordFill * 100}%, #FFFFFF 100%)`
+                      : `linear-gradient(90deg, ${accentColor} 0%, ${accentColor} 100%)`,
                     backgroundRepeat: "no-repeat",
-                    backgroundSize: `${pIdx === activeWordIndex ? wordFill * 100 : pIdx < activeWordIndex ? 100 : 0}% 100%`,
+                    backgroundSize: `${pIdx === activeWordIndex || pIdx < activeWordIndex ? 100 : 0}% 100%`,
                     WebkitBackgroundClip: "text",
                     backgroundClip: "text",
-                    transition: "background-size 50ms linear",
+                    WebkitTextFillColor: pIdx === activeWordIndex ? "transparent" : undefined,
+                    transition: "none",
                   }}
                 >
                   {p.text}
