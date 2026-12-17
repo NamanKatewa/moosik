@@ -7,7 +7,9 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
+from ..config import DEFAULT_TIMEZONE
 from ..database import get_db
+from ..services.track_story import get_track_story
 from ..models import (
     PlayerAlbumDetail,
     PlayerAnimatedArtworkResponse,
@@ -464,6 +466,17 @@ async def player_stream_video(
         default_mime="video/mp4",
         kind_label="Video",
     )
+
+
+@router.get("/track-story")
+def player_track_story(
+    title: str = Query(..., min_length=1),
+    artist: str = Query(""),
+    video_id: Optional[str] = Query(None),
+    tz: str = Query(DEFAULT_TIMEZONE),
+    db: Session = Depends(get_db),
+):
+    return get_track_story(db, title=title, artist=artist, video_id=video_id, tz_name=tz)
 
 
 @router.post("/scrobble", response_model=PlayerScrobbleResponse)

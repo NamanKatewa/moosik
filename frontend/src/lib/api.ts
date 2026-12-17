@@ -1530,4 +1530,31 @@ export async function uninstallLyricsSyncRuntime(): Promise<LyricsSyncRuntimeSta
   });
 }
 
+export interface TrackStoryResponse {
+  found: boolean;
+  play_count: number;
+  total_attempts?: number;
+  qualified_plays: number;
+  total_minutes: number;
+  completion_rate: number | null;
+  first_played_at: string | null;
+  last_played_at: string | null;
+  peak_hour: number | null;
+  time_of_day_label: string | null;
+  artist_total_plays: number;
+  companion_track: { track: string; artist: string; co_plays: number } | null;
+  headline: string;
+}
+
+export async function getTrackStory(
+  title: string,
+  artist: string,
+  videoId?: string | null,
+  tz: string = getLocalTimezone()
+): Promise<TrackStoryResponse> {
+  const qs = new URLSearchParams({ title, artist, tz });
+  if (videoId) qs.set("video_id", videoId);
+  return fetchJson<TrackStoryResponse>(`/api/player/track-story?${qs.toString()}`);
+}
+
 

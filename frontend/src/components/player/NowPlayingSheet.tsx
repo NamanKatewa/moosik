@@ -9,6 +9,7 @@ import CustomVideoPlayer from "./CustomVideoPlayer";
 import KawarpBackdrop from "./KawarpBackdrop";
 import { usePlayer } from "./PlayerContext";
 import TrackArtwork from "./TrackArtwork";
+import YouAndThisSongCard from "./YouAndThisSongCard";
 
 function resolveShelfHref(item: PlayerShelfItem): string {
   if (item.playlist_id) {
@@ -62,6 +63,7 @@ export default function NowPlayingSheet() {
     setAutoRadio,
     setNowPlayingOpen,
     playTrack,
+    playTrackByQuery,
     addToQueue,
     jumpToIndex,
     removeFromQueue,
@@ -642,6 +644,12 @@ export default function NowPlayingSheet() {
                   Save to playlist
                 </button>
               </div>
+              {!showCustomVideo && (
+                <YouAndThisSongCard
+                  track={currentTrack}
+                  onPlayQuery={(a, t) => void playTrackByQuery(a, t)}
+                />
+              )}
             </div>
           )}
         </div>
