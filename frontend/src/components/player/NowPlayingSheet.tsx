@@ -455,6 +455,16 @@ export default function NowPlayingSheet() {
                   </button>
                 );
               })}
+              {lyrics.auto_sync_status === "syncing" &&
+                !(lyrics.sync_type === "richsync" || lyrics.has_word_sync) && (
+                  <span
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] text-white/60"
+                    title="Generating word-by-word timing in the background"
+                  >
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    <span>Word</span>
+                  </span>
+                )}
             </div>
           )}
           </div>

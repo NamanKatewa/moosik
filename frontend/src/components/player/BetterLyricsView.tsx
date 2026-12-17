@@ -412,7 +412,14 @@ export default function BetterLyricsView({
     } catch {}
     return "word";
   });
-  const updateLyricsViewStyle = useCallback((next: "word" | "line" | "hide") => {
+  const userPickedStyleForTrackRef = useRef(false);
+  useEffect(() => {
+    userPickedStyleForTrackRef.current = false;
+  }, [videoId]);
+  const updateLyricsViewStyle = useCallback((next: "word" | "line" | "hide", fromUser = true) => {
+    if (fromUser) {
+      userPickedStyleForTrackRef.current = true;
+    }
     setLyricsViewStyle(next);
     try {
       localStorage.setItem("moosik_lyrics_view_style", next);
@@ -427,6 +434,7 @@ export default function BetterLyricsView({
     const onStyleSync = (e: Event) => {
       const next = (e as CustomEvent).detail;
       if (next === "word" || next === "line" || next === "hide") {
+        userPickedStyleForTrackRef.current = true;
         setLyricsViewStyle(next);
       }
     };
@@ -442,8 +450,14 @@ export default function BetterLyricsView({
     const hasWord = Boolean(
       lyrics && (lyrics.sync_type === "richsync" || lyrics.has_word_sync)
     );
-    if (prev === "syncing" && curr !== "syncing" && hasWord && lyricsViewStyle === "line") {
-      updateLyricsViewStyle("word");
+    if (
+      prev === "syncing" &&
+      curr !== "syncing" &&
+      hasWord &&
+      lyricsViewStyle === "line" &&
+      !userPickedStyleForTrackRef.current
+    ) {
+      updateLyricsViewStyle("word", false);
     }
   }, [lyrics?.auto_sync_status, lyrics?.sync_type, lyrics?.has_word_sync, lyricsViewStyle, updateLyricsViewStyle]);
 
@@ -740,7 +754,7 @@ export default function BetterLyricsView({
       activeWordIdxRef.current = -1;
       setActiveWordIndex(-1);
     }
-  }, [activeLineIndex, syncedLines, getPlaybackTimeSec, reducedMotion, syncOffsetMs]);
+  }, [activeLineIndex, syncedLines, getPlaybackTimeSec, reducedMotion, syncOffsetMs, lyricsViewStyle]);
 
   // 60fps imperative loop: only triggers React re-render when active line advances, never per frame
   useEffect(() => {
@@ -1004,9 +1018,47 @@ export default function BetterLyricsView({
     if (lyricsViewStyle === "hide") {
       return <div className="min-h-[88px]" />;
     }
+    const isSyncingWords = lyrics.auto_sync_status === "syncing";
     const activePrepared = activeLineIndex >= 0 ? preparedSyncedLines[activeLineIndex] : null;
-    if (!hasSynced || !activePrepared) {
-      return <div className="min-h-[88px]" />;
+    if (!hasSynced) {
+      const nonEmptyPlain = plainLines.map((s) => s.trim()).filter(Boolean);
+      if (nonEmptyPlain.length === 0) {
+        return <div className="min-h-[88px]" />;
+      }
+      return (
+        <div className="w-full min-h-[88px] flex flex-col items-center justify-center gap-1.5 px-4 text-center font-lyrics">
+          <div className="max-h-[72px] overflow-y-auto text-[18px] sm:text-[22px] leading-[1.3] font-semibold text-white/90 whitespace-pre-line">
+            {nonEmptyPlain.slice(0, 2).join("\n")}
+          </div>
+          {isSyncingWords && (
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-white/55">
+              <Loader2 className="h-2.5 w-2.5 animate-spin" />
+              Syncing word timing...
+            </span>
+          )}
+        </div>
+      );
+    }
+    if (!activePrepared) {
+      const firstLineText = preparedSyncedLines[0]?.line.text || "";
+      return (
+        <div className="w-full min-h-[88px] flex flex-col items-center justify-center gap-1.5 px-4 text-center font-lyrics">
+          <span className="inline-flex items-center gap-2 tracking-[0.35em] animate-pulse text-white/75 text-[24px]">
+            •••
+          </span>
+          {firstLineText && (
+            <span className="text-xs sm:text-sm text-white/45 truncate max-w-md">
+              {firstLineText}
+            </span>
+          )}
+          {isSyncingWords && (
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-white/55">
+              <Loader2 className="h-2.5 w-2.5 animate-spin" />
+              Syncing word timing...
+            </span>
+          )}
+        </div>
+      );
     }
     const { line } = activePrepared;
     const kineticWord =
@@ -1014,7 +1066,7 @@ export default function BetterLyricsView({
         ? line.parts[activeWordIndex]?.text?.trim() || ""
         : "";
     return (
-      <div className="w-full min-h-[88px] flex items-center justify-center px-4 text-center font-lyrics">
+      <div className="w-full min-h-[88px] flex flex-col items-center justify-center gap-1 px-4 text-center font-lyrics">
         {isWordKinetic ? (
           kineticWord ? (
             <div
@@ -1045,7 +1097,7 @@ export default function BetterLyricsView({
               >
                 •••
               </span>
-            ) : line.parts && line.parts.length > 0 ? (
+            ) : hasWordSyncData && line.parts && line.parts.length > 0 ? (
               <span className="whitespace-pre-wrap">
                 {line.parts.map((part, pIdx) => (
                   <span
@@ -1071,6 +1123,12 @@ export default function BetterLyricsView({
               <span>{line.text}</span>
             )}
           </div>
+        )}
+        {isSyncingWords && (
+          <span className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-white/50">
+            <Loader2 className="h-2.5 w-2.5 animate-spin" />
+            Syncing word timing...
+          </span>
         )}
       </div>
     );
