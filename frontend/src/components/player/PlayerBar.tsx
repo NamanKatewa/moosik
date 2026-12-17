@@ -427,6 +427,7 @@ export default function PlayerBar() {
     isPlaying,
     isBuffering,
     videoBuffering,
+    visualizerVideoElement,
     resolvingQuery,
     volume,
     isMuted,
@@ -451,6 +452,12 @@ export default function PlayerBar() {
     toggleLike,
     toggleDislike,
   } = usePlayer();
+
+  const mixArtworkSrc = currentTrack?.artwork_url
+    ? getArtworkSrc(currentTrack.artwork_url, { size: 64 }) ?? null
+    : null;
+  const mixPalette = useVisualizerPalette(mixArtworkSrc, visualizerVideoElement, Boolean(currentTrack));
+  const mixAccent = autoMix && mixStatus.phase === "mixing" ? (mixPalette[0] ?? null) : null;
 
   if (!currentTrack && !resolvingQuery) return null;
 
@@ -671,10 +678,19 @@ export default function PlayerBar() {
             aria-label="Toggle auto beat-match mix"
             aria-pressed={autoMix}
             title={autoMix && mixStatus.label ? `Auto Mix: ${mixStatus.label}` : "Auto Beat-Match Mix (Beta)"}
+            style={
+              mixAccent
+                ? {
+                    backgroundColor: toRgba(mixAccent, 0.22),
+                    color: toRgba(mixWithWhite(mixAccent, 0.72), 1),
+                    boxShadow: `0 0 0 1px ${toRgba(mixWithWhite(mixAccent, 0.35), 0.55)}`,
+                  }
+                : undefined
+            }
             className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium transition-all ${
               autoMix
                 ? mixStatus.phase === "mixing"
-                  ? "bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/50"
+                  ? ""
                   : "bg-white/20 text-white ring-1 ring-white/30"
                 : `${subtleText} hover:text-white hover:bg-white/15`
             }`}

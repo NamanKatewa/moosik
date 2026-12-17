@@ -488,7 +488,7 @@ export function chooseTransitionPlan(
 
   if (match.canBeatMatch && bothConfident) {
     if (b.headVocalRatio >= 0.55) {
-      // Track B starts with vocals/melody: use a resonant low-pass filter drop on Track A
+      // Track B starts with vocals/melody: smooth 8-beat resonant filter crossfade
       style = "filter-drop";
       overlapBeats = 8;
     } else {
@@ -496,44 +496,39 @@ export function chooseTransitionPlan(
       style = "3band-blend";
       overlapBeats = 16;
     }
-  } else if (match.diffPct <= 0.16 && bothConfident) {
+  } else if (match.diffPct <= 0.18 && bothConfident) {
     style = "filter-drop";
-    overlapBeats = 8;
-  } else if (b.headVocalRatio < 0.45 && b.confidence >= 0.35) {
-    // Big tempo jump into a punchy beat intro: quick tape-brake drop
-    style = "tape-drop";
-    overlapBeats = 4;
+    overlapBeats = 10;
   } else {
-    // Incompatible tempos or ambient/vocal tracks: BPM-synced Echo-Out wash
+    // Different tempos: smooth 10-beat echo-out crossfade so tracks overlap naturally instead of braking
     style = "echo-out";
-    overlapBeats = 8;
+    overlapBeats = 10;
   }
 
   const rawOverlap = a.beatPeriodSec * overlapBeats;
   const overlapSec =
-    style === "tape-drop"
-      ? Math.min(4.2, Math.max(2.2, rawOverlap))
-      : style === "echo-out"
-      ? Math.min(7.5, Math.max(4.5, rawOverlap))
-      : Math.min(12.5, Math.max(6, rawOverlap));
+    style === "echo-out"
+      ? Math.min(10.5, Math.max(6.5, rawOverlap))
+      : Math.min(13, Math.max(7, rawOverlap));
 
-  const idealTrigger = Math.max(durA * 0.75, durA - overlapSec - 1);
-  const clampedTrigger = Math.min(durA - 4, Math.max(durA - 14, idealTrigger));
+  // Anchor mix-out on Track A's detected outroStartSec (before fade-out/silence) rather than raw file end
+  const hasDetectedOutro = a.outroStartSec > 10 && a.outroStartSec < durA - 2;
+  const rawAnchor = hasDetectedOutro
+    ? a.outroStartSec
+    : Math.max(durA * 0.72, durA - overlapSec - 1.5);
+  const clampedTrigger = Math.min(durA - Math.max(4.5, overlapSec * 0.7), Math.max(durA - 26, rawAnchor));
   // Snap trigger to Track A's 4/4 downbeat when possible, else beat grid
   const triggerSec = Math.min(
-    durA - 3.5,
+    durA - 4.0,
     nextBeatAfter(clampedTrigger - 0.5, a.downbeatOffsetSec, a.beatPeriodSec)
   );
 
-  const bpmTag = `${Math.round(a.bpm)}↔${Math.round(b.bpm)}`;
   const styleName =
     style === "3band-blend"
-      ? "3-Band"
+      ? "3-Band Blend"
       : style === "filter-drop"
-      ? "Filter Drop"
-      : style === "tape-drop"
-      ? "Tape Drop"
-      : "Echo-Out";
+      ? "Filter Blend"
+      : "Echo Blend";
 
   return {
     style,
@@ -542,7 +537,7 @@ export function chooseTransitionPlan(
     beatMatched: match.canBeatMatch,
     tempoRatio: match.canBeatMatch ? match.ratio : 1,
     gainCompB,
-    label: match.canBeatMatch ? `${styleName} · ${bpmTag}` : `${styleName} · ${Math.round(a.bpm)}→${Math.round(b.bpm)}`,
+    label: `${styleName} (${Math.round(a.bpm)} to ${Math.round(b.bpm)} BPM)`,
   };
 }
 
