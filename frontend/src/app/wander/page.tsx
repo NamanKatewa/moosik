@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { CloudSun, Compass, Disc3, History, Sparkles } from "lucide-react";
+import { CloudSun, Compass, Disc3, History, Orbit } from "lucide-react";
 import ListeningWeather from "@/components/wander/ListeningWeather";
 import RabbitHoleTrail from "@/components/wander/RabbitHoleTrail";
 import ListeningConstellation from "@/components/wander/ListeningConstellation";
@@ -13,7 +13,7 @@ type WanderTab = "weather" | "rabbit-hole" | "constellation" | "history" | "crat
 const TABS: Array<{ id: WanderTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: "rabbit-hole", label: "Rabbit Hole", icon: Compass },
   { id: "weather", label: "Weather", icon: CloudSun },
-  { id: "constellation", label: "Constellations", icon: Sparkles },
+  { id: "constellation", label: "Constellations", icon: Orbit },
   { id: "history", label: "Play History", icon: History },
   { id: "crate-dig", label: "Crate Dig", icon: Disc3 },
 ];
@@ -28,13 +28,13 @@ export default function WanderPage() {
     <div className="space-y-6 pb-10">
       <div className="flex flex-col gap-4 border-b border-white/10 pb-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">Wander</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-white">Atlas</h1>
           <p className="mt-1 text-xs text-[#AAAAAA]">
             Turn your listening history into trails, forecasts, star maps, and crate-digging experiments.
           </p>
         </div>
 
-        <nav aria-label="Wander experiences" className="flex items-center gap-1.5 overflow-x-auto pb-1">
+        <nav aria-label="Atlas experiences" className="flex items-center gap-1.5 overflow-x-auto pb-1">
           {TABS.map((t) => {
             const Icon = t.icon;
             const active = tab === t.id;
