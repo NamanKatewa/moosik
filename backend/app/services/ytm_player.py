@@ -2287,6 +2287,13 @@ def get_browse_artist(channel_id: str) -> PlayerArtistDetail:
             return cached[1]
 
     ytm = _get_ytm(require_auth=False)
+    if not (channel_id.startswith("UC") or channel_id.startswith("MP")):
+        try:
+            search_res = ytm.search(channel_id, filter="artists", limit=1) or []
+            if search_res and search_res[0].get("browseId"):
+                channel_id = search_res[0]["browseId"]
+        except Exception:
+            pass
     raw = ytm.get_artist(channel_id)
     artwork_hero = _pick_thumb(raw.get("thumbnails"), size=544)
     artwork_row = _pick_thumb(raw.get("thumbnails"), size=160)
