@@ -15,8 +15,10 @@ from ..models import (
     TopArtistItem,
     TopGenreItem,
     TopTrackItem,
+    TrackMetadata,
     TrendItem,
 )
+from .genre_service import get_all_genre_maps, resolve_genres_for_track
 
 logger = logging.getLogger("moosik.stats")
 DAYS_OF_WEEK = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
@@ -206,15 +208,26 @@ def get_top_artists(
     )
 
     artist_names = [r[0] for r in rows]
-    genres_cache = (
-        db.query(ArtistGenre).filter(ArtistGenre.artist_name.in_(artist_names)).all()
-    )
-    genre_map: Dict[str, List[str]] = {}
-    for g in genres_cache:
-        try:
-            genre_map[g.artist_name] = json.loads(g.genres)
-        except Exception:
-            genre_map[g.artist_name] = []
+    artist_map, _ = get_all_genre_maps(db)
+    missing_lower = {a.strip().lower() for a in artist_names if a and a.strip().lower() not in artist_map}
+    if missing_lower:
+        for a_clean, t_genre in (
+            db.query(Stream.artist_clean, TrackMetadata.genre)
+            .join(
+                TrackMetadata,
+                func.lower(TrackMetadata.artist_clean) == func.lower(Stream.artist_clean),
+            )
+            .filter(
+                func.lower(Stream.artist_clean).in_(list(missing_lower)),
+                TrackMetadata.genre.isnot(None),
+                TrackMetadata.genre != "",
+            )
+            .limit(200)
+            .all()
+        ):
+            k = (a_clean or "").strip().lower()
+            if k and t_genre and k not in artist_map:
+                artist_map[k] = [t_genre]
 
     items = []
     for r in rows:
@@ -228,7 +241,7 @@ def get_top_artists(
                 total_hours=round(ms / 3600000.0, 1),
                 spotify_plays=r.sp_plays or 0,
                 youtube_plays=r.yt_plays or 0,
-                genres=genre_map.get(r[0], []),
+                genres=artist_map.get((r[0] or "").strip().lower(), []),
             )
         )
     _STATS_CACHE[cache_key] = items
@@ -305,33 +318,29 @@ def get_top_genres(
     if end_dt:
         query = query.filter(Stream.played_at <= end_dt)
 
-    # Group by artist and get play counts
-    artist_counts = (
-        query.with_entities(Stream.artist_clean, func.count(Stream.id).label("cnt"))
-        .group_by(Stream.artist_clean)
+    # Group by (track, artist) so track-level genres take precedence over artist-level genres
+    track_counts = (
+        query.with_entities(Stream.track_clean, Stream.artist_clean, func.count(Stream.id).label("cnt"))
+        .group_by(func.lower(Stream.artist_clean), func.lower(Stream.track_clean))
         .all()
     )
-    artist_count_map = {row[0]: row[1] for row in artist_counts}
 
-    # Load all cached genres
-    cached = db.query(ArtistGenre).all()
+    artist_map, track_map = get_all_genre_maps(db)
     genre_plays: Dict[str, int] = {}
     genre_artists: Dict[str, set] = {}
 
-    for item in cached:
-        artist = item.artist_name
-        if artist in artist_count_map:
-            plays = artist_count_map[artist]
-            try:
-                g_list = json.loads(item.genres)
-                for g in g_list:
-                    clean_g = g.strip().title()
-                    genre_plays[clean_g] = genre_plays.get(clean_g, 0) + plays
-                    if clean_g not in genre_artists:
-                        genre_artists[clean_g] = set()
-                    genre_artists[clean_g].add(artist)
-            except Exception:
-                pass
+    for track_c, artist_c, plays in track_counts:
+        resolved = resolve_genres_for_track(artist_map, track_map, track_c, artist_c)
+        if not resolved:
+            continue
+        artist_key = (artist_c or "").strip().lower()
+        for g in resolved:
+            clean_g = g.strip().title()
+            genre_plays[clean_g] = genre_plays.get(clean_g, 0) + plays
+            if clean_g not in genre_artists:
+                genre_artists[clean_g] = set()
+            if artist_key:
+                genre_artists[clean_g].add(artist_key)
 
     sorted_genres = sorted(genre_plays.items(), key=lambda x: x[1], reverse=True)[:limit]
     res = [

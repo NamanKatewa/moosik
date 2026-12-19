@@ -58,6 +58,15 @@ def _build_taste_fingerprint() -> Dict[str, Any]:
                         genre_counts[g.strip()] = genre_counts.get(g.strip(), 0) + 1
             except Exception:
                 pass
+        for (t_genre,) in (
+            db.query(TrackMetadata.genre)
+            .filter(TrackMetadata.genre.isnot(None), TrackMetadata.genre != "")
+            .limit(300)
+            .all()
+        ):
+            if isinstance(t_genre, str) and t_genre.strip():
+                g = t_genre.strip()
+                genre_counts[g] = genre_counts.get(g, 0) + 1
         top_genres = [k for k, _ in sorted(genre_counts.items(), key=lambda x: -x[1])[:8]]
         decades = [
             f"{(r[0] // 10) * 10}s"

@@ -111,7 +111,7 @@ async def fetch_artist_genres_from_mb(client: httpx.AsyncClient, artist_name: st
         "limit": "1",
     }
     try:
-        resp = await client.get(url, params=params, headers=HEADERS)
+        resp = await client.get(url, params=params, headers=HEADERS, timeout=6.0)
         if resp.status_code == 200:
             data = resp.json()
             artists = data.get("artists", [])
@@ -124,7 +124,7 @@ async def fetch_artist_genres_from_mb(client: httpx.AsyncClient, artist_name: st
                     genres = [t["name"] for t in tags if "name" in t]
                 return genres[:5]
     except Exception as e:
-        logger.warning(f"Error querying MusicBrainz for {artist_name}: {e}")
+        logger.warning(f"Error querying MusicBrainz for {artist_name}: {type(e).__name__}: {e}")
     return []
 
 

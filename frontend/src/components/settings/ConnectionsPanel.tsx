@@ -100,6 +100,21 @@ export default function ConnectionsPanel() {
     loadAll(true);
   }, []);
 
+  useEffect(() => {
+    if (!genreStatus?.is_syncing && !syncingGenres) return;
+    const id = window.setInterval(() => {
+      getGenreStatus()
+        .then((g) => {
+          setGenreStatus(g);
+          if (!g.is_syncing) {
+            setSyncingGenres(false);
+          }
+        })
+        .catch(() => {});
+    }, 2000);
+    return () => window.clearInterval(id);
+  }, [genreStatus?.is_syncing, syncingGenres]);
+
   const handleToggleScrobble = async () => {
     const next = !liveScrobble;
     setLiveScrobble(next);
@@ -644,46 +659,52 @@ export default function ConnectionsPanel() {
         </div>
       </section>
 
-      {/* MusicBrainz Genre Enrichment */}
+      {/* Artist + Track Genre Enrichment */}
       <section className="py-6 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h2 className="text-base font-medium text-white">Genre enrichment</h2>
             <p className="mt-1 text-xs text-[#AAAAAA]">
-              Matches your top artists against MusicBrainz tags in the background.
+              Enriches both artists and individual songs via iTunes and MusicBrainz, and auto-syncs new plays.
             </p>
           </div>
 
           <button
             onClick={handleGenreSync}
-            disabled={syncingGenres}
+            disabled={syncingGenres || Boolean(genreStatus?.is_syncing)}
             className="inline-flex items-center gap-1.5 rounded-full bg-[#212121] hover:bg-[#303030] border border-white/10 px-4 py-1.5 text-xs font-medium text-white disabled:opacity-50 transition-colors"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${syncingGenres ? "animate-spin" : ""}`} />
-            Sync genres
+            <RefreshCw className={`h-3.5 w-3.5 ${syncingGenres || genreStatus?.is_syncing ? "animate-spin" : ""}`} />
+            {genreStatus?.is_syncing ? "Syncing..." : "Sync all genres"}
           </button>
         </div>
 
         {genreStatus && (
-          <div className="flex flex-wrap gap-6 text-xs pt-1">
+          <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs pt-1">
             <div>
               <span className="text-[#717171]">Artists </span>
               <span className="font-mono text-white tabular-nums">
-                {formatNumber(genreStatus.total_artists)}
+                {formatNumber(genreStatus.cached_artists)} / {formatNumber(genreStatus.total_artists)}
               </span>
+              {genreStatus.pending_artists > 0 && (
+                <span className="font-mono text-[#717171] ml-1.5">
+                  ({formatNumber(genreStatus.pending_artists)} pending)
+                </span>
+              )}
             </div>
-            <div>
-              <span className="text-[#717171]">Enriched </span>
-              <span className="font-mono text-white tabular-nums">
-                {formatNumber(genreStatus.cached_artists)}
-              </span>
-            </div>
-            <div>
-              <span className="text-[#717171]">Pending </span>
-              <span className="font-mono text-[#AAAAAA] tabular-nums">
-                {formatNumber(genreStatus.pending_artists)}
-              </span>
-            </div>
+            {typeof genreStatus.total_tracks === "number" && (
+              <div>
+                <span className="text-[#717171]">Songs </span>
+                <span className="font-mono text-white tabular-nums">
+                  {formatNumber(genreStatus.cached_tracks ?? 0)} / {formatNumber(genreStatus.total_tracks)}
+                </span>
+                {(genreStatus.pending_tracks ?? 0) > 0 && (
+                  <span className="font-mono text-[#717171] ml-1.5">
+                    ({formatNumber(genreStatus.pending_tracks ?? 0)} pending)
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         )}
 

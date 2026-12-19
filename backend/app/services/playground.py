@@ -21,6 +21,7 @@ from ..models import (
 )
 from ..normalizer.cleaner import clean_artist_name, clean_track_title
 from .ai_provider import generate_ai_json
+from .genre_service import get_all_genre_maps, resolve_genres_for_track
 from .musicbrainz import fetch_artist_relationships_from_mb
 from .stats import get_timezone_modifier
 from .wrapped import normalize_genre
@@ -417,7 +418,7 @@ def get_listening_weather(
     tz_name: str = DEFAULT_TIMEZONE,
 ) -> Dict[str, Any]:
     tz_mod = _tz_modifier(tz_name)
-    genre_map = _get_artist_genre_map(db)
+    genre_map, track_genre_map = get_all_genre_maps(db)
     meta_map = _get_track_meta_map(db)
 
     # Determine available months & notable days
@@ -512,7 +513,7 @@ def get_listening_weather(
                 track_vids[(t, a)] = vid
         if a:
             artist_counter[a] += 1
-            for g in genre_map.get(a.lower(), [])[:2]:
+            for g in resolve_genres_for_track(genre_map, track_genre_map, t, a)[:2]:
                 genre_counter[g] += 1
         if hr is not None and (hr >= 22 or hr < 5):
             late_night_count += 1
@@ -626,7 +627,7 @@ def get_listening_weather(
 
 def get_constellation(db: Session, limit: int = 34) -> Dict[str, Any]:
     limit = max(10, min(60, limit))
-    genre_map = _get_artist_genre_map(db)
+    genre_map, track_genre_map = get_all_genre_maps(db)
     meta_map = _get_track_meta_map(db)
 
     top_rows = (
@@ -795,7 +796,7 @@ def get_history_playground(
     if cache_key in _PLAYGROUND_CACHE:
         return _PLAYGROUND_CACHE[cache_key]
 
-    genre_map = _get_artist_genre_map(db)
+    genre_map, track_genre_map = get_all_genre_maps(db)
     meta_map = _get_track_meta_map(db)
 
     if total_count == 0:
@@ -999,22 +1000,22 @@ def get_history_playground(
 
     cal_rows = db.execute(
         text(
-            "SELECT strftime('%Y-%m-%d', datetime(played_at, :tz)) as d, artist_clean, "
+            "SELECT strftime('%Y-%m-%d', datetime(played_at, :tz)) as d, track_clean, artist_clean, "
             "COUNT(*) as cnt, SUM(duration_ms) as ms "
             "FROM streams WHERE is_qualified_play = 1 "
             "AND CAST(strftime('%Y', datetime(played_at, :tz)) AS INTEGER) = :yr "
-            "GROUP BY d, artist_clean"
+            "GROUP BY d, track_clean, artist_clean"
         ),
         {"tz": tz_mod, "yr": chosen_year},
     ).fetchall()
     day_genre_counts: Dict[str, Counter[str]] = defaultdict(Counter)
     day_totals: Dict[str, Dict[str, Any]] = defaultdict(lambda: {"plays": 0, "ms": 0})
-    for d, art, cnt, ms in cal_rows:
+    for d, trk, art, cnt, ms in cal_rows:
         if not d:
             continue
         day_totals[d]["plays"] += cnt
         day_totals[d]["ms"] += (ms or 0)
-        for g in genre_map.get((art or "").lower(), [])[:1]:
+        for g in resolve_genres_for_track(genre_map, track_genre_map, trk, art)[:1]:
             day_genre_counts[d][g] += cnt
 
     cal_days = []
@@ -1451,7 +1452,7 @@ def step_rabbit_hole(
     if seed_track and seed_artist:
         exclude.add(f"{seed_artist.strip().lower()}::{seed_track.strip().lower()}")
 
-    genre_map = _get_artist_genre_map(db)
+    genre_map, track_genre_map = get_all_genre_maps(db)
     meta_map = _get_track_meta_map(db)
 
     # Gather listener context around seed artist
@@ -1482,7 +1483,7 @@ def step_rabbit_hole(
             pick = random.choice(top_r)
             seed_artist_clean, seed_track_clean, seed_plays = pick[0], pick[1], pick[2]
 
-    seed_genres = genre_map.get(seed_artist_clean.lower(), [])
+    seed_genres = resolve_genres_for_track(genre_map, track_genre_map, seed_track_clean, seed_artist_clean)
 
     # Normalize direction vs closer_weirder slider (0..100)
     if closer_weirder is not None:
