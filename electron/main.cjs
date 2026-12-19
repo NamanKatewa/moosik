@@ -35,7 +35,7 @@ function startMiniHoverWatch() {
         miniWindow.webContents.send("moosik:mini-message", { type: "hover", hovered });
       }
     } catch {}
-  }, 30);
+  }, 50);
 }
 
 function stopMiniHoverWatch() {
@@ -555,7 +555,11 @@ function openMiniWidget() {
     }
     miniWindow.focus();
     startMiniHoverWatch();
+    miniWindow.webContents.send("moosik:mini-message", { type: "visibility", visible: true });
     miniWindow.webContents.send("moosik:mini-message", { type: "request-snapshot" });
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("moosik:mini-message", { type: "mini-visibility", visible: true });
+    }
     return true;
   }
 
@@ -596,11 +600,23 @@ function openMiniWidget() {
   win.on("hide", () => {
     writeMiniBounds(win);
     stopMiniHoverWatch();
+    try {
+      win.webContents.send("moosik:mini-message", { type: "visibility", visible: false });
+    } catch {}
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("moosik:mini-message", { type: "mini-visibility", visible: false });
+    }
   });
   win.on("show", () => {
     // Reassert the square after native window restore/display changes.
     if (!win.isDestroyed()) win.setSize(MINI_SIZE, MINI_SIZE, false);
     startMiniHoverWatch();
+    try {
+      win.webContents.send("moosik:mini-message", { type: "visibility", visible: true });
+    } catch {}
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("moosik:mini-message", { type: "mini-visibility", visible: true });
+    }
   });
   // The widget's X and the PiP button both hide instead of destroying it.
   win.on("close", (event) => {
@@ -646,7 +662,9 @@ ipcMain.on("moosik:mini-request-snapshot", (event) => {
       const hovered = pt.x >= b.x && pt.x <= b.x + b.width && pt.y >= b.y && pt.y <= b.y + b.height;
       miniLastHovered = hovered;
       miniWindow.webContents.send("moosik:mini-message", { type: "hover", hovered });
+      miniWindow.webContents.send("moosik:mini-message", { type: "visibility", visible: miniWindow.isVisible() });
     } catch {}
+    mainWindow.webContents.send("moosik:mini-message", { type: "mini-visibility", visible: miniWindow.isVisible() });
   }
 });
 ipcMain.handle("moosik:get-minimize-to-tray", () => minimizeToTray);

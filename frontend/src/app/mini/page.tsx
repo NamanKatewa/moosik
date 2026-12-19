@@ -128,6 +128,7 @@ export default function MiniDeskWidgetPage() {
   const [shaderErrored, setShaderErrored] = useState(false);
   const [ipcHovered, setIpcHovered] = useState(false);
   const [localHovered, setLocalHovered] = useState(false);
+  const [isVisible, setIsVisible] = useState(true);
   const [mixRequested, setMixRequested] = useState(false);
   const [volHud, setVolHud] = useState<{ level: number; visible: boolean }>({ level: 1, visible: false });
   const isHovered = ipcHovered || localHovered;
@@ -138,6 +139,11 @@ export default function MiniDeskWidgetPage() {
   const volRef = useRef<number>(1);
   const volTimerRef = useRef<number | null>(null);
   const paletteRef = useRef<ArtPalette>(DEFAULT_PALETTE);
+  const cachedGradsRef = useRef<{
+    pal: ArtPalette;
+    glow: CanvasGradient;
+    core: CanvasGradient;
+  } | null>(null);
   const canvasSizeRef = useRef<{ w: number; h: number; dpr: number }>({ w: 0, h: 0, dpr: 1 });
 
   const kawarpRef = useRef<KawarpRef>(null);
@@ -155,8 +161,9 @@ export default function MiniDeskWidgetPage() {
 
   /** Apply high-contrast circulating conic-gradient arcs once per track so the 60fps loop only mutates transform & opacity. */
   const applyPaletteToDom = useCallback((pal: ArtPalette) => {
+    cachedGradsRef.current = null;
     if (haloRef.current) {
-      haloRef.current.style.background = `radial-gradient(circle, ${rgbStr(pal.primary, 0.78)} 0%, ${rgbStr(pal.secondary, 0.4)} 52%, transparent 76%)`;
+      haloRef.current.style.background = `radial-gradient(circle, ${rgbStr(pal.primary, 0.72)} 0%, ${rgbStr(pal.primary, 0.44)} 26%, ${rgbStr(pal.secondary, 0.24)} 52%, transparent 76%)`;
     }
     if (orbitBassRef.current) {
       orbitBassRef.current.style.background = `conic-gradient(from 0deg, transparent 0deg, ${rgbStr(pal.primary, 0.98)} 55deg, ${rgbStr(pal.accent, 0.95)} 105deg, transparent 165deg, ${rgbStr(pal.secondary, 0.85)} 235deg, ${rgbStr(pal.primary, 0.9)} 295deg, transparent 360deg)`;
@@ -195,6 +202,8 @@ export default function MiniDeskWidgetPage() {
         bandsRef.current = { ...EMPTY_BANDS, ...(data.payload as Partial<MiniBands>) };
       } else if (data.type === "hover") {
         setIpcHovered(Boolean((data as { hovered?: boolean }).hovered));
+      } else if (data.type === "visibility") {
+        setIsVisible(Boolean((data as { visible?: boolean }).visible));
       }
     };
 
@@ -231,7 +240,7 @@ export default function MiniDeskWidgetPage() {
     const canvas = ringCanvasRef.current;
     if (!canvas) return;
     const syncSize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
       const w = Math.max(1, Math.round(canvas.clientWidth * dpr));
       const h = Math.max(1, Math.round(canvas.clientHeight * dpr));
       if (canvas.width !== w || canvas.height !== h) {
@@ -239,6 +248,7 @@ export default function MiniDeskWidgetPage() {
         canvas.height = h;
       }
       canvasSizeRef.current = { w, h, dpr };
+      cachedGradsRef.current = null;
     };
     syncSize();
     const ro = new ResizeObserver(syncSize);
@@ -324,7 +334,7 @@ export default function MiniDeskWidgetPage() {
   };
 
   const shouldRenderKawarp = webglSupported && !shaderErrored && Boolean(kawarpSrc);
-  const shouldAnimate = shouldRenderKawarp && snap.isPlaying;
+  const shouldAnimate = shouldRenderKawarp && snap.isPlaying && isVisible;
 
   useEffect(() => {
     if (!shouldRenderKawarp) return;
@@ -345,7 +355,7 @@ export default function MiniDeskWidgetPage() {
     const canvas = ringCanvasRef.current;
     const ctx = canvas ? canvas.getContext("2d") : null;
 
-    if (!snap.isPlaying) {
+    if (!snap.isPlaying || !isVisible) {
       if (planetRef.current) planetRef.current.style.transform = "scale(1)";
       if (haloRef.current) {
         haloRef.current.style.opacity = "0.45";
@@ -364,6 +374,7 @@ export default function MiniDeskWidgetPage() {
 
     let rafId = 0;
     let lastTime = performance.now();
+    let lastDraw = 0;
     let angleBass = 0;
     let angleMid = 58;
     let angleHigh = -18;
@@ -371,6 +382,12 @@ export default function MiniDeskWidgetPage() {
     let lastShockAt = 0;
 
     const step = (now: number) => {
+      // Cap to ~60fps even on 120Hz/144Hz displays so the PiP doesn't burn extra GPU/CPU frames.
+      if (now - lastDraw < 15.5) {
+        rafId = requestAnimationFrame(step);
+        return;
+      }
+      lastDraw = now;
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
 
@@ -496,12 +513,33 @@ export default function MiniDeskWidgetPage() {
           const colorRotRad = (-angleMid * 2.2 * Math.PI) / 180;
           const tSec = now * 0.001;
 
+          if (!cachedGradsRef.current || cachedGradsRef.current.pal !== pal) {
+            const glow = ctx.createConicGradient(0, 0, 0);
+            glow.addColorStop(0, rgbStr(pal.primary, 0.28));
+            glow.addColorStop(0.33, rgbStr(pal.secondary, 0.28));
+            glow.addColorStop(0.66, rgbStr(pal.accent, 0.28));
+            glow.addColorStop(1, rgbStr(pal.primary, 0.28));
+
+            const core = ctx.createConicGradient(0, 0, 0);
+            core.addColorStop(0, rgbStr(pal.primary, 0.95));
+            core.addColorStop(0.33, rgbStr(pal.secondary, 0.95));
+            core.addColorStop(0.66, rgbStr(pal.accent, 0.95));
+            core.addColorStop(1, rgbStr(pal.primary, 0.95));
+
+            cachedGradsRef.current = { pal, glow, core };
+          }
+
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate(colorRotRad);
+          const relRotRad = rotRad - colorRotRad;
+
           ctx.lineCap = "round";
           ctx.beginPath();
 
           for (let i = 0; i < barCount; i++) {
             const frac = i / barCount;
-            const theta = frac * 6.2831853 + rotRad;
+            const theta = frac * 6.2831853 + relRotRad;
             const cosT = Math.cos(theta);
             const sinT = Math.sin(theta);
 
@@ -529,29 +567,22 @@ export default function MiniDeskWidgetPage() {
             const r0 = baseRadius;
             const r1 = baseRadius + barLen;
 
-            ctx.moveTo(cx + cosT * r0, cy + sinT * r0);
-            ctx.lineTo(cx + cosT * r1, cy + sinT * r1);
+            ctx.moveTo(cosT * r0, sinT * r0);
+            ctx.lineTo(cosT * r1, sinT * r1);
           }
 
           const baseAlpha = Math.min(0.95, 0.4 + s.energy * 0.42 + s.beat * 0.22);
+          ctx.globalAlpha = baseAlpha;
 
-          const glowGrad = ctx.createConicGradient(colorRotRad, cx, cy);
-          glowGrad.addColorStop(0, rgbStr(pal.primary, baseAlpha * 0.3));
-          glowGrad.addColorStop(0.33, rgbStr(pal.secondary, baseAlpha * 0.3));
-          glowGrad.addColorStop(0.66, rgbStr(pal.accent, baseAlpha * 0.3));
-          glowGrad.addColorStop(1, rgbStr(pal.primary, baseAlpha * 0.3));
-          ctx.strokeStyle = glowGrad;
+          ctx.strokeStyle = cachedGradsRef.current.glow;
           ctx.lineWidth = (5.4 + s.beat * 2.8) * dpr;
           ctx.stroke();
 
-          const coreGrad = ctx.createConicGradient(colorRotRad, cx, cy);
-          coreGrad.addColorStop(0, rgbStr(pal.primary, baseAlpha));
-          coreGrad.addColorStop(0.33, rgbStr(pal.secondary, baseAlpha));
-          coreGrad.addColorStop(0.66, rgbStr(pal.accent, baseAlpha));
-          coreGrad.addColorStop(1, rgbStr(pal.primary, baseAlpha));
-          ctx.strokeStyle = coreGrad;
+          ctx.strokeStyle = cachedGradsRef.current.core;
           ctx.lineWidth = (2.1 + s.beat * 1.2) * dpr;
           ctx.stroke();
+
+          ctx.restore();
         }
       }
 
@@ -560,7 +591,7 @@ export default function MiniDeskWidgetPage() {
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [snap.isPlaying]);
+  }, [snap.isPlaying, isVisible]);
 
   const isMixing = mixRequested || snap.mixStatus?.phase === "mixing" || Boolean(snap.mixStatus?.preparing);
 
@@ -572,27 +603,30 @@ export default function MiniDeskWidgetPage() {
       className="relative h-screen w-screen overflow-hidden bg-[#030303] text-white select-none"
       style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
     >
-      {/* Kawarp wings: same source, colors and reactivity as the main backdrop */}
-      <div className="pointer-events-none absolute inset-0">
+      {/* Kawarp wings: half-res WebGL scaled 2x cuts 75% of fragment shading cost with identical soft warp */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
         {shouldRenderKawarp ? (
-          <Kawarp
-            ref={kawarpRef}
-            src={kawarpSrc || undefined}
-            video={null}
-            videoOptions={{ frameRate: 24, smoothing: 420 }}
-            autoPlay={false}
-            warpIntensity={PIP_TUNING.backdropBaseWarp}
-            blurPasses={2}
-            animationSpeed={PIP_TUNING.backdropBaseSpeed}
-            transitionDuration={450}
-            saturation={PIP_TUNING.backdropBaseSaturation}
-            tintColor={TINT_DARK}
-            tintIntensity={0.08}
-            scale={PIP_TUNING.backdropBaseScale}
-            onLoad={handleLoad}
-            onError={handleError}
-            className="h-full w-full"
-          />
+          <div className="h-1/2 w-1/2 origin-top-left scale-[2]" style={{ willChange: "transform" }}>
+            <Kawarp
+              ref={kawarpRef}
+              src={kawarpSrc || undefined}
+              video={null}
+              videoOptions={{ frameRate: 24, smoothing: 420 }}
+              autoPlay={false}
+              warpIntensity={PIP_TUNING.backdropBaseWarp}
+              blurPasses={4}
+              dithering={0}
+              animationSpeed={PIP_TUNING.backdropBaseSpeed}
+              transitionDuration={450}
+              saturation={PIP_TUNING.backdropBaseSaturation}
+              tintColor={TINT_DARK}
+              tintIntensity={0.08}
+              scale={PIP_TUNING.backdropBaseScale}
+              onLoad={handleLoad}
+              onError={handleError}
+              className="h-full w-full"
+            />
+          </div>
         ) : (
           kawarpSrc && (
             <img
@@ -637,10 +671,10 @@ export default function MiniDeskWidgetPage() {
           className="absolute left-1/2 top-1/2 h-[44%] w-[44%] -translate-x-1/2 -translate-y-1/2"
           style={{ perspective: "900px" }}
         >
-          {/* Reactive halo behind the planet */}
+          {/* Reactive halo behind the planet (soft multi-stop gradient, zero CSS blur filter) */}
           <div
             ref={haloRef}
-            className="absolute -inset-[22%] rounded-full blur-xl"
+            className="absolute -inset-[28%] rounded-full"
             style={{ opacity: 0.48, willChange: "transform, opacity" }}
           />
           <div
@@ -731,14 +765,14 @@ export default function MiniDeskWidgetPage() {
 
       {/* Mix icon indicator (top-left) shown immediately on next/mix */}
       {isMixing && (
-        <div className="pointer-events-none absolute left-2.5 top-2.5 z-20 flex h-6 w-6 items-center justify-center rounded-full border border-white/15 bg-black/45 text-white/90 backdrop-blur-md">
+        <div className="pointer-events-none absolute left-2.5 top-2.5 z-20 flex h-6 w-6 items-center justify-center rounded-full border border-white/15 bg-black/75 text-white/90">
           <Disc3 className="h-3.5 w-3.5 animate-spin" />
         </div>
       )}
 
       {/* Scroll-wheel volume HUD */}
       <div
-        className={`pointer-events-none absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/15 bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-md transition-opacity duration-200 ${
+        className={`pointer-events-none absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/15 bg-black/75 px-2.5 py-1 text-[11px] font-medium text-white transition-opacity duration-200 ${
           volHud.visible ? "opacity-100" : "opacity-0"
         }`}
       >

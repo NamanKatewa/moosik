@@ -1929,10 +1929,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   // Feed the mini widget the same live bands + 16-bin FFT spectrum the main backdrop reads.
   // Use setInterval instead of requestAnimationFrame because mainWindow is hidden
   // while PiP is open, which pauses rAF in Chromium.
+  const [miniVisible, setMiniVisible] = useState<boolean>(() => typeof window === "undefined" || !window.moosik);
   const miniBandsScratchRef = useRef(createAudioBandsScratch());
   const miniSpectrumRef = useRef(new Float32Array(16));
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!isPlaying || !miniVisible) return;
     const id = window.setInterval(() => {
       const now = performance.now();
       const bands = sampleAudioBands(audioRef.current, isPlaying, now, miniBandsScratchRef.current);
@@ -1955,7 +1956,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       } catch {}
     }, 33);
     return () => window.clearInterval(id);
-  }, [isPlaying]);
+  }, [isPlaying, miniVisible]);
 
   const setVolume = useCallback((vol: number) => {
     const v = Math.max(0, Math.min(1, vol));
@@ -1991,6 +1992,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
     const unsubscribe = window.moosik?.onMiniWidgetMessage?.((message) => {
       if (message?.type === "request-snapshot") publishSnapshot();
+      if (message?.type === "mini-visibility") setMiniVisible(Boolean((message as { visible?: boolean }).visible));
       if (message?.type === "cmd") handleMiniCmd(message);
     });
     const channel = getMiniSyncChannel();
