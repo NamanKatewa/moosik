@@ -15,11 +15,11 @@ import {
   Menu,
   Minus,
   Music2,
+  Orbit,
   Play,
   Plus,
   Search,
   Settings,
-  Sparkles,
   Square,
   X,
 } from "lucide-react";
@@ -179,7 +179,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   const navItems = [
     { label: "Home", href: "/", icon: Home },
     { label: "Explore", href: "/explore", icon: Compass },
-    { label: "Wander", href: "/wander", icon: Sparkles },
+    { label: "Atlas", href: "/wander", icon: Orbit },
     { label: "Library", href: "/library", icon: Bookmark },
   ];
 
