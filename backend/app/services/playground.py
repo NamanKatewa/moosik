@@ -1694,7 +1694,10 @@ def step_rabbit_hole(
                     continue
                 if direction != "stay_close" and is_same_artist:
                     continue
-                hist_genres = {str(g).lower() for g in genre_map.get(hist_artist_lc, [])}
+                hist_genres = {
+                    str(g).lower()
+                    for g in resolve_genres_for_track(genre_map, track_genre_map, hist_title, hist_artist)
+                }
                 genre_overlap = bool(seed_genres_lc & hist_genres)
                 if direction in ("go_new", "surprise") and genre_overlap:
                     continue
