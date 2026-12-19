@@ -247,6 +247,9 @@ class GenreSyncStatus(BaseModel):
     total_artists: int
     cached_artists: int
     pending_artists: int
+    total_tracks: int = 0
+    cached_tracks: int = 0
+    pending_tracks: int = 0
     is_syncing: bool
 
 

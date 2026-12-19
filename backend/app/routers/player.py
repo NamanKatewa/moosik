@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..config import DEFAULT_TIMEZONE
 from ..database import get_db
+from ..services.genre_service import enrich_single_track_and_artist
 from ..services.track_story import get_track_story
 from ..models import (
     PlayerAlbumDetail,
@@ -480,7 +481,11 @@ def player_track_story(
 
 
 @router.post("/scrobble", response_model=PlayerScrobbleResponse)
-def player_scrobble(req: PlayerScrobbleRequest, db: Session = Depends(get_db)):
+def player_scrobble(
+    req: PlayerScrobbleRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     logged, reason = record_live_play(
         db=db,
         video_id=req.video_id,
@@ -490,6 +495,13 @@ def player_scrobble(req: PlayerScrobbleRequest, db: Session = Depends(get_db)):
         duration_ms=req.duration_ms,
         played_ms=req.played_ms,
     )
+    if logged:
+        background_tasks.add_task(
+            enrich_single_track_and_artist,
+            req.title,
+            req.artist,
+            req.video_id,
+        )
     return PlayerScrobbleResponse(logged=logged, reason=reason)
 
 

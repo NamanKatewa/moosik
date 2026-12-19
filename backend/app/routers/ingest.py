@@ -11,7 +11,7 @@ from ..normalizer.matcher import TrackMatcher
 from ..parsers.spotify import parse_spotify_json
 from ..parsers.youtube import parse_youtube_json
 from ..services.db_ops import bulk_insert_streams, get_existing_stream_ids
-from ..services.musicbrainz import sync_genres_worker
+from ..services.genre_service import sync_genres_worker
 from ..services.stats import invalidate_stats_cache
 from ..services.wrapped import invalidate_wrapped_cache
 
@@ -143,8 +143,8 @@ async def upload_files(
         invalidate_stats_cache()
         invalidate_wrapped_cache()
 
-        # Trigger background MusicBrainz genre sync for newly imported artists
-        background_tasks.add_task(sync_genres_worker, 50)
+        # Trigger background artist + track genre sync for newly imported streams
+        background_tasks.add_task(sync_genres_worker, None, True)
 
     total_in_db = db.query(Stream).count()
     skipped_count = len(all_parsed_streams) - len(new_streams)

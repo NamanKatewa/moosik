@@ -8,6 +8,7 @@ from .routers import auth, ingest, player, playground, playlists, settings, stat
 from .routers.player import close_player_http_client
 from .services.animated_artwork import close_animated_artwork_client
 from .services.artwork_cache import close_artwork_client
+from .services.genre_service import sync_genres_worker
 from .services.lyrics_service import close_lyrics_client
 from .services.ytm_player import warm_home_feed_sync
 
@@ -16,11 +17,14 @@ async def lifespan(app: FastAPI):
     # Initialize SQLite schema, tables and indexes on startup
     init_db()
     warm_task = asyncio.create_task(asyncio.to_thread(warm_home_feed_sync))
+    genre_task = asyncio.create_task(sync_genres_worker(limit=250, include_tracks=True))
     try:
         yield
     finally:
         if not warm_task.done():
             warm_task.cancel()
+        if not genre_task.done():
+            genre_task.cancel()
         await close_animated_artwork_client()
         await close_artwork_client()
         await close_lyrics_client()

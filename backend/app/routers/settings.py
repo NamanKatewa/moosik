@@ -18,7 +18,7 @@ from ..services.lyrics_runtime_service import (
     start_install_or_update as start_lyrics_runtime_install,
     uninstall_runtime as uninstall_lyrics_runtime,
 )
-from ..services.musicbrainz import get_genre_sync_status, sync_genres_worker
+from ..services.genre_service import get_genre_sync_status, sync_genres_worker
 from ..services.spotify_api import SpotifyService
 from ..services.stats import invalidate_stats_cache
 from ..services.wrapped import invalidate_wrapped_cache
@@ -51,7 +51,7 @@ def read_genre_status(db: Session = Depends(get_db)):
 
 @router.post("/sync-genres")
 def trigger_genre_sync(background_tasks: BackgroundTasks):
-    background_tasks.add_task(sync_genres_worker, 100)
+    background_tasks.add_task(sync_genres_worker, None, True)
     return {"message": "Genre synchronization started in background"}
 
 

@@ -11,7 +11,11 @@ export type BehaviorResponse = components["schemas"]["BehaviorResponse"];
 export type TrendItem = components["schemas"]["TrendItem"];
 export type IngestResponse = components["schemas"]["IngestResponse"];
 export type SettingItem = components["schemas"]["SettingItem"];
-export type GenreSyncStatus = components["schemas"]["GenreSyncStatus"];
+export type GenreSyncStatus = components["schemas"]["GenreSyncStatus"] & {
+  total_tracks?: number;
+  cached_tracks?: number;
+  pending_tracks?: number;
+};
 
 // Companion & Playlist schemas
 export type YTMAuthStatus = components["schemas"]["YTMAuthStatus"];
