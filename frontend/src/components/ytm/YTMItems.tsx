@@ -89,8 +89,8 @@ export function YTMTrackRow({
             <span className="truncate">
               {(track.artists?.length ? track.artists : [{ name: track.artist, id: track.artist_id }]).map((a, i, arr) => (
                 <span key={`${a.id || a.name}-${i}`}>
-                  {a.id ? (
-                    <Link href={`/channel/${encodeURIComponent(a.id)}`} className="hover:text-white hover:underline">
+                  {a.name && a.name !== "Unknown Artist" ? (
+                    <Link href={`/channel/${encodeURIComponent(a.id || a.name)}`} className="hover:text-white hover:underline">
                       {a.name}
                     </Link>
                   ) : (

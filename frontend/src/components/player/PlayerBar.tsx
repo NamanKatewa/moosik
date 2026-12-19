@@ -555,8 +555,8 @@ export default function PlayerBar() {
               <span className="truncate">
                 {(currentTrack.artists?.length ? currentTrack.artists : [{ name: currentTrack.artist, id: currentTrack.artist_id }]).map((a, i, arr) => (
                   <span key={`${a.id || a.name}-${i}`}>
-                    {a.id ? (
-                      <Link href={`/channel/${encodeURIComponent(a.id)}`} className="hover:text-white hover:underline">
+                    {a.name && a.name !== "Unknown Artist" ? (
+                      <Link href={`/channel/${encodeURIComponent(a.id || a.name)}`} className="hover:text-white hover:underline">
                         {a.name}
                       </Link>
                     ) : (

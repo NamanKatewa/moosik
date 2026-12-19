@@ -710,9 +710,9 @@ export default function NowPlayingSheet() {
                 <p className="text-sm text-[#AAAAAA] leading-snug break-words">
                   {(currentTrack.artists?.length ? currentTrack.artists : [{ name: currentTrack.artist, id: currentTrack.artist_id }]).map((a, i, arr) => (
                     <span key={`${a.id || a.name}-${i}`}>
-                      {a.id ? (
+                      {a.name && a.name !== "Unknown Artist" ? (
                         <Link
-                          href={`/channel/${encodeURIComponent(a.id)}`}
+                          href={`/channel/${encodeURIComponent(a.id || a.name)}`}
                           onClick={() => setNowPlayingOpen(false)}
                           className="hover:text-white hover:underline"
                         >
@@ -938,8 +938,8 @@ export default function NowPlayingSheet() {
                             <p className="truncate text-xs text-[#AAAAAA]">
                               {(item.artists?.length ? item.artists : [{ name: item.artist, id: item.artist_id }]).map((a, i, arr) => (
                                 <span key={`${a.id || a.name}-${i}`}>
-                                  {a.id ? (
-                                    <Link href={`/channel/${encodeURIComponent(a.id)}`} onClick={() => setNowPlayingOpen(false)} className="hover:text-white hover:underline">
+                                  {a.name && a.name !== "Unknown Artist" ? (
+                                    <Link href={`/channel/${encodeURIComponent(a.id || a.name)}`} onClick={() => setNowPlayingOpen(false)} className="hover:text-white hover:underline">
                                       {a.name}
                                     </Link>
                                   ) : (
@@ -1081,8 +1081,8 @@ export default function NowPlayingSheet() {
                                     <p className="truncate text-xs text-[#AAAAAA]">
                                       {(item.artists?.length ? item.artists : [{ name: item.artist, id: item.artist_id }]).map((a, i, arr) => (
                                         <span key={`${a.id || a.name}-${i}`}>
-                                          {a.id ? (
-                                            <Link href={`/channel/${encodeURIComponent(a.id)}`} onClick={() => setNowPlayingOpen(false)} className="hover:text-white hover:underline">
+                                          {a.name && a.name !== "Unknown Artist" ? (
+                                            <Link href={`/channel/${encodeURIComponent(a.id || a.name)}`} onClick={() => setNowPlayingOpen(false)} className="hover:text-white hover:underline">
                                               {a.name}
                                             </Link>
                                           ) : (
