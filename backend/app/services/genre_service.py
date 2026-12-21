@@ -95,11 +95,11 @@ def resolve_genres_for_track(
 
 
 def _split_artist_candidates(artist_name: str) -> List[str]:
-    """Return primary artist first for multi-artist credits like 'A, B, C' so iTunes matches in 1 call."""
+    """Return primary artist first for multi-artist credits like 'A, B | C' so iTunes matches in 1 call."""
     raw = (artist_name or "").strip()
     if not raw:
         return []
-    parts = [p.strip() for p in re.split(r",|&|\bx\b|\bfeat\.?\b|\bft\.?\b", raw, flags=re.IGNORECASE) if p.strip()]
+    parts = [p.strip() for p in re.split(r"[,|&]|\bx\b|\bfeat\.?\b|\bft\.?\b", raw, flags=re.IGNORECASE) if p.strip()]
     if len(parts) > 1:
         candidates = parts[:2]
         if raw not in candidates:
@@ -197,17 +197,20 @@ async def fetch_itunes_track_info(
 
 
 def _upsert_artist_genre(db: Session, artist_name: str, genres: List[str], now: datetime.datetime) -> None:
-    existing = (
-        db.query(ArtistGenre)
-        .filter(func.lower(ArtistGenre.artist_name) == artist_name.strip().lower())
-        .first()
-    )
+    clean_name = artist_name.strip()
+    existing = db.get(ArtistGenre, clean_name)
+    if not existing:
+        existing = (
+            db.query(ArtistGenre)
+            .filter(func.lower(ArtistGenre.artist_name) == clean_name.lower())
+            .first()
+        )
     payload = json.dumps(genres)
     if existing:
         existing.genres = payload
         existing.fetched_at = now
     else:
-        db.add(ArtistGenre(artist_name=artist_name, genres=payload, fetched_at=now))
+        db.merge(ArtistGenre(artist_name=clean_name, genres=payload, fetched_at=now))
 
 
 def _upsert_track_genre(
@@ -257,37 +260,47 @@ def _upsert_track_genre(
 
 
 def get_genre_sync_status(db: Session) -> Dict[str, Any]:
-    """Get count of total, cached, and pending artists and tracks."""
-    total_artists = (
-        db.query(func.count(func.distinct(func.lower(Stream.artist_clean))))
+    """Get count of total, cached, and pending artists and tracks in streams."""
+    stream_artists = {
+        r[0].strip().lower()
+        for r in db.query(Stream.artist_clean)
         .filter(Stream.artist_clean != "", Stream.artist_clean != "Unknown Artist")
-        .scalar()
-        or 0
-    )
-    cached_artists = (
-        db.query(func.count(ArtistGenre.artist_name))
+        .distinct()
+        .all()
+        if r[0]
+    }
+    cached_artist_keys = {
+        r[0].strip().lower()
+        for r in db.query(ArtistGenre.artist_name)
         .filter(ArtistGenre.genres != "[]", ArtistGenre.genres != "")
-        .scalar()
-        or 0
-    )
+        .all()
+        if r[0]
+    }
+    total_artists = len(stream_artists)
+    cached_artists = len(stream_artists & cached_artist_keys)
     pending_artists = max(0, total_artists - cached_artists)
 
-    total_tracks = (
-        db.query(func.count(func.distinct(func.lower(Stream.artist_clean) + "::" + func.lower(Stream.track_clean))))
+    stream_track_keys = {
+        make_track_meta_key(r[0], r[1])
+        for r in db.query(Stream.artist_clean, Stream.track_clean)
         .filter(
             Stream.track_clean != "",
             Stream.artist_clean != "",
             Stream.artist_clean != "Unknown Artist",
         )
-        .scalar()
-        or 0
-    )
-    cached_tracks = (
-        db.query(func.count(TrackMetadata.id))
+        .distinct()
+        .all()
+        if r[0] and r[1]
+    }
+    cached_track_keys = {
+        r[0]
+        for r in db.query(TrackMetadata.id)
         .filter(TrackMetadata.genre.isnot(None), TrackMetadata.genre != "")
-        .scalar()
-        or 0
-    )
+        .all()
+        if r[0]
+    }
+    total_tracks = len(stream_track_keys)
+    cached_tracks = len(stream_track_keys & cached_track_keys)
     pending_tracks = max(0, total_tracks - cached_tracks)
 
     return {
@@ -301,7 +314,11 @@ def get_genre_sync_status(db: Session) -> Dict[str, Any]:
     }
 
 
-async def sync_genres_worker(limit: Optional[int] = None, include_tracks: bool = True) -> None:
+async def sync_genres_worker(
+    limit: Optional[int] = None,
+    include_tracks: bool = True,
+    force_retry_empty: bool = False,
+) -> None:
     """Enrich missing or empty artist genres and per-track genres across the DB."""
     global _is_syncing
     if _sync_lock.locked():
@@ -337,7 +354,7 @@ async def sync_genres_worker(limit: Optional[int] = None, include_tracks: bool =
                         artists_to_sync.append(artist_name)
                     else:
                         parsed = _parse_genres_json(ag.genres)
-                        if not parsed and (not ag.fetched_at or ag.fetched_at < retry_cutoff):
+                        if not parsed and (force_retry_empty or not ag.fetched_at or ag.fetched_at < retry_cutoff):
                             artists_to_sync.append(artist_name)
 
                 if limit is not None:
