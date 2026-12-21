@@ -51,7 +51,7 @@ def read_genre_status(db: Session = Depends(get_db)):
 
 @router.post("/sync-genres")
 def trigger_genre_sync(background_tasks: BackgroundTasks):
-    background_tasks.add_task(sync_genres_worker, None, True)
+    background_tasks.add_task(sync_genres_worker, None, True, True)
     return {"message": "Genre synchronization started in background"}
 
 
