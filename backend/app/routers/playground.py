@@ -79,7 +79,7 @@ def read_listening_weather(
 
 @router.get("/constellation")
 def read_constellation(
-    limit: int = Query(34, ge=10, le=60),
+    limit: int = Query(0, ge=0, le=1000),
     db: Session = Depends(get_db),
 ):
     return get_constellation(db, limit=limit)
