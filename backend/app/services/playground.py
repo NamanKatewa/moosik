@@ -3,10 +3,13 @@ import json
 import logging
 import math
 import random
+import re
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional, Tuple
 
+import httpx
+from rapidfuzz import fuzz
 from sqlalchemy import Integer, case, desc, func, text
 from sqlalchemy.orm import Session
 
@@ -32,7 +35,141 @@ logger = logging.getLogger("moosik.playground")
 
 _PLAYGROUND_CACHE: Dict[str, Any] = {}
 _TRACK_RESOLVE_CACHE: Dict[Tuple[str, str], PlayerTrackItem] = {}
+_COVER_ART_CACHE: Dict[str, Optional[str]] = {}
 _RESOLVE_POOL = ThreadPoolExecutor(max_workers=6)
+
+
+def _is_video_thumbnail_url(url: Optional[str]) -> bool:
+    if not url:
+        return True
+    low = url.lower()
+    return "i.ytimg.com/vi/" in low or "img.youtube.com/vi/" in low
+
+
+def _norm_cover_query(text_val: str) -> str:
+    s = re.sub(r"\(.*?\)|\[.*?\]", "", text_val or "")
+    s = re.sub(r"\b(feat\.|ft\.|with)\b.*", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"[^\w\s]", " ", s.lower())
+    return " ".join(s.split())
+
+
+def _fetch_itunes_cover_art(track_name: str, artist_name: str) -> Optional[str]:
+    """Fetch official square album cover art from iTunes (never YouTube video thumbnails)."""
+    key = make_track_meta_key(artist_name, track_name)
+    if key in _COVER_ART_CACHE:
+        return _COVER_ART_CACHE[key]
+    norm_t = _norm_cover_query(track_name)
+    primary_artist = re.split(r"[,|&]|\bx\b|\bfeat\.?\b|\bft\.?\b", artist_name or "", flags=re.IGNORECASE)[0].strip()
+    norm_a = _norm_cover_query(primary_artist)
+    if not norm_t or not primary_artist or primary_artist.lower() == "unknown artist":
+        _COVER_ART_CACHE[key] = None
+        return None
+    try:
+        with httpx.Client(timeout=4.0) as client:
+            for country in ("IN", "US"):
+                resp = client.get(
+                    "https://itunes.apple.com/search",
+                    params={
+                        "term": f"{primary_artist} {track_name}",
+                        "entity": "song",
+                        "limit": 5,
+                        "country": country,
+                    },
+                )
+                if resp.status_code != 200:
+                    continue
+                best_score = 0.0
+                best_art: Optional[str] = None
+                for item in resp.json().get("results", []):
+                    art = item.get("artworkUrl100")
+                    if not art:
+                        continue
+                    t_score = fuzz.token_sort_ratio(norm_t, _norm_cover_query(item.get("trackName", "")))
+                    a_score = fuzz.token_sort_ratio(norm_a, _norm_cover_query(item.get("artistName", "")))
+                    combo = t_score * 0.65 + a_score * 0.35
+                    if t_score >= 65 and (a_score >= 55 or t_score >= 88) and combo > best_score:
+                        best_score = combo
+                        best_art = re.sub(r"\d+x\d+bb\.(jpg|png)", "600x600bb.jpg", art)
+                if best_art:
+                    _COVER_ART_CACHE[key] = best_art
+                    return best_art
+    except Exception as e:
+        logger.debug(f"iTunes cover art lookup failed for {artist_name} - {track_name}: {e}")
+    _COVER_ART_CACHE[key] = None
+    return None
+
+
+def _genre_weather_profile(top_genre: Optional[str]) -> Optional[Dict[str, str]]:
+    """Map dominant genre to a sky palette and fallback mood so sound shapes the atmosphere."""
+    g = (top_genre or "").strip().lower()
+    if not g or g == "mixed signals":
+        return None
+    if any(k in g for k in ("r&b", "soul", "jazz", "ambient", "lo-fi", "lofi", "shoegaze", "dream pop", "neo-classical")):
+        return {
+            "sky_top": "#0B132B",
+            "sky_bottom": "#2E1F5E",
+            "glow": "#A5B4FC",
+            "condition": "haze",
+            "particle": "stars",
+            "title": "Velvet Drift",
+        }
+    if any(k in g for k in ("hip hop", "hip-hop", "rap", "trap", "drill")):
+        return {
+            "sky_top": "#1D0D1A",
+            "sky_bottom": "#5C1D2E",
+            "glow": "#FB7185",
+            "condition": "storm",
+            "particle": "lightning",
+            "title": "Low-End Pulse",
+        }
+    if any(k in g for k in ("electronic", "house", "techno", "dance", "synth", "garage", "afro", "edm", "dubstep")):
+        return {
+            "sky_top": "#072227",
+            "sky_bottom": "#0F4C5C",
+            "glow": "#2DD4BF",
+            "condition": "prism",
+            "particle": "rain",
+            "title": "Neon Current",
+        }
+    if any(k in g for k in ("rock", "metal", "punk", "grunge", "alt rock", "indie rock")):
+        return {
+            "sky_top": "#1F110F",
+            "sky_bottom": "#5B1E1A",
+            "glow": "#F97316",
+            "condition": "storm",
+            "particle": "lightning",
+            "title": "Static Front",
+        }
+    if any(k in g for k in ("bollywood", "hindi", "punjabi", "filmi", "pop", "indie", "folk", "acoustic", "bossa", "singer")):
+        return {
+            "sky_top": "#261509",
+            "sky_bottom": "#6B3112",
+            "glow": "#FBBF24",
+            "condition": "golden",
+            "particle": "sunbeams",
+            "title": "Warm Horizon",
+        }
+    return None
+
+
+def _resolve_album_cover_for_track(
+    track_name: str,
+    artist_name: str,
+    existing_art: Optional[str],
+) -> Optional[str]:
+    if existing_art and not _is_video_thumbnail_url(existing_art):
+        return existing_art
+    art = _fetch_itunes_cover_art(track_name, artist_name)
+    if art:
+        return art
+    # Fallback to YTM song search only if it returns square lh3 cover art, never a video thumbnail
+    try:
+        resolved = _resolve_ytm_track_cached(track_name, artist_name)
+        if resolved and resolved.artwork_url and not _is_video_thumbnail_url(resolved.artwork_url):
+            return resolved.artwork_url
+    except Exception:
+        pass
+    return existing_art if existing_art and not _is_video_thumbnail_url(existing_art) else None
 
 GENRE_HUE_MAP: List[Tuple[str, int]] = [
     ("hip hop", 265),
@@ -530,18 +667,20 @@ def get_listening_weather(
     top_artist_item = artist_counter.most_common(1)[0] if artist_counter else None
     top_genre = genre_counter.most_common(1)[0][0] if genre_counter else "Mixed Signals"
 
-    # Classify atmospheric weather condition
-    if repeat_pct >= 52 and total_plays >= 12:
+    # Combine listening behavior (motion/trigger) with dominant genre (sky palette & fallback mood)
+    genre_profile = _genre_weather_profile(top_genre)
+    artist_ratio = unique_artists / max(1, total_plays)
+    if repeat_pct >= 50 and total_plays >= 10:
         condition = "storm"
         title = "High-Voltage Loop"
         summary = (
-            f"Heavy fixation weather in {chosen}: {repeat_pct}% repeat density across {hours}h, "
+            f"Heavy fixation weather in {chosen}: {repeat_pct}% repeat density across {hours}h of {top_genre}, "
             f"led by {top_track_item[0][0]} ({top_track_item[1]} plays)."
             if top_track_item
-            else f"Heavy fixation across {hours}h of listening."
+            else f"Heavy fixation across {hours}h of {top_genre}."
         )
-        palette = {"sky_top": "#160D28", "sky_bottom": "#3B185F", "glow": "#F43F5E", "particle": "lightning"}
-    elif late_night_pct >= 42:
+        palette = {"sky_top": "#1E1038", "sky_bottom": "#4C1D95", "glow": "#FB7185", "particle": "lightning"}
+    elif late_night_pct >= 45:
         condition = "haze"
         title = "Late-Night Haze"
         summary = (
@@ -550,23 +689,36 @@ def get_listening_weather(
             if top_artist_item
             else f"{late_night_pct}% of plays landed late at night."
         )
-        palette = {"sky_top": "#070B19", "sky_bottom": "#162447", "glow": "#818CF8", "particle": "stars"}
-    elif variety_pct >= 62 or skip_pct >= 30:
+        palette = {"sky_top": "#0B132B", "sky_bottom": "#1C2541", "glow": "#A5B4FC", "particle": "stars"}
+    elif (artist_ratio >= 0.45 and total_plays >= 8) or skip_pct >= 32:
         condition = "prism"
         title = "Restless Prism"
         summary = (
-            f"Scattered gusts across {unique_artists} distinct artists in {total_plays} plays "
+            f"Scattered gusts across {unique_artists} distinct artists in {total_plays} plays of {top_genre} "
             f"({variety_pct}% variety, {skip_pct}% quick skips)."
         )
-        palette = {"sky_top": "#0D1B2A", "sky_bottom": "#1B4965", "glow": "#38BDF8", "particle": "rain"}
-    elif repeat_pct <= 22 and hours >= 2:
+        palette = {"sky_top": "#0A2239", "sky_bottom": "#1D4E89", "glow": "#38BDF8", "particle": "rain"}
+    elif repeat_pct <= 28 and total_plays >= 6:
         condition = "golden"
         title = "Golden Hour Drift"
         summary = (
             f"Warm, unhurried flow across {hours}h and {unique_tracks} unique songs, "
             f"centered around {top_genre}."
         )
-        palette = {"sky_top": "#1F1309", "sky_bottom": "#4A2511", "glow": "#FBBF24", "particle": "sunbeams"}
+        palette = {"sky_top": "#2B1608", "sky_bottom": "#7C2D12", "glow": "#FBBF24", "particle": "sunbeams"}
+    elif genre_profile:
+        condition = genre_profile["condition"]
+        title = genre_profile["title"]
+        summary = (
+            f"Steady {top_genre} rotation with {total_plays} plays over {hours}h, "
+            f"led by {top_artist_item[0] if top_artist_item else 'your library'}."
+        )
+        palette = {
+            "sky_top": genre_profile["sky_top"],
+            "sky_bottom": genre_profile["sky_bottom"],
+            "glow": genre_profile["glow"],
+            "particle": genre_profile["particle"],
+        }
     else:
         condition = "clear"
         title = "Clear & Steady"
@@ -574,17 +726,80 @@ def get_listening_weather(
             f"Balanced horizon with {total_plays} plays over {hours}h, "
             f"{top_artist_item[0] if top_artist_item else 'your rotation'} leading {top_genre}."
         )
-        palette = {"sky_top": "#081C15", "sky_bottom": "#1B4332", "glow": "#34D399", "particle": "breeze"}
+        palette = {"sky_top": "#06281E", "sky_bottom": "#115E59", "glow": "#34D399", "particle": "breeze"}
+
+    # Tint the sky palette with the dominant genre while keeping the behavioral animation
+    if genre_profile:
+        palette = {
+            **palette,
+            "sky_top": genre_profile["sky_top"],
+            "sky_bottom": genre_profile["sky_bottom"],
+            "glow": genre_profile["glow"],
+        }
+
+    top_featured = track_counter.most_common(6)
+    missing_cover_items: List[Tuple[str, str, Optional[str]]] = []
+    for (t_name, a_name), _cnt in top_featured:
+        meta = meta_map.get(make_track_meta_key(a_name, t_name))
+        existing_art = meta.artwork_url if meta else None
+        if not existing_art or _is_video_thumbnail_url(existing_art):
+            missing_cover_items.append((t_name, a_name, existing_art))
+
+    fetched_covers: Dict[str, Optional[str]] = {}
+    if missing_cover_items:
+        futures = [
+            (
+                make_track_meta_key(a_name, t_name),
+                t_name,
+                a_name,
+                _RESOLVE_POOL.submit(_resolve_album_cover_for_track, t_name, a_name, existing_art),
+            )
+            for t_name, a_name, existing_art in missing_cover_items
+        ]
+        dirty = False
+        now = datetime.datetime.utcnow()
+        for key, t_name, a_name, fut in futures:
+            try:
+                art = fut.result(timeout=6.0)
+            except Exception:
+                art = None
+            fetched_covers[key] = art
+            if art:
+                meta = meta_map.get(key)
+                if meta:
+                    meta.artwork_url = art
+                    dirty = True
+                else:
+                    new_meta = TrackMetadata(
+                        id=key,
+                        track_clean=t_name,
+                        artist_clean=a_name,
+                        artwork_url=art,
+                        source="itunes",
+                        fetched_at=now,
+                    )
+                    db.add(new_meta)
+                    meta_map[key] = new_meta
+                    dirty = True
+        if dirty:
+            try:
+                db.commit()
+            except Exception:
+                db.rollback()
 
     featured_tracks = []
-    for (t_name, a_name), cnt in track_counter.most_common(6):
-        meta = meta_map.get(make_track_meta_key(a_name, t_name))
+    for (t_name, a_name), cnt in top_featured:
+        key = make_track_meta_key(a_name, t_name)
+        meta = meta_map.get(key)
+        art = fetched_covers.get(key) or (meta.artwork_url if meta else None)
+        if _is_video_thumbnail_url(art):
+            art = None
         featured_tracks.append({
             "title": t_name,
             "artist": a_name,
             "plays": cnt,
             "video_id": track_vids.get((t_name, a_name)) or (meta.ytm_video_id if meta else None),
-            "artwork_url": meta.artwork_url if meta else None,
+            "artwork_url": art,
         })
 
     featured_artists = []

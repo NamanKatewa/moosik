@@ -11,6 +11,7 @@ import {
   CloudMoon,
   CloudRain,
   Loader2,
+  Music2,
   Play,
   Sun,
   Wind,
@@ -388,6 +389,29 @@ function DatePicker({
   );
 }
 
+function TrackCover({ src, alt }: { src: string | null | undefined; alt: string }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (!src || failed) {
+    return (
+      <div className="h-full w-full flex items-center justify-center bg-white/[0.06] text-white/40">
+        <Music2 className="h-4 w-4" />
+      </div>
+    );
+  }
+  return (
+    <img
+      src={getArtworkSrc(src, { size: 120 })}
+      alt={alt}
+      onError={() => setFailed(true)}
+      className="h-full w-full object-cover"
+    />
+  );
+}
+
 export default function ListeningWeather() {
   const { playTrackByQuery, playList, refreshSidebarLibrary } = usePlayer();
   const [scope, setScope] = useState<"month" | "day">("month");
@@ -445,62 +469,159 @@ export default function ListeningWeather() {
     const ro = new ResizeObserver(applySize);
     ro.observe(canvas);
 
-    const particles = Array.from({ length: 48 }, (_, i) => ({
-      x: (i * 97) % 1000 / 1000,
-      y: (i * 53) % 1000 / 1000,
-      speed: 0.25 + ((i * 19) % 100) / 150,
+    const particles = Array.from({ length: 56 }, (_, i) => ({
+      x: ((i * 97) % 1000) / 1000,
+      y: ((i * 53) % 1000) / 1000,
+      speed: 0.35 + ((i * 19) % 100) / 140,
       size: 1 + ((i * 11) % 3),
+      phase: i * 1.73,
     }));
 
     let raf = 0;
+    let lastBoltAt = 0;
+    let boltAlpha = 0;
+    let boltX = 0.65;
+
     const render = (now: number) => {
       const w = cssW;
       const h = cssH;
+      const t = now * 0.001;
 
-      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      const grad = ctx.createLinearGradient(0, 0, w * 0.25, h);
       grad.addColorStop(0, data.palette.sky_top);
       grad.addColorStop(1, data.palette.sky_bottom);
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
 
-      // Ambient atmospheric glow
-      const pulse = 0.5 + 0.5 * Math.sin(now * 0.0012);
-      const rg = ctx.createRadialGradient(w * 0.72, h * 0.26, 10, w * 0.72, h * 0.26, w * 0.55);
-      rg.addColorStop(0, `${data.palette.glow}38`);
+      // Ambient drifting glow specific to the condition
+      const glowX = w * (0.7 + Math.sin(t * 0.25) * 0.06);
+      const glowY = h * (0.24 + Math.cos(t * 0.2) * 0.04);
+      const rg = ctx.createRadialGradient(glowX, glowY, 12, glowX, glowY, w * 0.6);
+      rg.addColorStop(0, `${data.palette.glow}66`);
+      rg.addColorStop(0.45, `${data.palette.glow}22`);
       rg.addColorStop(1, "transparent");
       ctx.fillStyle = rg;
       ctx.fillRect(0, 0, w, h);
 
       const pType = data.palette.particle;
-      ctx.fillStyle = `${data.palette.glow}88`;
-      ctx.strokeStyle = `${data.palette.glow}55`;
 
-      for (const p of particles) {
-        if (pType === "rain") {
-          p.y = (p.y + p.speed * 0.018) % 1;
-          p.x = (p.x - p.speed * 0.004 + 1) % 1;
+      if (pType === "rain") {
+        // Slanted rain streaks at varying depth
+        ctx.lineCap = "round";
+        for (const p of particles) {
+          p.y = (p.y + p.speed * 0.022) % 1.05;
+          p.x = (p.x - p.speed * 0.0055 + 1.05) % 1.05;
+          const x0 = p.x * w;
+          const y0 = p.y * h;
+          const len = 12 + p.size * 8;
+          ctx.strokeStyle = `rgba(186, 230, 253, ${(0.18 + p.size * 0.09).toFixed(2)})`;
+          ctx.lineWidth = p.size > 2 ? 1.4 : 0.9;
           ctx.beginPath();
-          ctx.moveTo(p.x * w, p.y * h);
-          ctx.lineTo(p.x * w - 4, p.y * h + 14);
-          ctx.lineWidth = 1;
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(x0 - len * 0.26, y0 + len);
           ctx.stroke();
-        } else if (pType === "sunbeams" || pType === "breeze") {
-          p.x = (p.x + p.speed * 0.0015) % 1;
+        }
+      } else if (pType === "sunbeams") {
+        // Soft diagonal golden shafts + warm floating motes
+        ctx.save();
+        for (let b = 0; b < 4; b++) {
+          const bx = w * (0.18 + b * 0.22 + Math.sin(t * 0.18 + b) * 0.04);
+          const beamW = w * (0.09 + (b % 2) * 0.04);
+          const beamGrad = ctx.createLinearGradient(bx, 0, bx - w * 0.18, h * 0.9);
+          beamGrad.addColorStop(0, "rgba(251, 191, 36, 0.16)");
+          beamGrad.addColorStop(0.55, "rgba(251, 191, 36, 0.06)");
+          beamGrad.addColorStop(1, "transparent");
+          ctx.fillStyle = beamGrad;
           ctx.beginPath();
-          ctx.arc(p.x * w, p.y * h, p.size * 1.4, 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          const alpha = 0.25 + 0.55 * Math.abs(Math.sin(now * 0.0015 + p.x * 12));
-          ctx.fillStyle = `rgba(255,255,255,${alpha.toFixed(2)})`;
-          ctx.beginPath();
-          ctx.arc(p.x * w, p.y * h, p.size * 0.9, 0, Math.PI * 2);
+          ctx.moveTo(bx - beamW * 0.5, 0);
+          ctx.lineTo(bx + beamW * 0.5, 0);
+          ctx.lineTo(bx - w * 0.18 + beamW, h);
+          ctx.lineTo(bx - w * 0.18 - beamW, h);
+          ctx.closePath();
           ctx.fill();
         }
-      }
+        ctx.restore();
 
-      if (pType === "lightning" && pulse > 0.97) {
-        ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
-        ctx.fillRect(0, 0, w, h);
+        for (const p of particles) {
+          p.x = (p.x + p.speed * 0.0009) % 1;
+          p.y = (p.y - p.speed * 0.0004 + 1) % 1;
+          const a = 0.2 + 0.35 * (0.5 + 0.5 * Math.sin(t * 1.4 + p.phase));
+          ctx.fillStyle = `rgba(253, 224, 71, ${a.toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(p.x * w, p.y * h, p.size * 1.25, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (pType === "breeze") {
+        // Gentle horizontal wind ribbons + drifting emerald motes
+        ctx.lineCap = "round";
+        for (let r = 0; r < 6; r++) {
+          const baseY = h * (0.14 + r * 0.14);
+          const phase = t * (0.5 + r * 0.09) + r * 1.2;
+          ctx.strokeStyle = `rgba(110, 231, 183, ${(0.08 + (r % 2) * 0.05).toFixed(2)})`;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          for (let s = 0; s <= 12; s++) {
+            const x = (s / 12) * w;
+            const y = baseY + Math.sin(phase + s * 0.55) * (8 + r * 2);
+            if (s === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        }
+        for (const p of particles) {
+          p.x = (p.x + p.speed * 0.0022) % 1;
+          const yOff = Math.sin(t * 1.2 + p.phase) * 6;
+          ctx.fillStyle = "rgba(167, 243, 208, 0.35)";
+          ctx.beginPath();
+          ctx.arc(p.x * w, p.y * h + yOff, p.size * 0.9, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (pType === "lightning") {
+        // Moody storm rain + occasional jagged lightning bolt and soft sky flash
+        ctx.lineCap = "round";
+        for (const p of particles) {
+          p.y = (p.y + p.speed * 0.025) % 1.05;
+          p.x = (p.x - p.speed * 0.006 + 1.05) % 1.05;
+          ctx.strokeStyle = "rgba(251, 113, 133, 0.18)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(p.x * w, p.y * h);
+          ctx.lineTo(p.x * w - 5, p.y * h + 15);
+          ctx.stroke();
+        }
+
+        if (now - lastBoltAt > 4200 && Math.random() < 0.02) {
+          lastBoltAt = now;
+          boltAlpha = 0.85;
+          boltX = 0.35 + Math.random() * 0.48;
+        }
+        if (boltAlpha > 0.02) {
+          ctx.fillStyle = `rgba(255, 241, 242, ${(boltAlpha * 0.11).toFixed(3)})`;
+          ctx.fillRect(0, 0, w, h);
+
+          ctx.strokeStyle = `rgba(255, 241, 242, ${(boltAlpha * 0.75).toFixed(3)})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          let bx = w * boltX;
+          let by = 0;
+          ctx.moveTo(bx, by);
+          for (let seg = 1; seg <= 6; seg++) {
+            bx += Math.sin(lastBoltAt + seg * 2.9) * 26;
+            by = (seg / 6) * h * 0.72;
+            ctx.lineTo(bx, by);
+          }
+          ctx.stroke();
+          boltAlpha *= 0.88;
+        }
+      } else {
+        // Stars / Late-Night Haze: crisp twinkling starfield
+        for (const p of particles) {
+          const twinkle = 0.25 + 0.7 * (0.5 + 0.5 * Math.sin(t * (0.9 + p.speed) + p.phase));
+          ctx.fillStyle = `rgba(224, 231, 255, ${twinkle.toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(p.x * w, p.y * h, p.size * 0.85, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
 
       raf = requestAnimationFrame(render);
@@ -640,7 +761,7 @@ export default function ListeningWeather() {
       ) : data ? (
         <div className="relative overflow-hidden rounded-xl border border-white/[0.08] bg-[#0F0F0F]">
           <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
-          <div className="relative z-10 p-6 sm:p-8 bg-gradient-to-t from-black/80 via-black/40 to-black/20 space-y-6">
+          <div className="relative z-10 p-6 sm:p-8 bg-gradient-to-t from-black/60 via-black/20 to-transparent space-y-6">
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
               <div className="space-y-3 max-w-2xl">
                 <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/55 px-3 py-1 text-[11px] font-medium text-white/90">
@@ -710,13 +831,7 @@ export default function ListeningWeather() {
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <div className="relative h-10 w-10 rounded overflow-hidden bg-white/10 shrink-0">
-                            {t.artwork_url ? (
-                              <img
-                                src={getArtworkSrc(t.artwork_url, { size: 96 })}
-                                alt={t.title}
-                                className="h-full w-full object-cover"
-                              />
-                            ) : null}
+                            <TrackCover src={t.artwork_url} alt={t.title} />
                             <div className="absolute inset-0 bg-black/50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                               <Play className="h-3.5 w-3.5 text-white fill-current ml-0.5" />
                             </div>
