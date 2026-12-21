@@ -1752,13 +1752,22 @@ export interface ConstellationEdge {
   reason: string;
 }
 
+export interface ConstellationCluster {
+  genre: string;
+  hue: number;
+  x: number;
+  y: number;
+  count: number;
+}
+
 export interface ConstellationResponse {
   nodes: ConstellationNode[];
   edges: ConstellationEdge[];
   genres: Array<{ genre: string; hue: number }>;
+  clusters?: ConstellationCluster[];
 }
 
-export async function getConstellation(limit: number = 34): Promise<ConstellationResponse> {
+export async function getConstellation(limit: number = 0): Promise<ConstellationResponse> {
   return fetchJson<ConstellationResponse>(`/api/playground/constellation?limit=${limit}`);
 }
 

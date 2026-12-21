@@ -840,158 +840,379 @@ def get_listening_weather(
 # 3. Listening Constellations
 # ---------------------------------------------------------------------------
 
-def get_constellation(db: Session, limit: int = 34) -> Dict[str, Any]:
-    limit = max(10, min(60, limit))
+_MULTI_ARTIST_SPLIT_RE = re.compile(r",|\||\bfeat\.?\b|\bft\.?\b|\s+x\s+", flags=re.IGNORECASE)
+_ARTISTS_WITH_COMMAS = (
+    "Tyler, The Creator",
+    "Portugal. The Man",
+    "Crosby, Stills, Nash & Young",
+    "Earth, Wind & Fire",
+    "Black Country, New Road",
+)
+
+
+def _split_individual_artists(raw_artist: str) -> List[str]:
+    """Split collaboration credits into individual artist names without breaking '&' bands or known comma names."""
+    raw = (raw_artist or "").strip()
+    if not raw:
+        return []
+    working = raw
+    placeholders: Dict[str, str] = {}
+    for idx, known in enumerate(_ARTISTS_WITH_COMMAS):
+        if known.lower() in working.lower():
+            token = f"__ARTIST_KEEP_{idx}__"
+            working = re.sub(re.escape(known), token, working, flags=re.IGNORECASE)
+            placeholders[token] = known
+    seen: set = set()
+    out: List[str] = []
+    for part in _MULTI_ARTIST_SPLIT_RE.split(working):
+        cleaned = part.strip(" \t\r\n,;:-–—")
+        for token, original in placeholders.items():
+            if token in cleaned:
+                cleaned = cleaned.replace(token, original)
+        if not cleaned:
+            continue
+        low = cleaned.lower()
+        if low == "unknown artist" or low in seen:
+            continue
+        seen.add(low)
+        out.append(cleaned)
+    return out
+
+
+def get_constellation(db: Session, limit: int = 0) -> Dict[str, Any]:
+    """Map all individual artists (or top `limit` when > 0) positioned by a weighted blend of all their genres."""
     genre_map, track_genre_map = get_all_genre_maps(db)
     meta_map = _get_track_meta_map(db)
 
-    top_rows = (
-        db.query(
-            Stream.artist_clean,
-            func.count(Stream.id).label("plays"),
-            func.sum(Stream.duration_ms).label("ms"),
-        )
-        .filter(Stream.is_qualified_play == True, Stream.artist_clean != "", Stream.artist_clean != "Unknown Artist")
-        .group_by(Stream.artist_clean)
-        .order_by(desc("ms"))
-        .limit(limit)
-        .all()
-    )
-    if not top_rows:
-        return {"nodes": [], "edges": [], "genres": []}
-
-    artist_names = [r[0] for r in top_rows]
-    artist_set_low = {a.lower(): a for a in artist_names}
-
-    # Find each artist's top track + artwork
-    top_track_by_artist: Dict[str, Dict[str, Any]] = {}
     t_rows = (
         db.query(
             Stream.artist_clean,
             Stream.track_clean,
             func.count(Stream.id).label("cnt"),
+            func.sum(Stream.duration_ms).label("ms"),
             func.max(Stream.video_id).label("vid"),
         )
-        .filter(Stream.is_qualified_play == True, Stream.artist_clean.in_(artist_names))
+        .filter(Stream.is_qualified_play == True, Stream.artist_clean != "", Stream.artist_clean != "Unknown Artist")
         .group_by(Stream.artist_clean, Stream.track_clean)
-        .order_by(desc("cnt"))
         .all()
     )
-    for a, t, cnt, vid in t_rows:
-        if a not in top_track_by_artist:
-            meta = meta_map.get(make_track_meta_key(a, t))
-            top_track_by_artist[a] = {
-                "title": t,
-                "plays": cnt,
-                "video_id": vid or (meta.ytm_video_id if meta else None),
-                "artwork_url": meta.artwork_url if meta else None,
-            }
+    if not t_rows:
+        return {"nodes": [], "edges": [], "genres": [], "clusters": []}
 
-    # Build session co-occurrence edges from recent 18k streams
+    # Aggregate plays, hours, canonical display names, top tracks, genres, and collaborations per individual artist
+    artist_plays: Counter[str] = Counter()
+    artist_ms: Counter[str] = Counter()
+    display_scores: Dict[str, Dict[Tuple[str, bool], int]] = defaultdict(Counter)
+    top_track_by_low: Dict[str, Dict[str, Any]] = {}
+    artist_genre_weights: Dict[str, Counter[str]] = defaultdict(Counter)
+    collab_edges: Counter[Tuple[str, str]] = Counter()
+    collab_track: Dict[Tuple[str, str], Tuple[int, str]] = {}
+
+    for raw_artist, track, cnt, ms, vid in t_rows:
+        parts = _split_individual_artists(raw_artist)
+        if not parts:
+            continue
+        is_solo = len(parts) == 1
+        play_cnt = int(cnt or 0)
+        dur_ms = int(ms or 0)
+
+        t_genres = resolve_genres_for_track(genre_map, track_genre_map, track, raw_artist)
+        meta = meta_map.get(make_track_meta_key(raw_artist, track))
+        art = meta.artwork_url if meta else None
+        if _is_video_thumbnail_url(art):
+            art = None
+        track_vid = vid or (meta.ytm_video_id if meta else None)
+
+        part_lows: List[str] = []
+        for part in parts:
+            a_low = part.lower()
+            part_lows.append(a_low)
+            artist_plays[a_low] += play_cnt
+            artist_ms[a_low] += dur_ms
+            display_scores[a_low][(part, is_solo)] += max(1, play_cnt)
+
+            for g in t_genres:
+                artist_genre_weights[a_low][g] += max(1, play_cnt)
+
+            prev = top_track_by_low.get(a_low)
+            if (
+                prev is None
+                or play_cnt > prev["plays"]
+                or (play_cnt == prev["plays"] and art and not prev.get("artwork_url"))
+            ):
+                top_track_by_low[a_low] = {
+                    "title": track,
+                    "plays": play_cnt,
+                    "video_id": track_vid,
+                    "artwork_url": art,
+                }
+
+        if len(part_lows) > 1:
+            sorted_lows = sorted(set(part_lows))
+            for i in range(len(sorted_lows)):
+                for j in range(i + 1, len(sorted_lows)):
+                    pair = (sorted_lows[i], sorted_lows[j])
+                    collab_edges[pair] += max(1, play_cnt)
+                    prev_ct = collab_track.get(pair)
+                    if track and (prev_ct is None or play_cnt > prev_ct[0]):
+                        collab_track[pair] = (play_cnt, track)
+
+    # Pick canonical display name per artist (prefer solo credit, then mixed case over ALL CAPS, then play count)
+    display_by_low: Dict[str, str] = {}
+    for a_low, candidates in display_scores.items():
+        best_name = max(
+            candidates.items(),
+            key=lambda item: (1 if item[0][1] else 0, 0 if item[0][0].isupper() else 1, item[1]),
+        )[0][0]
+        display_by_low[a_low] = best_name
+
+    # Fall back to artist-level genres when an artist has no track-level tags
+    for a_low in artist_plays:
+        if not artist_genre_weights[a_low]:
+            for g in genre_map.get(a_low, []):
+                artist_genre_weights[a_low][g] += 1
+
+    # Rank individual artists by listening hours descending, then apply optional limit
+    ordered_lows = sorted(artist_plays.keys(), key=lambda k: (-artist_ms[k], -artist_plays[k], display_by_low[k].lower()))
+    if limit and limit > 0:
+        ordered_lows = ordered_lows[:min(1000, limit)]
+    selected_low_set = set(ordered_lows)
+
+    # Rank all genres by primary artist count (tie-broken by total weighted tag occurrences)
+    global_genre_counts: Counter[str] = Counter()
+    primary_genre_counts: Counter[str] = Counter()
+    for a_low in ordered_lows:
+        gw = artist_genre_weights[a_low]
+        if gw:
+            pg = gw.most_common(1)[0][0]
+            primary_genre_counts[pg] += 1
+        for g, w in gw.items():
+            global_genre_counts[g] += w
+    ranked_all_genres = sorted(
+        global_genre_counts.keys(),
+        key=lambda g: (-primary_genre_counts[g], -global_genre_counts[g], g.lower()),
+    )
+    ordered_genres = ranked_all_genres[:16]
+    if not ordered_genres:
+        ordered_genres = ["Unclassified"]
+
+    genre_angle_base: Dict[str, float] = {
+        g: (idx / max(1, len(ordered_genres))) * math.tau
+        for idx, g in enumerate(ordered_genres)
+    }
+    genre_unit: Dict[str, Tuple[float, float]] = {
+        g: (math.cos(ang), math.sin(ang)) for g, ang in genre_angle_base.items()
+    }
+
+    # Build session co-occurrence edges from recent 20k streams using individual artist keys
     recent_streams = (
         db.query(Stream.artist_clean, Stream.played_at)
-        .filter(Stream.is_qualified_play == True, Stream.artist_clean.in_(artist_names))
+        .filter(Stream.is_qualified_play == True, Stream.artist_clean != "", Stream.artist_clean != "Unknown Artist")
         .order_by(Stream.played_at.desc())
-        .limit(18000)
+        .limit(20000)
         .all()
     )
     session_edges: Counter[Tuple[str, str]] = Counter()
+    split_cache: Dict[str, List[str]] = {}
     for i in range(len(recent_streams) - 1):
-        a1, t1 = recent_streams[i]
-        a2, t2 = recent_streams[i + 1]
-        if not a1 or not a2 or a1 == a2:
+        r1, t1 = recent_streams[i]
+        r2, t2 = recent_streams[i + 1]
+        if not r1 or not r2 or r1 == r2:
             continue
-        if abs((t1 - t2).total_seconds()) <= 1500:
-            pair = tuple(sorted([a1, a2]))
-            session_edges[(pair[0], pair[1])] += 1
+        if abs((t1 - t2).total_seconds()) > 1500:
+            continue
+        k1s = split_cache.get(r1)
+        if k1s is None:
+            k1s = [p.lower() for p in _split_individual_artists(r1)]
+            split_cache[r1] = k1s
+        k2s = split_cache.get(r2)
+        if k2s is None:
+            k2s = [p.lower() for p in _split_individual_artists(r2)]
+            split_cache[r2] = k2s
+        for k1 in k1s:
+            if k1 not in selected_low_set:
+                continue
+            for k2 in k2s:
+                if k2 == k1 or k2 not in selected_low_set:
+                    continue
+                pair = (k1, k2) if k1 < k2 else (k2, k1)
+                session_edges[pair] += 1
 
     # Playlist co-occurrence edges
     playlist_edges: Counter[Tuple[str, str]] = Counter()
     pl_rows = db.query(LocalPlaylistTrack.playlist_id, LocalPlaylistTrack.artist).all()
     by_pl: Dict[str, set] = defaultdict(set)
     for pid, art in pl_rows:
-        if art and art.strip().lower() in artist_set_low:
-            by_pl[pid].add(artist_set_low[art.strip().lower()])
+        if not art:
+            continue
+        keys = split_cache.get(art)
+        if keys is None:
+            keys = [p.lower() for p in _split_individual_artists(art)]
+            split_cache[art] = keys
+        for k in keys:
+            if k in selected_low_set:
+                by_pl[pid].add(k)
     for arts in by_pl.values():
         sorted_arts = sorted(arts)
         for i in range(len(sorted_arts)):
             for j in range(i + 1, min(len(sorted_arts), i + 8)):
                 playlist_edges[(sorted_arts[i], sorted_arts[j])] += 1
 
-    # Genre clusters to initialize clean star coordinates
-    genre_angle_base: Dict[str, float] = {}
-    unique_primary_genres: List[str] = []
-    for a in artist_names:
-        gs = genre_map.get(a.lower(), [])
-        pg = gs[0] if gs else "Unclassified"
-        if pg not in unique_primary_genres:
-            unique_primary_genres.append(pg)
-    for idx, g in enumerate(unique_primary_genres):
-        genre_angle_base[g] = (idx / max(1, len(unique_primary_genres))) * math.tau
-
+    # Place each artist using a weighted vector blend of ALL their genres (golden-angle jitter prevents stacking)
     nodes = []
-    max_ms = max((r[2] or 1) for r in top_rows)
-    for idx, (artist_name, plays, total_ms) in enumerate(top_rows):
-        gs = genre_map.get(artist_name.lower(), [])
-        pg = gs[0] if gs else "Unclassified"
-        base_angle = genre_angle_base.get(pg, 0.0)
-        jitter_angle = base_angle + (((idx * 37) % 100) / 100.0 - 0.5) * 0.95
-        radius = 0.22 + (1.0 - min(1.0, (total_ms or 0) / max_ms)) * 0.62
-        x = 0.5 + math.cos(jitter_angle) * radius * 0.46
-        y = 0.5 + math.sin(jitter_angle) * radius * 0.44
-        sig = top_track_by_artist.get(artist_name, {})
+    max_ms = max((artist_ms[k] or 1) for k in ordered_lows)
+    cluster_artists: Counter[str] = Counter()
+    golden_angle = 2.399963229728653
+    for idx, a_low in enumerate(ordered_lows):
+        artist_name = display_by_low[a_low]
+        plays = artist_plays[a_low]
+        total_ms = artist_ms[a_low]
+        gw = artist_genre_weights[a_low]
+        ranked_gs = [g for g, _ in gw.most_common(6)]
+        pg = ranked_gs[0] if ranked_gs else "Unclassified"
+        cluster_artists[pg] += 1
+
+        # Circular weighted centroid across all mapped genres
+        vx = 0.0
+        vy = 0.0
+        w_sum = 0.0
+        for g, w in gw.items():
+            vec = genre_unit.get(g)
+            if vec:
+                vx += vec[0] * w
+                vy += vec[1] * w
+                w_sum += w
+        if w_sum > 0:
+            vx /= w_sum
+            vy /= w_sum
+            blend_ang = math.atan2(vy, vx)
+            blend_strength = min(1.0, math.hypot(vx, vy))
+        else:
+            blend_ang = (idx * golden_angle) % math.tau
+            blend_strength = 0.4
+
+        # Artists with more listening hours sit closer to the core; mixed-genre artists drift inward toward bridges
+        ms_ratio = min(1.0, math.sqrt((total_ms or 0) / max_ms))
+        spread = (idx * golden_angle) % math.tau
+        base_r = 0.14 + (1.0 - ms_ratio) * 0.30
+        bridge_pull = 0.68 + 0.32 * blend_strength
+        r_final = base_r * bridge_pull
+
+        jx = math.cos(spread) * (0.018 + (1.0 - ms_ratio) * 0.042)
+        jy = math.sin(spread) * (0.018 + (1.0 - ms_ratio) * 0.042)
+        x = 0.5 + math.cos(blend_ang) * r_final + jx
+        y = 0.5 + math.sin(blend_ang) * r_final + jy
+
+        sig = top_track_by_low.get(a_low, {})
         nodes.append({
             "id": artist_name,
             "artist": artist_name,
             "plays": plays,
             "hours": round((total_ms or 0) / 3600000.0, 1),
             "primary_genre": pg,
-            "genres": gs[:3],
+            "genres": ranked_gs,
             "hue": _genre_to_hue(pg),
             "top_track": sig.get("title"),
             "video_id": sig.get("video_id"),
             "artwork_url": sig.get("artwork_url"),
-            "x": round(max(0.08, min(0.92, x)), 4),
-            "y": round(max(0.08, min(0.92, y)), 4),
+            "x": round(max(0.05, min(0.95, x)), 4),
+            "y": round(max(0.05, min(0.95, y)), 4),
         })
 
-    # Combine genre + session + playlist edges cleanly
-    edges = []
-    seen_pairs = set()
-    for i in range(len(artist_names)):
-        for j in range(i + 1, len(artist_names)):
-            a1, a2 = artist_names[i], artist_names[j]
-            pair = tuple(sorted([a1, a2]))
-            g1 = set(genre_map.get(a1.lower(), []))
-            g2 = set(genre_map.get(a2.lower(), []))
-            shared_g = sorted(g1 & g2)
-            sess_cnt = session_edges.get((pair[0], pair[1]), 0)
-            pl_cnt = playlist_edges.get((pair[0], pair[1]), 0)
-            score = len(shared_g) * 2 + min(6, sess_cnt) + pl_cnt * 2
-            if score >= 3 and (sess_cnt >= 2 or len(shared_g) >= 1 or pl_cnt >= 1):
-                reasons = []
-                if shared_g:
-                    reasons.append(f"Shared {shared_g[0]}")
-                if sess_cnt >= 2:
-                    reasons.append(f"{sess_cnt} back-to-back sessions")
-                if pl_cnt >= 1:
-                    reasons.append("In same playlist")
-                seen_pairs.add(pair)
-                edges.append({
-                    "source": a1,
-                    "target": a2,
-                    "weight": score,
-                    "reason": " · ".join(reasons),
-                })
+    # Cluster nebula anchors from the top genre wheel
+    clusters = []
+    for g in ordered_genres[:10]:
+        cnt = cluster_artists.get(g, 0)
+        if cnt <= 0:
+            continue
+        ang = genre_angle_base[g]
+        clusters.append({
+            "genre": g,
+            "hue": _genre_to_hue(g),
+            "x": round(0.5 + math.cos(ang) * 0.36, 4),
+            "y": round(0.5 + math.sin(ang) * 0.36, 4),
+            "count": cnt,
+        })
 
-    edges.sort(key=lambda e: -e["weight"])
+    # Fast edges: keep top 4 strongest connections per artist using collaboration + session + playlist + genre overlap
+    per_artist_candidates: Dict[str, List[Tuple[int, str, str, str]]] = defaultdict(list)
+
+    # First index all real co-occurrence pairs (collaborations, sessions, playlists)
+    co_pairs = set(session_edges.keys()) | set(playlist_edges.keys()) | set(collab_edges.keys())
+    for k1, k2 in co_pairs:
+        if k1 not in selected_low_set or k2 not in selected_low_set:
+            continue
+        collab_cnt = collab_edges.get((k1, k2), 0)
+        sess_cnt = session_edges.get((k1, k2), 0)
+        pl_cnt = playlist_edges.get((k1, k2), 0)
+        g1 = set(artist_genre_weights[k1].keys())
+        g2 = set(artist_genre_weights[k2].keys())
+        shared_g = sorted(g1 & g2)
+        score = min(12, collab_cnt * 4) + len(shared_g) * 2 + min(8, sess_cnt * 2) + pl_cnt * 3
+        if score >= 2:
+            reasons = []
+            if collab_cnt >= 1:
+                ct = collab_track.get((k1, k2))
+                if ct and ct[1]:
+                    reasons.append(f"Collaborated on {ct[1]}")
+                else:
+                    reasons.append("Collaborated")
+            if shared_g:
+                reasons.append(f"Shared {', '.join(shared_g[:2])}")
+            if sess_cnt >= 1:
+                reasons.append(f"{sess_cnt} back-to-back")
+            if pl_cnt >= 1:
+                reasons.append("Same playlist")
+            reason_str = " · ".join(reasons)
+            a1 = display_by_low[k1]
+            a2 = display_by_low[k2]
+            per_artist_candidates[k1].append((score, a1, a2, reason_str))
+            per_artist_candidates[k2].append((score, a2, a1, reason_str))
+
+    # Add multi-genre links for artists with fewer than 3 co-occurrence links
+    genre_to_artists: Dict[str, List[str]] = defaultdict(list)
+    for k in ordered_lows:
+        for g in list(artist_genre_weights[k].keys())[:4]:
+            genre_to_artists[g].append(k)
+    for k in ordered_lows:
+        if len(per_artist_candidates[k]) >= 3:
+            continue
+        g_set = set(artist_genre_weights[k].keys())
+        scored_neighbors: Dict[str, Tuple[int, List[str]]] = {}
+        for g in g_set:
+            for peer in genre_to_artists[g][:24]:
+                if peer == k or peer in scored_neighbors:
+                    continue
+                shared_g = sorted(g_set & set(artist_genre_weights[peer].keys()))
+                if shared_g:
+                    scored_neighbors[peer] = (len(shared_g) * 2, shared_g)
+        a_src = display_by_low[k]
+        for peer, (sc, sg) in sorted(scored_neighbors.items(), key=lambda x: -x[1][0])[:3]:
+            per_artist_candidates[k].append((sc, a_src, display_by_low[peer], f"Shared {', '.join(sg[:2])}"))
+
+    edge_map: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for _, cands in per_artist_candidates.items():
+        cands.sort(key=lambda x: -x[0])
+        for score, src, tgt, reason in cands[:4]:
+            pair = (src, tgt) if src < tgt else (tgt, src)
+            prev = edge_map.get(pair)
+            if not prev or score > prev["weight"]:
+                edge_map[pair] = {
+                    "source": src,
+                    "target": tgt,
+                    "weight": score,
+                    "reason": reason,
+                }
+
+    edges = sorted(edge_map.values(), key=lambda e: -e["weight"])[:750]
     return {
         "nodes": nodes,
-        "edges": edges[:95],
+        "edges": edges,
         "genres": [
             {"genre": g, "hue": _genre_to_hue(g)}
-            for g in unique_primary_genres[:10]
+            for g in ordered_genres[:10]
         ],
+        "clusters": clusters,
     }
 
 
