@@ -671,11 +671,27 @@ export default function ConnectionsPanel() {
 
           <button
             onClick={handleGenreSync}
-            disabled={syncingGenres || Boolean(genreStatus?.is_syncing)}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#212121] hover:bg-[#303030] border border-white/10 px-4 py-1.5 text-xs font-medium text-white disabled:opacity-50 transition-colors"
+            disabled={
+              syncingGenres ||
+              Boolean(genreStatus?.is_syncing) ||
+              Boolean(
+                genreStatus &&
+                  genreStatus.total_artists > 0 &&
+                  genreStatus.pending_artists === 0 &&
+                  (genreStatus.pending_tracks ?? 0) === 0
+              )
+            }
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#212121] hover:bg-[#303030] border border-white/10 px-4 py-1.5 text-xs font-medium text-white disabled:opacity-50 disabled:hover:bg-[#212121] disabled:cursor-not-allowed transition-colors"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${syncingGenres || genreStatus?.is_syncing ? "animate-spin" : ""}`} />
-            {genreStatus?.is_syncing ? "Syncing..." : "Sync all genres"}
+            {genreStatus?.is_syncing
+              ? "Syncing..."
+              : genreStatus &&
+                genreStatus.total_artists > 0 &&
+                genreStatus.pending_artists === 0 &&
+                (genreStatus.pending_tracks ?? 0) === 0
+              ? "All synced"
+              : "Sync all genres"}
           </button>
         </div>
 

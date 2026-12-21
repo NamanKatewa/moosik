@@ -478,9 +478,13 @@ export default function ListeningWeather() {
     }));
 
     let raf = 0;
-    let lastBoltAt = 0;
+    let lastBoltAt = performance.now() - 3400;
     let boltAlpha = 0;
     let boltX = 0.65;
+    let meteorProgress = 2;
+    let meteorStartX = 0.72;
+    let meteorStartY = 0.08;
+    let lastMeteorAt = performance.now() - 1800;
 
     const render = (now: number) => {
       const w = cssW;
@@ -524,31 +528,31 @@ export default function ListeningWeather() {
       } else if (pType === "sunbeams") {
         // Soft diagonal golden shafts + warm floating motes
         ctx.save();
-        for (let b = 0; b < 4; b++) {
-          const bx = w * (0.18 + b * 0.22 + Math.sin(t * 0.18 + b) * 0.04);
-          const beamW = w * (0.09 + (b % 2) * 0.04);
-          const beamGrad = ctx.createLinearGradient(bx, 0, bx - w * 0.18, h * 0.9);
-          beamGrad.addColorStop(0, "rgba(251, 191, 36, 0.16)");
-          beamGrad.addColorStop(0.55, "rgba(251, 191, 36, 0.06)");
+        for (let b = 0; b < 5; b++) {
+          const bx = w * (0.1 + b * 0.22 + Math.sin(t * 0.35 + b * 1.1) * 0.055);
+          const beamW = w * (0.09 + (b % 2) * 0.045);
+          const beamGrad = ctx.createLinearGradient(bx, 0, bx - w * 0.2, h);
+          beamGrad.addColorStop(0, "rgba(251, 191, 36, 0.24)");
+          beamGrad.addColorStop(0.55, "rgba(251, 191, 36, 0.09)");
           beamGrad.addColorStop(1, "transparent");
           ctx.fillStyle = beamGrad;
           ctx.beginPath();
           ctx.moveTo(bx - beamW * 0.5, 0);
           ctx.lineTo(bx + beamW * 0.5, 0);
-          ctx.lineTo(bx - w * 0.18 + beamW, h);
-          ctx.lineTo(bx - w * 0.18 - beamW, h);
+          ctx.lineTo(bx - w * 0.2 + beamW, h);
+          ctx.lineTo(bx - w * 0.2 - beamW, h);
           ctx.closePath();
           ctx.fill();
         }
         ctx.restore();
 
         for (const p of particles) {
-          p.x = (p.x + p.speed * 0.0009) % 1;
-          p.y = (p.y - p.speed * 0.0004 + 1) % 1;
-          const a = 0.2 + 0.35 * (0.5 + 0.5 * Math.sin(t * 1.4 + p.phase));
+          p.x = (p.x + p.speed * 0.0014) % 1;
+          p.y = (p.y - p.speed * 0.0007 + 1) % 1;
+          const a = 0.25 + 0.45 * (0.5 + 0.5 * Math.sin(t * 1.8 + p.phase));
           ctx.fillStyle = `rgba(253, 224, 71, ${a.toFixed(2)})`;
           ctx.beginPath();
-          ctx.arc(p.x * w, p.y * h, p.size * 1.25, 0, Math.PI * 2);
+          ctx.arc(p.x * w, p.y * h, p.size * 1.3, 0, Math.PI * 2);
           ctx.fill();
         }
       } else if (pType === "breeze") {
@@ -556,24 +560,24 @@ export default function ListeningWeather() {
         ctx.lineCap = "round";
         for (let r = 0; r < 6; r++) {
           const baseY = h * (0.14 + r * 0.14);
-          const phase = t * (0.5 + r * 0.09) + r * 1.2;
-          ctx.strokeStyle = `rgba(110, 231, 183, ${(0.08 + (r % 2) * 0.05).toFixed(2)})`;
-          ctx.lineWidth = 1.6;
+          const phase = t * (0.85 + r * 0.12) + r * 1.2;
+          ctx.strokeStyle = `rgba(110, 231, 183, ${(0.14 + (r % 2) * 0.07).toFixed(2)})`;
+          ctx.lineWidth = 1.8;
           ctx.beginPath();
           for (let s = 0; s <= 12; s++) {
             const x = (s / 12) * w;
-            const y = baseY + Math.sin(phase + s * 0.55) * (8 + r * 2);
+            const y = baseY + Math.sin(phase + s * 0.55) * (9 + r * 2);
             if (s === 0) ctx.moveTo(x, y);
             else ctx.lineTo(x, y);
           }
           ctx.stroke();
         }
         for (const p of particles) {
-          p.x = (p.x + p.speed * 0.0022) % 1;
-          const yOff = Math.sin(t * 1.2 + p.phase) * 6;
-          ctx.fillStyle = "rgba(167, 243, 208, 0.35)";
+          p.x = (p.x + p.speed * 0.0032) % 1;
+          const yOff = Math.sin(t * 1.4 + p.phase) * 7;
+          ctx.fillStyle = "rgba(167, 243, 208, 0.48)";
           ctx.beginPath();
-          ctx.arc(p.x * w, p.y * h + yOff, p.size * 0.9, 0, Math.PI * 2);
+          ctx.arc(p.x * w, p.y * h + yOff, p.size * 1.0, 0, Math.PI * 2);
           ctx.fill();
         }
       } else if (pType === "lightning") {
@@ -582,45 +586,70 @@ export default function ListeningWeather() {
         for (const p of particles) {
           p.y = (p.y + p.speed * 0.025) % 1.05;
           p.x = (p.x - p.speed * 0.006 + 1.05) % 1.05;
-          ctx.strokeStyle = "rgba(251, 113, 133, 0.18)";
-          ctx.lineWidth = 1;
+          ctx.strokeStyle = "rgba(251, 113, 133, 0.24)";
+          ctx.lineWidth = 1.1;
           ctx.beginPath();
           ctx.moveTo(p.x * w, p.y * h);
-          ctx.lineTo(p.x * w - 5, p.y * h + 15);
+          ctx.lineTo(p.x * w - 5, p.y * h + 16);
           ctx.stroke();
         }
 
-        if (now - lastBoltAt > 4200 && Math.random() < 0.02) {
+        if (now - lastBoltAt > 2600 && Math.random() < 0.035) {
           lastBoltAt = now;
-          boltAlpha = 0.85;
-          boltX = 0.35 + Math.random() * 0.48;
+          boltAlpha = 0.92;
+          boltX = 0.3 + Math.random() * 0.5;
         }
         if (boltAlpha > 0.02) {
-          ctx.fillStyle = `rgba(255, 241, 242, ${(boltAlpha * 0.11).toFixed(3)})`;
+          ctx.fillStyle = `rgba(255, 241, 242, ${(boltAlpha * 0.14).toFixed(3)})`;
           ctx.fillRect(0, 0, w, h);
 
-          ctx.strokeStyle = `rgba(255, 241, 242, ${(boltAlpha * 0.75).toFixed(3)})`;
-          ctx.lineWidth = 2;
+          ctx.strokeStyle = `rgba(255, 241, 242, ${(boltAlpha * 0.85).toFixed(3)})`;
+          ctx.lineWidth = 2.2;
           ctx.beginPath();
           let bx = w * boltX;
           let by = 0;
           ctx.moveTo(bx, by);
           for (let seg = 1; seg <= 6; seg++) {
-            bx += Math.sin(lastBoltAt + seg * 2.9) * 26;
+            bx += Math.sin(lastBoltAt + seg * 2.9) * 28;
             by = (seg / 6) * h * 0.72;
             ctx.lineTo(bx, by);
           }
           ctx.stroke();
-          boltAlpha *= 0.88;
+          boltAlpha *= 0.89;
         }
       } else {
-        // Stars / Late-Night Haze: crisp twinkling starfield
+        // Stars / Late-Night Haze: drifting twinkling starfield + occasional shooting star
         for (const p of particles) {
-          const twinkle = 0.25 + 0.7 * (0.5 + 0.5 * Math.sin(t * (0.9 + p.speed) + p.phase));
+          p.x = (p.x + p.speed * 0.00028) % 1;
+          const twinkle = 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t * (1.2 + p.speed) + p.phase));
           ctx.fillStyle = `rgba(224, 231, 255, ${twinkle.toFixed(2)})`;
           ctx.beginPath();
-          ctx.arc(p.x * w, p.y * h, p.size * 0.85, 0, Math.PI * 2);
+          ctx.arc(p.x * w, p.y * h, p.size * 0.95, 0, Math.PI * 2);
           ctx.fill();
+        }
+
+        if (meteorProgress >= 1 && now - lastMeteorAt > 3600 && Math.random() < 0.02) {
+          lastMeteorAt = now;
+          meteorProgress = 0;
+          meteorStartX = 0.45 + Math.random() * 0.45;
+          meteorStartY = 0.05 + Math.random() * 0.28;
+        }
+        if (meteorProgress < 1) {
+          meteorProgress += 0.028;
+          const mx = (meteorStartX - meteorProgress * 0.28) * w;
+          const my = (meteorStartY + meteorProgress * 0.26) * h;
+          const tailX = mx + 72;
+          const tailY = my - 46;
+          const alpha = Math.sin(Math.min(1, meteorProgress) * Math.PI) * 0.85;
+          const mGrad = ctx.createLinearGradient(mx, my, tailX, tailY);
+          mGrad.addColorStop(0, `rgba(224, 231, 255, ${alpha.toFixed(2)})`);
+          mGrad.addColorStop(1, "transparent");
+          ctx.strokeStyle = mGrad;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(mx, my);
+          ctx.lineTo(tailX, tailY);
+          ctx.stroke();
         }
       }
 
@@ -761,7 +790,17 @@ export default function ListeningWeather() {
       ) : data ? (
         <div className="relative overflow-hidden rounded-xl border border-white/[0.08] bg-[#0F0F0F]">
           <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
-          <div className="relative z-10 p-6 sm:p-8 bg-gradient-to-t from-black/60 via-black/20 to-transparent space-y-6">
+          {loading && (
+            <div className="pointer-events-none absolute right-4 top-4 z-20 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/70 px-3 py-1 text-[11px] font-medium text-white/90">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              Updating forecast
+            </div>
+          )}
+          <div
+            className={`relative z-10 p-6 sm:p-8 bg-gradient-to-t from-black/60 via-black/20 to-transparent space-y-6 transition-opacity duration-200 ${
+              loading ? "opacity-55 pointer-events-none" : "opacity-100"
+            }`}
+          >
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
               <div className="space-y-3 max-w-2xl">
                 <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-black/55 px-3 py-1 text-[11px] font-medium text-white/90">
