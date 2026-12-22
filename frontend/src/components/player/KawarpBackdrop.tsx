@@ -12,7 +12,7 @@ interface KawarpBackdropProps {
   artworkUrl?: string;
   audioElement?: HTMLAudioElement | null;
   videoElement?: HTMLVideoElement | null;
-  artworkStageRef?: React.RefObject<HTMLDivElement | null>;
+  artworkStageRef?: React.RefObject<HTMLDivElement>;
   backdropContainerRef?: React.Ref<HTMLDivElement>;
   active: boolean;
   isPlaying: boolean;
