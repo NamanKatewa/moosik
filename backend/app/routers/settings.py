@@ -12,7 +12,6 @@ from sqlalchemy.orm import Session
 from ..config import ARTWORK_CACHE_DIR, BACKEND_PORT, DATA_DIR, DB_PATH, DEFAULT_TIMEZONE
 from ..database import dispose_db_engine, get_db, init_db
 from ..models import GenreSyncStatus, Setting, SettingItem, SettingsResponse, Stream
-from ..services.ai_provider import get_ai_status_info, test_ai_connection
 from ..services.lyrics_runtime_service import (
     get_runtime_status as get_lyrics_runtime_status,
     start_install_or_update as start_lyrics_runtime_install,
@@ -71,21 +70,7 @@ def read_runtime_info(db: Session = Depends(get_db)):
         "default_timezone": DEFAULT_TIMEZONE,
         "spotify_redirect_uri": spotify_redirect_uri,
         "onboarding_completed": (onboarding_row.value == "true") if onboarding_row else False,
-        "ai": get_ai_status_info(db),
     }
-
-
-@router.get("/ai-status")
-def read_ai_status(db: Session = Depends(get_db)):
-    return get_ai_status_info(db)
-
-
-@router.post("/ai-test")
-def run_ai_test(db: Session = Depends(get_db)):
-    try:
-        return test_ai_connection(db)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
 
 
 class LyricsSyncInstallRequest(BaseModel):

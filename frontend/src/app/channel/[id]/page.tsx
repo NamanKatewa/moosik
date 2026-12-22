@@ -3,7 +3,15 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Play, Radio, Shuffle } from "lucide-react";
-import { getArtworkSrc, getBrowseAlbum, getBrowseArtist, PlayerArtistDetail, PlayerShelfItem } from "@/lib/api";
+import {
+  getArtistLibrarySongs,
+  getArtworkSrc,
+  getBrowseAlbum,
+  getBrowseArtist,
+  PlayerArtistDetail,
+  PlayerShelfItem,
+  PlayerTrackItem,
+} from "@/lib/api";
 import { usePlayer } from "@/components/player/PlayerContext";
 import BackButton from "@/components/ui/BackButton";
 import { YTMShelfCard, YTMTrackRow } from "@/components/ytm/YTMItems";
@@ -15,6 +23,7 @@ export default function ArtistDetailPage() {
   const { playList, startRadioForTrack } = usePlayer();
 
   const [artist, setArtist] = useState<PlayerArtistDetail | null>(null);
+  const [librarySongs, setLibrarySongs] = useState<PlayerTrackItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -22,9 +31,17 @@ export default function ArtistDetailPage() {
     if (!channelId) return;
     let cancelled = false;
     setLoading(true);
+    setLibrarySongs([]);
     getBrowseArtist(channelId)
       .then((res) => {
-        if (!cancelled) setArtist(res);
+        if (!cancelled) {
+          setArtist(res);
+          getArtistLibrarySongs(res.name, 20)
+            .then((songs) => {
+              if (!cancelled) setLibrarySongs(songs || []);
+            })
+            .catch(() => {});
+        }
       })
       .catch((err) => {
         if (!cancelled) setError(err?.message || "Failed to load artist.");
@@ -198,10 +215,43 @@ export default function ArtistDetailPage() {
         </section>
       )}
 
+      {/* From your library */}
+      {librarySongs.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-2xl font-bold tracking-tight text-white">From your library</h2>
+            <button
+              onClick={() => playList(librarySongs, 0)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] backdrop-blur-md px-4 py-1.5 text-xs font-medium text-white/90 hover:text-white transition-all duration-200"
+            >
+              <Play className="h-3.5 w-3.5 fill-current" />
+              Play all
+            </button>
+          </div>
+          <div className="rounded-2xl border border-white/[0.07] bg-white/[0.03] backdrop-blur-md p-3 sm:p-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-8 gap-y-1">
+              {librarySongs.map((t, idx) => (
+                <div
+                  key={`lib-${t.video_id}-${idx}`}
+                  className="rounded-xl px-2 transition-colors hover:bg-white/[0.04]"
+                >
+                  <YTMTrackRow
+                    track={t}
+                    onPlay={() => playList(librarySongs, idx)}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Albums */}
       {artist.albums.length > 0 && (
         <section className="space-y-4">
-          <h2 className="text-2xl font-bold tracking-tight text-white">Albums</h2>
+          <h2 className="text-2xl font-bold tracking-tight text-white">
+            Albums <span className="text-base font-medium text-white/40 ml-1 tabular-nums">{artist.albums.length}</span>
+          </h2>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-6 w-full [&>*]:w-full">
             {artist.albums.map((a, idx) => (
               <YTMShelfCard key={`art-alb-${idx}`} item={a} />
@@ -213,7 +263,9 @@ export default function ArtistDetailPage() {
       {/* Singles */}
       {artist.singles.length > 0 && (
         <section className="space-y-4">
-          <h2 className="text-2xl font-bold tracking-tight text-white">Singles</h2>
+          <h2 className="text-2xl font-bold tracking-tight text-white">
+            Singles <span className="text-base font-medium text-white/40 ml-1 tabular-nums">{artist.singles.length}</span>
+          </h2>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-6 w-full [&>*]:w-full">
             {artist.singles.map((s, idx) => (
               <div

@@ -140,7 +140,7 @@ export default function LibraryPage() {
                   if (res.found && res.queue.length > 0) {
                     playList(res.queue, 0, false);
                     setDeepCutNote(
-                      `Deep Cut: ${res.deep_cut?.title || ""} (${res.reason})`
+                      `Playing ${res.deep_cut?.title || "a forgotten song"}${res.reason ? ` · ${res.reason.replace(/\s+in your vault\.?$/i, "")}` : ""}`
                     );
                   }
                 } catch {
@@ -148,14 +148,14 @@ export default function LibraryPage() {
                   setFindingDeepCut(false);
                 }
               }}
-              className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/30 px-4 py-2 text-xs font-medium text-amber-200 disabled:opacity-50 transition-all duration-200"
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] backdrop-blur-md px-4 py-2 text-xs font-medium text-white/90 hover:text-white disabled:opacity-50 transition-all duration-200"
             >
               {findingDeepCut ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <Sparkles className="h-3.5 w-3.5" />
               )}
-              <span>Deep cut</span>
+              <span>Hidden pick</span>
             </button>
           )}
           {home?.is_authenticated && tab === "playlists" && (
@@ -192,7 +192,7 @@ export default function LibraryPage() {
       </div>
 
       {deepCutNote && (
-        <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-2.5 text-xs font-mono text-amber-200">
+        <div className="rounded-xl border border-white/10 bg-white/[0.05] backdrop-blur-md px-4 py-2.5 text-xs text-white/80">
           {deepCutNote}
         </div>
       )}

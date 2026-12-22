@@ -9,7 +9,6 @@ const ConnectionsPanel = dynamic(() => import("@/components/settings/Connections
 const StatsPanel = dynamic(() => import("@/components/settings/StatsPanel"), { loading: PanelLoading });
 const WrappedPanel = dynamic(() => import("@/components/settings/WrappedPanel"), { loading: PanelLoading });
 const CleanPanel = dynamic(() => import("@/components/settings/CleanPanel"), { loading: PanelLoading });
-const StudioPanel = dynamic(() => import("@/components/settings/StudioPanel"), { loading: PanelLoading });
 const SyncPanel = dynamic(() => import("@/components/settings/SyncPanel"), { loading: PanelLoading });
 const ImportPanel = dynamic(() => import("@/components/settings/ImportPanel"), { loading: PanelLoading });
 const DesktopSettingsPanel = dynamic(() => import("@/components/settings/DesktopSettingsPanel"), { loading: PanelLoading });
@@ -19,10 +18,9 @@ const SETTINGS_TABS = [
   { id: "stats", label: "Stats" },
   { id: "wrapped", label: "Wrapped" },
   { id: "clean", label: "Playlist Clean" },
-  { id: "studio", label: "AI Studio" },
   { id: "sync", label: "Spotify Sync" },
   { id: "import", label: "Import" },
-  { id: "desktop", label: "Desktop & AI" },
+  { id: "desktop", label: "Desktop" },
 ] as const;
 
 type SettingsTabId = (typeof SETTINGS_TABS)[number]["id"];
@@ -81,7 +79,6 @@ function SettingsContent() {
         {activeTab === "stats" && <StatsPanel />}
         {activeTab === "wrapped" && <WrappedPanel />}
         {activeTab === "clean" && <CleanPanel initialPlaylistId={playlistParam} />}
-        {activeTab === "studio" && <StudioPanel />}
         {activeTab === "sync" && <SyncPanel />}
         {activeTab === "import" && <ImportPanel />}
         {activeTab === "desktop" && <DesktopSettingsPanel />}

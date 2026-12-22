@@ -23,7 +23,6 @@ from ..models import (
     TrackMetadata,
 )
 from ..normalizer.cleaner import clean_artist_name, clean_track_title
-from .ai_provider import generate_ai_json
 from .genre_service import get_all_genre_maps, resolve_genres_for_track
 from .musicbrainz import fetch_artist_relationships_from_mb
 from .stats import get_timezone_modifier
@@ -217,7 +216,7 @@ def _backfill_missing_covers(
                     meta.artwork_url = art
                 else:
                     new_meta = TrackMetadata(
-                        track_key=key,
+                        id=key,
                         artist_clean=artist,
                         track_clean=track,
                         artwork_url=art,

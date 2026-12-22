@@ -312,7 +312,7 @@ export default function PlaylistDetailPage() {
             {detail.privacy ? ` · ${detail.privacy.toLowerCase()}` : ""}
           </p>
           {deepCutNote && (
-            <p className="text-xs font-mono text-amber-300 bg-amber-400/10 border border-amber-400/25 rounded-lg px-3 py-1.5 inline-block">
+            <p className="text-xs text-white/80 bg-white/[0.05] border border-white/10 backdrop-blur-md rounded-xl px-3.5 py-1.5 inline-block">
               {deepCutNote}
             </p>
           )}
@@ -357,7 +357,7 @@ export default function PlaylistDetailPage() {
                   if (res.found && res.queue.length > 0) {
                     playList(res.queue, 0, false);
                     setDeepCutNote(
-                      `Deep Cut: ${res.deep_cut?.title || ""} · ${res.reason}`
+                      `Playing ${res.deep_cut?.title || "a forgotten song"}${res.reason ? ` · ${res.reason.replace(/\s+in your vault\.?$/i, "")}` : ""}`
                     );
                   }
                 } catch {
@@ -365,14 +365,14 @@ export default function PlaylistDetailPage() {
                   setFindingDeepCut(false);
                 }
               }}
-              className="inline-flex items-center gap-2 rounded-full bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/30 px-4 py-2 text-sm font-medium text-amber-200 disabled:opacity-40 transition-all duration-200"
+              className="inline-flex items-center gap-2 rounded-full bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] backdrop-blur-md px-4 py-2 text-sm font-medium text-white/90 hover:text-white disabled:opacity-40 transition-all duration-200"
             >
               {findingDeepCut ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <Sparkles className="h-4 w-4" />
               )}
-              Deep cut
+              Hidden pick
             </button>
 
             <Link
