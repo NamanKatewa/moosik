@@ -183,7 +183,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   const navItems = [
     { label: "Home", href: "/", icon: Home },
     { label: "Explore", href: "/explore", icon: Compass },
-    { label: "Atlas", href: "/wander", icon: Orbit },
+    { label: "Atlas (Beta)", href: "/wander", icon: Orbit },
     { label: "Library", href: "/library", icon: Bookmark },
   ];
 

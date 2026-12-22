@@ -1860,6 +1860,64 @@ def get_mood_playlists(params: str) -> List[PlayerShelfItem]:
     return items
 
 
+def _normalize_search_text(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+
+
+def _track_search_rank(query: str, track: PlayerTrackItem, orig_idx: int) -> Tuple[int, int, int, int, int, int]:
+    q_norm = _normalize_search_text(query)
+    if not q_norm:
+        return (0, 0, 0, 0, 0, orig_idx)
+    t_norm = _normalize_search_text(track.title)
+    a_norm = _normalize_search_text(track.artist)
+    combined = f"{t_norm} {a_norm}".strip()
+    q_tokens = q_norm.split()
+    t_tokens = set(t_norm.split())
+    c_tokens = set(combined.split())
+
+    exact_title = 1 if t_norm == q_norm else 0
+    all_in_combined = 1 if all(tok in c_tokens for tok in q_tokens) else 0
+    exact_phrase_title = 1 if q_norm in t_norm else 0
+    title_starts = 1 if t_norm.startswith(q_norm) else 0
+    matched_tokens = sum(1 for tok in q_tokens if tok in t_tokens) + sum(
+        1 for tok in q_tokens if tok in c_tokens
+    )
+    return (
+        -exact_title,
+        -all_in_combined,
+        -exact_phrase_title,
+        -title_starts,
+        -matched_tokens,
+        orig_idx,
+    )
+
+
+def _rerank_tracks_for_query(query: str, tracks: List[PlayerTrackItem], limit: int) -> List[PlayerTrackItem]:
+    if not tracks:
+        return []
+    ranked = sorted(
+        enumerate(tracks),
+        key=lambda pair: _track_search_rank(query, pair[1], pair[0]),
+    )
+    out: List[PlayerTrackItem] = []
+    seen_ids: set = set()
+    seen_meta: set = set()
+    for _, t in ranked:
+        vid = (t.video_id or "").strip()
+        if vid and vid in seen_ids:
+            continue
+        meta_key = (_normalize_search_text(t.title), _normalize_search_text(t.artist))
+        if meta_key != ("", "") and meta_key in seen_meta:
+            continue
+        if vid:
+            seen_ids.add(vid)
+        seen_meta.add(meta_key)
+        out.append(t)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def search_music(query: str, filter_type: str = "all", limit: int = 20) -> PlayerSearchResponse:
     cache_key = (query.lower(), filter_type, limit)
     with _FEED_LOCK:
@@ -1877,14 +1935,16 @@ def search_music(query: str, filter_type: str = "all", limit: int = 20) -> Playe
 
     if filter_type == "all":
         raw_future = _YTM_EXECUTOR.submit(ytm.search, query, limit=30)
-        songs_future = _YTM_EXECUTOR.submit(ytm.search, query, filter="songs", limit=12)
+        songs_future = _YTM_EXECUTOR.submit(ytm.search, query, filter="songs", limit=24)
         raw = raw_future.result()
         raw_songs = songs_future.result()
 
+        song_candidates: List[PlayerTrackItem] = []
         for item in raw_songs or []:
             t = _normalize_track(item)
             if t:
-                songs.append(t)
+                song_candidates.append(t)
+        songs = _rerank_tracks_for_query(query, song_candidates, max(12, min(limit, 24)))
 
         for item in raw or []:
             rtype = item.get("resultType")
@@ -1917,15 +1977,21 @@ def search_music(query: str, filter_type: str = "all", limit: int = 20) -> Playe
                 if s:
                     artists.append(s)
     elif filter_type == "songs":
-        for item in ytm.search(query, filter="songs", limit=limit):
+        fetch_limit = max(limit, 24)
+        song_candidates: List[PlayerTrackItem] = []
+        for item in ytm.search(query, filter="songs", limit=fetch_limit):
             t = _normalize_track(item)
             if t:
-                songs.append(t)
+                song_candidates.append(t)
+        songs = _rerank_tracks_for_query(query, song_candidates, limit)
     elif filter_type == "videos":
-        for item in ytm.search(query, filter="videos", limit=limit):
+        fetch_limit = max(limit, 20)
+        video_candidates: List[PlayerTrackItem] = []
+        for item in ytm.search(query, filter="videos", limit=fetch_limit):
             t = _normalize_track(item)
             if t:
-                videos.append(t)
+                video_candidates.append(t)
+        videos = _rerank_tracks_for_query(query, video_candidates, limit)
     elif filter_type == "albums":
         for item in ytm.search(query, filter="albums", limit=limit):
             s = _normalize_shelf_item({**item, "resultType": "album"})
