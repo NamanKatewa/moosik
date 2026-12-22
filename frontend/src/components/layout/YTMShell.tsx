@@ -45,7 +45,13 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
     currentTrack,
     isPlaying,
     audioElement,
+    isBuffering,
+    playMode,
+    effectiveEngine,
     visualizerVideoElement,
+    artworkStageRef,
+    roomBackdropRef,
+    getRoomCanvas,
     resolvingQuery,
     nowPlayingOpen,
     setNowPlayingOpen,
@@ -68,15 +74,12 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   const [showDesktopWindowControls, setShowDesktopWindowControls] = useState(false);
   const [isWindowMaximized, setIsWindowMaximized] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const bgRoomBackdropRef = useRef<HTMLDivElement>(null);
-  const getBgRoomCanvas = useCallback(
-    () => bgRoomBackdropRef.current?.querySelector("canvas") ?? null,
-    []
-  );
   const [roomMood] = useRoomMood();
   const hasRestoredSession = sessionHydrated;
   const fullVisualizer = hasRestoredSession && nowPlayingOpen && Boolean(currentTrack);
   const hasVisualizerBackdrop = Boolean(currentTrack?.artwork_url) || fullVisualizer;
+  const showEmbedFallback = effectiveEngine === "embed";
+  const showCustomVideo = !showEmbedFallback && playMode === "video";
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
@@ -229,25 +232,42 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="relative isolate h-dvh overflow-hidden bg-[#030303] text-[#F1F1F1]">
       {currentTrack?.artwork_url && (
-        <div className="pointer-events-none fixed inset-0 z-[-1] overflow-hidden" aria-hidden="true">
+        <div
+          className={`pointer-events-none fixed inset-0 overflow-hidden ${
+            fullVisualizer ? "z-[42] bg-[#030303]" : "z-[-1]"
+          }`}
+          aria-hidden="true"
+        >
           <KawarpBackdrop
             artworkUrl={getArtworkSrc(currentTrack.artwork_url, { size: 128 })}
-            audioElement={audioElement}
+            audioElement={showEmbedFallback ? null : audioElement}
             videoElement={visualizerVideoElement}
-            backdropContainerRef={bgRoomBackdropRef}
-            active={!nowPlayingOpen}
+            artworkStageRef={
+              fullVisualizer && !showCustomVideo && !showEmbedFallback ? artworkStageRef : undefined
+            }
+            backdropContainerRef={roomBackdropRef}
+            active={true}
             isPlaying={isPlaying}
-            opacity={roomMood === "amber" ? 0.22 : 0.5}
+            isBuffering={isBuffering}
+            opacity={
+              fullVisualizer
+                ? roomMood === "amber"
+                  ? 0.26
+                  : 0.95
+                : roomMood === "amber"
+                ? 0.22
+                : 0.5
+            }
           />
           {roomMood === "amber" && (
             <DimRoomOverlay
               artworkUrl={getArtworkSrc(currentTrack.artwork_url, { size: 128 })}
               videoElement={visualizerVideoElement}
-              getRoomCanvas={getBgRoomCanvas}
-              audioElement={audioElement}
+              getRoomCanvas={getRoomCanvas}
+              audioElement={showEmbedFallback ? null : audioElement}
               isPlaying={isPlaying}
-              active={!nowPlayingOpen}
-              leftOffsetPx={bgLeftOffsetPx}
+              active={true}
+              leftOffsetPx={fullVisualizer ? 0 : bgLeftOffsetPx}
             />
           )}
         </div>
