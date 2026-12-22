@@ -53,10 +53,11 @@ export const VISUALIZER_TUNING = {
 } as const;
 
 export const TINT_DARK: [number, number, number] = [0.03, 0.03, 0.05];
-const VIDEO_OPTIONS = {
-  frameRate: 24,
-  smoothing: 420,
-};
+// Sample live video frames into a tiny offscreen canvas instead of letting Kawarp
+// hook requestVideoFrameCallback and run texImage2D(UNPACK_FLIP_Y_WEBGL) on full 1080p frames.
+const VIDEO_PROXY_WIDTH = 64;
+const VIDEO_PROXY_HEIGHT = 36;
+const VIDEO_PROXY_INTERVAL_MS = 180;
 
 function detectWebGLSupport(): boolean {
   if (typeof window === "undefined") return false;
@@ -150,6 +151,44 @@ export default function KawarpBackdrop({
       kawarpRef.current?.stop();
     }
   }, [shouldRenderKawarp, shouldAnimateKawarp]);
+
+  // Live video-to-canvas proxy: keeps the Kawarp backdrop synced to the video's colors/motion
+  // while uploading 64x36 (~9KB) instead of full 1080p (~8MB) textures per frame.
+  useEffect(() => {
+    if (!shouldRenderKawarp || !videoElement || !active || !tabVisible) return;
+
+    const proxy = document.createElement("canvas");
+    proxy.width = VIDEO_PROXY_WIDTH;
+    proxy.height = VIDEO_PROXY_HEIGHT;
+    const ctx = proxy.getContext("2d", { alpha: false });
+    if (!ctx) return;
+
+    let cancelled = false;
+    const sample = () => {
+      if (cancelled || videoElement.readyState < 2 || videoElement.videoWidth === 0) return;
+      const instance = kawarpRef.current?.instance;
+      if (!instance) return;
+      try {
+        ctx.drawImage(videoElement, 0, 0, VIDEO_PROXY_WIDTH, VIDEO_PROXY_HEIGHT);
+        instance.loadImageElement(proxy);
+      } catch {
+        // Ignore CORS-tainted or mid-seek frame errors
+      }
+    };
+
+    sample();
+    if (!isPlaying) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const timer = window.setInterval(sample, VIDEO_PROXY_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [shouldRenderKawarp, videoElement, active, tabVisible, isPlaying]);
 
   // Ensure Kawarp reloads artwork cleanly when switching from Video back to Song mode
   const prevVideoElRef = useRef<HTMLVideoElement | null>(null);
@@ -245,15 +284,14 @@ export default function KawarpBackdrop({
     <div
       ref={backdropContainerRef}
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-500"
+      className="pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-200"
       style={{ opacity: active ? opacity : 0 }}
     >
       {shouldRenderKawarp ? (
         <Kawarp
           ref={kawarpRef}
           src={artworkUrl}
-          video={videoElement}
-          videoOptions={VIDEO_OPTIONS}
+          video={null}
           autoPlay={false}
           warpIntensity={VISUALIZER_TUNING.backdropBaseWarp}
           blurPasses={6}

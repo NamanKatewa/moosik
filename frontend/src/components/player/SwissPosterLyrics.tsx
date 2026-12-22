@@ -209,9 +209,10 @@ export default function SwissPosterLyrics({
       const playingNow = isPlayingRef.current;
       const bands = sampleAudioBands(audioElement, playingNow, now, bandsRef.current);
 
-      // Sample directly from the active Room backdrop canvas when available (covers Cover, Apple Art, Canvas, and Video),
-      // falling back to live video sampling in Scope mode
-      if (samplerCtx && now - lastVideoSampleMsRef.current > 350) {
+      // Sample directly from the active Room backdrop canvas when available,
+      // throttled to avoid frequent GPU->CPU readback stalls during video playback.
+      const sampleIntervalMs = videoElement ? 1500 : 1000;
+      if (samplerCtx && now - lastVideoSampleMsRef.current > sampleIntervalMs) {
         lastVideoSampleMsRef.current = now;
         const roomCanvas = getRoomCanvas?.() ?? null;
         let sampled: [Rgb, Rgb] | null = null;
