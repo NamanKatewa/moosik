@@ -16,6 +16,7 @@ let mainWindow;
 let miniWindow = null;
 let miniBoundsSaveTimer = null;
 let miniHoverTimer = null;
+let miniPrewarmTimer = null;
 let miniLastHovered = false;
 
 function startMiniHoverWatch() {
@@ -376,7 +377,17 @@ function makeWindow() {
   mainWindow.on("maximize", () => mainWindow?.webContents.send("moosik:window-maximized", true));
   mainWindow.on("unmaximize", () => mainWindow?.webContents.send("moosik:window-maximized", false));
   mainWindow.setMenuBarVisibility(false);
-  mainWindow.once("ready-to-show", () => mainWindow.show());
+  mainWindow.once("ready-to-show", () => {
+    mainWindow.show();
+    // Pre-warm the hidden PiP window after startup settles so the first open is instant.
+    if (miniPrewarmTimer) clearTimeout(miniPrewarmTimer);
+    miniPrewarmTimer = setTimeout(() => {
+      miniPrewarmTimer = null;
+      if (!quitting && mainWindow && !mainWindow.isDestroyed() && (!miniWindow || miniWindow.isDestroyed())) {
+        openMiniWidget({ show: false });
+      }
+    }, 2500);
+  });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith("https://") || url.startsWith("http://")) shell.openExternal(url);
     return { action: "deny" };
@@ -547,9 +558,10 @@ function notifyMiniClosed() {
   try { mainWindow?.webContents.send("moosik:mini-widget-closed"); } catch {}
 }
 
-function openMiniWidget() {
+function openMiniWidget({ show = true } = {}) {
   // Reuse a single window so reopening is instant and never races creation/teardown.
   if (miniWindow && !miniWindow.isDestroyed()) {
+    if (!show) return true;
     if (!miniWindow.isVisible()) {
       miniWindow.show();
     }
@@ -573,6 +585,7 @@ function openMiniWidget() {
     minHeight: MINI_SIZE,
     maxHeight: MINI_SIZE,
     ...(savedBounds || {}),
+    show,
     frame: false,
     alwaysOnTop: true,
     resizable: false,
@@ -594,7 +607,17 @@ function openMiniWidget() {
   const win = miniWindow;
   win.setAspectRatio(1);
   win.loadURL(`http://127.0.0.1:${webPort}/mini`);
-  startMiniHoverWatch();
+  if (show) {
+    startMiniHoverWatch();
+  } else {
+    win.webContents.once("did-finish-load", () => {
+      if (!win.isDestroyed() && !win.isVisible()) {
+        try {
+          win.webContents.send("moosik:mini-message", { type: "visibility", visible: false });
+        } catch {}
+      }
+    });
+  }
   win.on("move", () => scheduleMiniBoundsSave(win));
   win.on("resize", () => scheduleMiniBoundsSave(win));
   win.on("hide", () => {
