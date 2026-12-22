@@ -333,8 +333,7 @@ function PlayerSeekBar({
       const accentSoft = mixWithWhite(accent, 0.35);
       const accentGlow = mixWithWhite(accent, 0.62);
 
-      // Draw spectrum bars directly from sampleSpectrumBars (already smoothed in audioAnalyser)
-      // with zero extra lag so hits stay locked to the audio at both 26px and 98px heights.
+      // Draw spectrum bars directly with real bass/kick envelope and zero extra smoothing lag.
       if (progressX > 4 * dpr && (playing || sv > 0.01)) {
         const isFs = fullscreenRef.current;
         const barW = 3 * dpr;
@@ -347,7 +346,9 @@ function PlayerSeekBar({
         const barCount = Math.floor(progressX / step);
         const nBins = specBars.length;
         const period = Math.max(1, (nBins - 1) * 2);
-        const fsPunch = isFs ? beat * 0.22 + bass * 0.1 : 0;
+        // Combine real low-end energy and detected beat hits so kicks visibly slam the bars.
+        const bassKick = bass * 0.55 + beat * 0.45;
+        const playheadBiasBoost = isFs ? 0.28 : 0.14;
 
         if (barCount > 0) {
           const grad = ctx.createLinearGradient(0, 0, progressX, 0);
@@ -360,12 +361,20 @@ function PlayerSeekBar({
           ctx.fillStyle = grad;
           for (let i = 0; i < barCount; i++) {
             const x = i * step;
+            const tPos = barCount > 1 ? i / (barCount - 1) : 1;
             const pos = i % period;
             const binIdx = pos < nBins ? pos : period - pos;
-            const level = specBars[binIdx] || 0;
-            const ratio = isFs
-              ? Math.min(1, level * 1.15 + fsPunch * (0.35 + level * 0.65))
-              : level;
+            const binNorm = binIdx / Math.max(1, nBins - 1);
+            // Counter audioAnalyser's treble tilt so low-end bins punch harder than high hiss.
+            const binWeight = 1.28 - binNorm * 0.52;
+            const raw = (specBars[binIdx] || 0) * binWeight;
+            // Contrast curve lets quiet parts actually drop low while peaks slam up full height.
+            const shaped = raw > 0 ? Math.pow(Math.min(1.25, raw), isFs ? 1.38 : 1.22) : 0;
+            // Weight kick pulse stronger near the playhead and in rhythmic low-bin clusters.
+            const clusterPulse = 0.55 + 0.45 * (1 - binNorm);
+            const posPulse = 0.72 + playheadBiasBoost * tPos;
+            const kickLift = bassKick * (isFs ? 0.68 : 0.42) * clusterPulse * posPulse;
+            const ratio = Math.min(1, shaped * (isFs ? 0.92 : 0.85) + kickLift);
             const barH = Math.max(minBarH, ratio * maxBarH);
             const y = baseY - barH;
             ctx.beginPath();
