@@ -1795,7 +1795,7 @@ export interface HistoryPlaygroundResponse {
     peak_plays: number;
     burstiness: number;
     archetype: string;
-    gateway: { track: string; first_played_at: string } | null;
+    gateway: { track: string; first_played_at: string; artwork_url?: string | null } | null;
     timeline: Array<{ ym: string; plays: number }>;
   }>;
   loyalty: {

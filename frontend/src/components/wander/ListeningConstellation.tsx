@@ -703,7 +703,7 @@ export default function ListeningConstellation(_props: ListeningConstellationPro
             Constellations
           </h2>
           <p className="text-xs text-white/55">
-            Each genre forms its own star map from your library. Scroll to zoom, drag to pan.
+            Drag to move around and scroll to zoom. Click an artist to see their connections, then click again to open their page.
           </p>
         </div>
 
@@ -713,7 +713,7 @@ export default function ListeningConstellation(_props: ListeningConstellationPro
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Find artist or genre..."
+            placeholder="Search artist or genre..."
             className="w-full h-[34px] rounded-full border border-white/10 bg-white/[0.06] backdrop-blur-md pl-8 pr-3 text-xs text-white placeholder-white/40 focus:border-white/30 focus:outline-none transition-colors"
           />
           {searchMatches.length > 0 && (
@@ -792,7 +792,7 @@ export default function ListeningConstellation(_props: ListeningConstellationPro
         </div>
       ) : !data || data.nodes.length === 0 ? (
         <div className="h-64 rounded-2xl border border-white/10 bg-[#0B0B0E]/65 backdrop-blur-2xl flex items-center justify-center text-sm text-[#717171]">
-          Play or import music to map your listening constellation.
+          Play some music to see your artists mapped here.
         </div>
       ) : (
         <div className="pointer-events-none relative z-10">
