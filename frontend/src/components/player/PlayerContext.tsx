@@ -174,8 +174,8 @@ interface PlayerContextValue {
   bindVideoElement: (el: HTMLVideoElement | null) => void;
   visualizerVideoElement: HTMLVideoElement | null;
   setVisualizerVideoElement: (el: HTMLVideoElement | null) => void;
-  artworkStageRef: React.RefObject<HTMLDivElement | null>;
-  roomBackdropRef: React.RefObject<HTMLDivElement | null>;
+  artworkStageRef: React.RefObject<HTMLDivElement>;
+  roomBackdropRef: React.RefObject<HTMLDivElement>;
   getRoomCanvas: () => HTMLCanvasElement | null;
   videoPreloadReady: boolean;
   newPlaylistModalOpen: boolean;
@@ -609,8 +609,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
   const [visualizerVideoElement, setVisualizerVideoElement] = useState<HTMLVideoElement | null>(null);
-  const artworkStageRef = useRef<HTMLDivElement | null>(null);
-  const roomBackdropRef = useRef<HTMLDivElement | null>(null);
+  const artworkStageRef = useRef<HTMLDivElement>(null);
+  const roomBackdropRef = useRef<HTMLDivElement>(null);
   const getRoomCanvas = useCallback(
     () => roomBackdropRef.current?.querySelector("canvas") ?? null,
     []
@@ -1978,10 +1978,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       autoRadio,
       autoMix,
       nowPlayingOpen,
-      nowPlayingFullscreen,
-      fullscreenLocked,
-      toggleFullscreenLocked,
-      exitNowPlayingFullscreen,
       nowPlayingTab,
     };
     try {
