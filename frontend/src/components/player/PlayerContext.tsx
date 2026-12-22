@@ -148,6 +148,10 @@ interface PlayerContextValue {
   dspPreset: DspPreset;
   setDspPreset: (preset: DspPreset) => void;
   nowPlayingOpen: boolean;
+  nowPlayingFullscreen: boolean;
+  fullscreenLocked: boolean;
+  toggleFullscreenLocked: () => void;
+  exitNowPlayingFullscreen: () => void;
   nowPlayingTab: NowPlayingTab;
   lyrics: PlayerLyricsResponse | null;
   loadingLyrics: boolean;
@@ -383,6 +387,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     );
   }, []);
   const [nowPlayingOpen, setNowPlayingOpenState] = useState(false);
+  const [fullscreenLocked, setFullscreenLocked] = useState(false);
+  const [idleFullscreen, setIdleFullscreen] = useState(false);
+  const nowPlayingFullscreen = nowPlayingOpen && (fullscreenLocked || idleFullscreen);
   const [nowPlayingTab, setNowPlayingTab] = useState<NowPlayingTab>("upnext");
   const [lyrics, setLyrics] = useState<PlayerLyricsResponse | null>(null);
   const [loadingLyrics, setLoadingLyrics] = useState(false);
@@ -619,9 +626,73 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const setNowPlayingOpen = useCallback((open: boolean) => {
     if (open) {
       ensureAudioAnalyser(audioRef.current);
+    } else {
+      setFullscreenLocked(false);
+      setIdleFullscreen(false);
     }
     setNowPlayingOpenState(open);
   }, []);
+  const toggleFullscreenLocked = useCallback(() => {
+    setIdleFullscreen(false);
+    setFullscreenLocked((prev) => {
+      const next = !prev;
+      if (next) {
+        ensureAudioAnalyser(audioRef.current);
+        setNowPlayingOpenState(true);
+      }
+      return next;
+    });
+  }, []);
+  const exitNowPlayingFullscreen = useCallback(() => {
+    setFullscreenLocked(false);
+    setIdleFullscreen(false);
+  }, []);
+
+  // Auto-enter fullscreen after 10s of cursor/input inactivity while Now Playing is open.
+  useEffect(() => {
+    if (!nowPlayingOpen || fullscreenLocked) {
+      if (!nowPlayingOpen) setIdleFullscreen(false);
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const resetIdle = () => {
+      setIdleFullscreen((prev) => (prev ? false : prev));
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        setIdleFullscreen(true);
+      }, 10000);
+    };
+    resetIdle();
+    const events: (keyof WindowEventMap)[] = [
+      "mousemove",
+      "pointermove",
+      "mousedown",
+      "keydown",
+      "wheel",
+      "touchstart",
+    ];
+    for (const ev of events) {
+      window.addEventListener(ev, resetIdle, { passive: true });
+    }
+    return () => {
+      if (timer) clearTimeout(timer);
+      for (const ev of events) {
+        window.removeEventListener(ev, resetIdle);
+      }
+    };
+  }, [nowPlayingOpen, fullscreenLocked]);
+
+  // Always let Escape exit either manual or idle fullscreen.
+  useEffect(() => {
+    if (!nowPlayingFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        exitNowPlayingFullscreen();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [nowPlayingFullscreen, exitNowPlayingFullscreen]);
   const ytHostRef = useRef<HTMLDivElement>(null);
   const ytPlayerRef = useRef<any>(null);
   const ytReadyRef = useRef(false);
@@ -1907,6 +1978,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       autoRadio,
       autoMix,
       nowPlayingOpen,
+      nowPlayingFullscreen,
+      fullscreenLocked,
+      toggleFullscreenLocked,
+      exitNowPlayingFullscreen,
       nowPlayingTab,
     };
     try {
@@ -2996,6 +3071,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       dspPreset,
       setDspPreset,
       nowPlayingOpen,
+      nowPlayingFullscreen,
+      fullscreenLocked,
+      toggleFullscreenLocked,
+      exitNowPlayingFullscreen,
       nowPlayingTab,
       lyrics,
       loadingLyrics,
@@ -3099,6 +3178,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       dspPreset,
       setDspPreset,
       nowPlayingOpen,
+      nowPlayingFullscreen,
+      fullscreenLocked,
+      toggleFullscreenLocked,
+      exitNowPlayingFullscreen,
       nowPlayingTab,
       lyrics,
       loadingLyrics,
