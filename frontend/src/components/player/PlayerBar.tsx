@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   Disc3,
   Loader2,
+  Maximize2,
   Pause,
   Play,
   Repeat,
@@ -206,9 +207,11 @@ function useVisualizerPalette(
 function PlayerSeekBar({
   onSeek,
   translucent,
+  fullscreen = false,
 }: {
   onSeek: (sec: number) => void;
   translucent: boolean;
+  fullscreen?: boolean;
 }) {
   const { progress, duration } = usePlayerProgress();
   const { audioElement, isPlaying, currentTrack, visualizerVideoElement } = usePlayer();
@@ -223,6 +226,7 @@ function PlayerSeekBar({
   const fillRef = useRef<HTMLDivElement>(null);
   const bandsRef = useRef(createAudioBandsScratch());
   const spectrumBarsRef = useRef(new Float32Array(28));
+  const fullscreenRef = useRef(fullscreen);
   const rafRef = useRef<number>(0);
   const smoothRef = useRef({ vocal: 0, energy: 0 });
   const pctRef = useRef(pct);
@@ -235,6 +239,7 @@ function PlayerSeekBar({
   isPlayingRef.current = isPlaying;
   audioElementRef.current = audioElement;
   paletteRef.current = palette;
+  fullscreenRef.current = fullscreen;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -282,6 +287,8 @@ function PlayerSeekBar({
       // Sample audio bands for color energy and per-bar spectrum heights.
       let vocal = 0;
       let energy = 0;
+      let bass = 0;
+      let beat = 0;
       const specBars = spectrumBarsRef.current;
       if (playing && !reduceMotion) {
         if (audio) ensureAudioAnalyser(audio);
@@ -289,6 +296,8 @@ function PlayerSeekBar({
         const rawVocal = bands.high * 0.75 + bands.mid * 0.25;
         vocal = bands.live ? rawVocal : rawVocal * 0.35;
         energy = bands.live ? bands.energy : bands.energy * 0.35;
+        bass = bands.live ? bands.bass : bands.bass * 0.35;
+        beat = bands.live ? bands.beat : bands.beat * 0.35;
         sampleSpectrumBars(audio, playing, now, specBars);
       } else {
         sampleSpectrumBars(audio, false, now, specBars);
@@ -324,22 +333,27 @@ function PlayerSeekBar({
       const accentSoft = mixWithWhite(accent, 0.35);
       const accentGlow = mixWithWhite(accent, 0.62);
 
-      // Draw mini spectrum bars along the played portion of the seekbar (from start to playhead).
+      // Draw spectrum bars directly from sampleSpectrumBars (already smoothed in audioAnalyser)
+      // with zero extra lag so hits stay locked to the audio at both 26px and 98px heights.
       if (progressX > 4 * dpr && (playing || sv > 0.01)) {
+        const isFs = fullscreenRef.current;
         const barW = 3 * dpr;
         const gap = 2 * dpr;
         const step = barW + gap;
         const baseY = h - 1 * dpr;
-        const maxBarH = Math.max(8 * dpr, h - 3 * dpr);
+        const maxBarH = Math.max(8 * dpr, h - 1 * dpr);
+        const minBarH = 2 * dpr;
+        const radius = (isFs ? 2 : 1.5) * dpr;
         const barCount = Math.floor(progressX / step);
         const nBins = specBars.length;
         const period = Math.max(1, (nBins - 1) * 2);
+        const fsPunch = isFs ? beat * 0.22 + bass * 0.1 : 0;
 
         if (barCount > 0) {
           const grad = ctx.createLinearGradient(0, 0, progressX, 0);
-          grad.addColorStop(0, toRgba(accent, 0.38));
-          grad.addColorStop(0.35, toRgba(accentSoft, 0.56 + sv * 0.16));
-          grad.addColorStop(0.75, toRgba(accentSoft, 0.74 + sv * 0.18));
+          grad.addColorStop(0, toRgba(accent, 0.4));
+          grad.addColorStop(0.35, toRgba(accentSoft, 0.58 + sv * 0.18));
+          grad.addColorStop(0.75, toRgba(accentSoft, 0.76 + sv * 0.18));
           grad.addColorStop(1, toRgba(accentGlow, 0.95));
 
           ctx.save();
@@ -349,10 +363,13 @@ function PlayerSeekBar({
             const pos = i % period;
             const binIdx = pos < nBins ? pos : period - pos;
             const level = specBars[binIdx] || 0;
-            const barH = Math.max(2 * dpr, level * maxBarH);
+            const ratio = isFs
+              ? Math.min(1, level * 1.15 + fsPunch * (0.35 + level * 0.65))
+              : level;
+            const barH = Math.max(minBarH, ratio * maxBarH);
             const y = baseY - barH;
             ctx.beginPath();
-            ctx.roundRect(x, y, barW, barH, [1.5 * dpr, 1.5 * dpr, 0, 0]);
+            ctx.roundRect(x, y, barW, barH, [radius, radius, 0, 0]);
             ctx.fill();
           }
           ctx.restore();
@@ -375,35 +392,46 @@ function PlayerSeekBar({
   }, []);
 
   return (
-    <div className="group absolute -top-[3px] inset-x-0 h-[6px] cursor-pointer flex items-center">
-      {/* Mini spectrum bars canvas (sits above the played portion of the seek line) */}
+    <div
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-[52]"
+      onClick={(e) => e.stopPropagation()}
+    >
+      {/* Mini spectrum bars canvas: top edge stays pinned at 98px from bottom; base expands down to 0 as PlayerBar slides out */}
       <canvas
         ref={canvasRef}
         aria-hidden="true"
-        className="pointer-events-none absolute left-0 right-0 -top-[24px] h-[26px] w-full"
+        className={`pointer-events-none fixed inset-x-0 w-full transition-[bottom,height] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+          fullscreen ? "bottom-0 h-[98px]" : "bottom-[72px] h-[26px]"
+        }`}
       />
 
       <div
-        className={`w-full h-[2px] group-hover:h-[4px] transition-all relative overflow-visible ${
-          translucent ? "bg-white/25" : "bg-white/15"
+        className={`pointer-events-auto group fixed inset-x-0 h-[6px] cursor-pointer flex items-center transition-[bottom] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+          fullscreen ? "bottom-0" : "bottom-[69px]"
         }`}
       >
         <div
-          ref={fillRef}
-          style={{ width: `${pct}%`, backgroundColor: `rgb(${accent.r}, ${accent.g}, ${accent.b})` }}
-          className="h-full relative"
+          className={`w-full h-[2px] group-hover:h-[4px] transition-all relative overflow-visible ${
+            translucent ? "bg-white/25" : "bg-white/15"
+          }`}
+        >
+          <div
+            ref={fillRef}
+            style={{ width: `${pct}%`, backgroundColor: `rgb(${accent.r}, ${accent.g}, ${accent.b})` }}
+            className="h-full relative"
+          />
+        </div>
+        <input
+          type="range"
+          min={0}
+          max={duration || 100}
+          step={0.5}
+          value={progress}
+          onChange={(e) => onSeek(Number(e.target.value))}
+          aria-label="Seek track position"
+          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
         />
       </div>
-      <input
-        type="range"
-        min={0}
-        max={duration || 100}
-        step={0.5}
-        value={progress}
-        onChange={(e) => onSeek(Number(e.target.value))}
-        aria-label="Seek track position"
-        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-      />
     </div>
   );
 }
@@ -436,6 +464,9 @@ export default function PlayerBar() {
     autoMix,
     mixStatus,
     nowPlayingOpen,
+    nowPlayingFullscreen,
+    fullscreenLocked,
+    toggleFullscreenLocked,
     likedIds,
     dislikedIds,
     playbackError,
@@ -479,28 +510,33 @@ export default function PlayerBar() {
   const subtleText = fullVisualizer ? "text-white/75" : "text-[#AAAAAA]";
 
   return (
-    <div
-      data-player-bar
-      className={`fixed bottom-0 inset-x-0 z-50 h-[72px] select-none transition-colors duration-200 cursor-pointer ${
-        fullVisualizer
-          ? "bg-[#030303]/[0.42] backdrop-blur-md border-t border-white/15 shadow-[0_-4px_24px_rgba(0,0,0,0.28)]"
-          : "bg-[#212121] border-t border-white/10"
-      }`}
-      onClick={() => setNowPlayingOpen(!nowPlayingOpen)}
-      role="button"
-      tabIndex={0}
-      aria-label={nowPlayingOpen ? "Close Now Playing" : "Open Now Playing"}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          setNowPlayingOpen(!nowPlayingOpen);
-        }
-      }}
-    >
-      {/* Top-edge full-width seek bar */}
-      <div onClick={(e) => e.stopPropagation()}>
-        <PlayerSeekBar onSeek={seek} translucent={fullVisualizer} />
-      </div>
+    <>
+      {/* Detached full-width seek bar & spectrum visualizer so bars expand downward as the bar slides out */}
+      <PlayerSeekBar
+        onSeek={seek}
+        translucent={fullVisualizer}
+        fullscreen={nowPlayingFullscreen}
+      />
+      <div
+        data-player-bar
+        className={`fixed bottom-0 inset-x-0 z-50 h-[72px] select-none transition-[transform,colors] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] cursor-pointer ${
+          nowPlayingFullscreen ? "translate-y-full pointer-events-none" : "translate-y-0"
+        } ${
+          fullVisualizer
+            ? "bg-[#030303]/[0.42] backdrop-blur-md border-t border-white/15 shadow-[0_-4px_24px_rgba(0,0,0,0.28)]"
+            : "bg-[#212121] border-t border-white/10"
+        }`}
+        onClick={() => setNowPlayingOpen(!nowPlayingOpen)}
+        role="button"
+        tabIndex={0}
+        aria-label={nowPlayingOpen ? "Close Now Playing" : "Open Now Playing"}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            setNowPlayingOpen(!nowPlayingOpen);
+          }
+        }}
+      >
 
       <div className="h-full px-3 sm:px-5 flex items-center justify-between gap-4">
         {/* Left: Transport controls & time */}
@@ -700,8 +736,20 @@ export default function PlayerBar() {
               {autoMix && mixStatus.label ? mixStatus.label : "Mix"}
             </span>
           </button>
+          <button
+            onClick={(e) => { e.stopPropagation(); toggleFullscreenLocked(); }}
+            aria-label={fullscreenLocked ? "Exit fullscreen" : "Enter fullscreen"}
+            aria-pressed={fullscreenLocked}
+            title="Fullscreen"
+            className={`hidden sm:inline-flex p-2 rounded-full hover:bg-white/15 transition-colors ${
+              fullscreenLocked ? "text-white" : `${subtleText} hover:text-white`
+            }`}
+          >
+            <Maximize2 className="h-4 w-4" />
+          </button>
         </div>
       </div>
     </div>
+    </>
   );
 }

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { BookmarkPlus, Disc3, ListMusic, ListPlus, Loader2, Music2, Play, Radio, Trash2, X } from "lucide-react";
+import { BookmarkPlus, Disc3, ListMusic, ListPlus, Loader2, Minimize2, Music2, Play, Radio, Trash2, X } from "lucide-react";
 import { getArtworkSrc, PlayerShelfItem } from "@/lib/api";
 import type { DspPreset } from "@/lib/audioAnalyser";
 import { useRoomMood } from "@/lib/roomMood";
@@ -58,6 +58,9 @@ export default function NowPlayingSheet() {
     shuffle,
     repeatMode,
     nowPlayingOpen,
+    nowPlayingFullscreen,
+    fullscreenLocked,
+    exitNowPlayingFullscreen,
     lyrics,
     loadingLyrics,
     animatedArtwork,
@@ -395,13 +398,17 @@ export default function NowPlayingSheet() {
     setVisualizerVideoElement(backdropVideoElement);
   }, [backdropVideoElement, setVisualizerVideoElement]);
 
-  // Give the two covers the full stage while they are held side by side.
-  const mixChromeHidden = mixPhase ? "opacity-0 pointer-events-none" : "opacity-100";
+  // Give the two covers the full stage while they are held side by side, and fade chrome out in fullscreen.
+  const mixChromeHidden = mixPhase || nowPlayingFullscreen ? "opacity-0 pointer-events-none" : "opacity-100";
 
   return (
     <div
       aria-hidden={!sheetOpen}
-      className={`fixed inset-0 z-[45] bg-transparent pt-16 pb-[72px] transition-transform duration-200 ease-out overflow-hidden ${
+      className={`fixed inset-0 z-[45] bg-transparent transition-[transform,padding] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] overflow-hidden ${
+        nowPlayingFullscreen ? "pt-6 sm:pt-8 pb-[108px] sm:pb-[114px]" : "pt-16 pb-[72px]"
+      } ${
+        !fullscreenLocked && nowPlayingFullscreen ? "cursor-none" : ""
+      } ${
         sheetOpen
           ? "translate-y-0 pointer-events-auto"
           : "translate-y-full pointer-events-none"
@@ -426,13 +433,21 @@ export default function NowPlayingSheet() {
       )}
 
       <div
-        className="relative mx-auto h-full w-full max-w-none px-4 sm:px-8 py-3 flex flex-col items-center justify-between gap-2 overflow-hidden"
+        className={`relative mx-auto h-full w-full max-w-none flex flex-col items-center justify-between overflow-hidden transition-[padding,gap] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+          nowPlayingFullscreen ? "px-8 sm:px-14 py-2 gap-1" : "px-4 sm:px-8 py-3 gap-2"
+        }`}
       >
         {/* Centered Media Stage: Song Artwork / Canvas / Direct Custom Video */}
-        <div className="flex flex-col items-center justify-center w-full flex-1 min-h-0 gap-3">
+        <div
+          className={`flex flex-col items-center justify-center w-full flex-1 min-h-0 transition-[gap] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+            nowPlayingFullscreen ? "gap-0" : "gap-3"
+          }`}
+        >
           {/* Top Bar: Visual Media Mode Switcher + 3-way Lyrics Toggle */}
           <div
-            className={`flex items-center justify-center flex-wrap gap-2 transition-opacity duration-300 ${mixChromeHidden}`}
+            className={`flex items-center justify-center flex-wrap gap-2 transition-[opacity,max-height,margin] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] overflow-hidden ${
+              nowPlayingFullscreen ? "max-h-0 opacity-0 pointer-events-none m-0" : `max-h-24 ${mixChromeHidden}`
+            }`}
           >
           {!showEmbedFallback && visualOptions.length > 1 && (
             <div
@@ -722,7 +737,11 @@ export default function NowPlayingSheet() {
           {/* Track Meta + Radio shortcut */}
           {currentTrack && (
             <div
-              className={`transition-opacity duration-300 ${mixChromeHidden} ${
+              className={`transition-[opacity,max-height,padding] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] overflow-hidden ${
+                nowPlayingFullscreen
+                  ? "max-h-0 opacity-0 pointer-events-none py-0"
+                  : `max-h-56 ${mixChromeHidden}`
+              } ${
                 showCustomVideo
                   ? "w-full max-w-6xl shrink-0 px-2 pb-12 sm:pb-2 sm:pr-44 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5"
                   : "w-full max-w-2xl shrink-0 px-2 flex flex-col items-center text-center gap-2"
@@ -811,16 +830,20 @@ export default function NowPlayingSheet() {
           )}
         </div>
 
-        {/* Bottom Lyrics Strip (preserve height in poster mode so artwork size never shifts) */}
+        {/* Bottom Lyrics Strip (collapse poster spacer in fullscreen so artwork/video take the full viewport) */}
         {currentTrack &&
           (lyricsViewStyle === "poster" ? (
             <div
-              className={`w-full max-w-3xl shrink-0 pb-2 px-2 sm:px-16 min-h-[88px] transition-opacity duration-300 ${mixChromeHidden}`}
+              className={`w-full max-w-3xl shrink-0 px-2 sm:px-16 transition-[min-height,padding] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+                nowPlayingFullscreen ? "min-h-0 pb-0" : "min-h-[88px] pb-2"
+              }`}
               aria-hidden="true"
             />
           ) : (
             <div
-              className={`w-full max-w-3xl shrink-0 pb-2 px-2 sm:px-16 transition-opacity duration-300 ${mixChromeHidden}`}
+              className={`w-full max-w-3xl shrink-0 pb-2 px-2 sm:px-16 transition-opacity duration-300 ${
+                mixPhase ? "opacity-0 pointer-events-none" : "opacity-100"
+              }`}
             >
               <BetterLyricsView
                 key={currentTrack.video_id}
@@ -1258,6 +1281,18 @@ export default function NowPlayingSheet() {
           </div>
         </div>
       </div>
+
+      {sheetOpen && fullscreenLocked && (
+        <button
+          type="button"
+          onClick={exitNowPlayingFullscreen}
+          aria-label="Exit fullscreen"
+          title="Exit fullscreen (Esc)"
+          className="fixed bottom-5 right-5 z-[60] inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/45 text-white/70 hover:bg-white/15 hover:text-white transition-colors"
+        >
+          <Minimize2 className="h-4 w-4" />
+        </button>
+      )}
 
       {currentTrack && (
         <MixtapeJCardModal

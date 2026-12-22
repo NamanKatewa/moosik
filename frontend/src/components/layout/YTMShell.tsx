@@ -54,6 +54,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
     getRoomCanvas,
     resolvingQuery,
     nowPlayingOpen,
+    nowPlayingFullscreen,
     setNowPlayingOpen,
     libraryPlaylists,
     isYtmAuthed,
@@ -274,7 +275,9 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
       )}
       {/* Fixed YTM Top Bar */}
       <header
-        className={`fixed top-0 inset-x-0 z-50 h-16 backdrop-blur-md border-b pl-3 pr-3 sm:pl-4 sm:pr-4 flex items-center justify-between gap-3 transition-colors duration-200 app-drag-region ${
+        className={`fixed top-0 inset-x-0 z-50 h-16 backdrop-blur-md border-b pl-3 pr-3 sm:pl-4 sm:pr-4 flex items-center justify-between gap-3 transition-[transform,colors] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] app-drag-region ${
+          nowPlayingFullscreen ? "-translate-y-full pointer-events-none" : "translate-y-0"
+        } ${
           hasVisualizerBackdrop
             ? "bg-[#030303]/40 border-white/[0.12] shadow-[0_4px_24px_rgba(0,0,0,0.28)]"
             : "bg-[#030303]/95 border-white/[0.08]"
