@@ -729,9 +729,9 @@ export default function ListeningWeather() {
     <div className="space-y-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div className="space-y-1">
-          <h2 className="text-xl font-bold text-white tracking-tight">Listening Weather</h2>
+          <h2 className="text-xl font-bold text-white tracking-tight">Weather</h2>
           <p className="text-sm text-[#AAAAAA] max-w-2xl">
-            Pick a day or month to see the mood of your listening, then play or save the tracks that defined it.
+            Pick a day or month to see what your listening felt like, then play or save the songs from it.
           </p>
         </div>
 
@@ -858,7 +858,7 @@ export default function ListeningWeather() {
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2">
                 <div className="rounded-xl border border-white/10 bg-black/55 p-4 space-y-2.5">
                   <p className="text-[11px] font-medium uppercase tracking-wider text-white/60">
-                    Tracks Driving This Forecast
+                    Top songs from this period
                   </p>
                   <div className="space-y-1">
                     {data.featured_tracks.map((t) => (
@@ -892,7 +892,7 @@ export default function ListeningWeather() {
 
                 <div className="rounded-xl border border-white/10 bg-black/55 p-4 space-y-2.5">
                   <p className="text-[11px] font-medium uppercase tracking-wider text-white/60">
-                    Anchor Artists in the Air
+                    Top artists from this period
                   </p>
                   <div className="space-y-1.5">
                     {data.featured_artists.map((a) => (

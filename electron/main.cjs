@@ -378,6 +378,7 @@ function makeWindow() {
   mainWindow.on("unmaximize", () => mainWindow?.webContents.send("moosik:window-maximized", false));
   mainWindow.setMenuBarVisibility(false);
   mainWindow.once("ready-to-show", () => {
+    mainWindow.maximize();
     mainWindow.show();
     // Pre-warm the hidden PiP window after startup settles so the first open is instant.
     if (miniPrewarmTimer) clearTimeout(miniPrewarmTimer);

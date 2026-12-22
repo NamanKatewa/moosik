@@ -171,6 +171,67 @@ def _resolve_album_cover_for_track(
         pass
     return existing_art if existing_art and not _is_video_thumbnail_url(existing_art) else None
 
+
+def _backfill_missing_covers(
+    db: Session,
+    meta_map: Dict[str, TrackMetadata],
+    pairs: List[Tuple[str, str]],
+    max_lookups: int = 16,
+) -> Dict[str, str]:
+    """Concurrently fetch missing square album covers and cache them in TrackMetadata."""
+    missing: List[Tuple[str, str, str]] = []
+    seen: set = set()
+    for artist, track in pairs:
+        if not artist or not track:
+            continue
+        key = make_track_meta_key(artist, track)
+        if key in seen:
+            continue
+        seen.add(key)
+        meta = meta_map.get(key)
+        existing = meta.artwork_url if meta else None
+        if existing and not _is_video_thumbnail_url(existing):
+            continue
+        missing.append((key, artist, track))
+        if len(missing) >= max_lookups:
+            break
+
+    if not missing:
+        return {}
+
+    fetched: Dict[str, str] = {}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futures = [
+            (key, artist, track, pool.submit(_resolve_album_cover_for_track, track, artist, None))
+            for key, artist, track in missing
+        ]
+        for key, artist, track, fut in futures:
+            try:
+                art = fut.result(timeout=6.0)
+            except Exception:
+                art = None
+            if art:
+                fetched[key] = art
+                meta = meta_map.get(key)
+                if meta:
+                    meta.artwork_url = art
+                else:
+                    new_meta = TrackMetadata(
+                        track_key=key,
+                        artist_clean=artist,
+                        track_clean=track,
+                        artwork_url=art,
+                        fetched_at=datetime.datetime.utcnow(),
+                    )
+                    db.add(new_meta)
+                    meta_map[key] = new_meta
+    if fetched:
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+    return fetched
+
 GENRE_HUE_MAP: List[Tuple[str, int]] = [
     ("hip hop", 265),
     ("rap", 272),
@@ -585,8 +646,8 @@ def get_listening_weather(
             "scope": scope,
             "target": target,
             "condition": "clear",
-            "title": "Quiet Sky",
-            "summary": "Import your history or listen to a few tracks to generate your first listening forecast.",
+            "title": "Nothing here yet",
+            "summary": "Play some music or import your history to see this.",
             "metrics": {"repeat_pct": 0, "late_night_pct": 0, "variety_pct": 0, "hours": 0, "plays": 0},
             "palette": {"sky_top": "#0D1321", "sky_bottom": "#1D2D44", "glow": "#748CAB", "particle": "stars"},
             "featured_tracks": [],
@@ -619,8 +680,8 @@ def get_listening_weather(
             "scope": scope,
             "target": chosen,
             "condition": "clear",
-            "title": "No Signals Logged",
-            "summary": f"No streams recorded for {chosen}. Try another date or month.",
+            "title": "Nothing played",
+            "summary": f"No listening found for {chosen}. Try another date or month.",
             "metrics": {"repeat_pct": 0, "late_night_pct": 0, "variety_pct": 0, "hours": 0, "plays": 0},
             "palette": {"sky_top": "#0D1321", "sky_bottom": "#1D2D44", "glow": "#748CAB", "particle": "stars"},
             "featured_tracks": [],
@@ -672,46 +733,42 @@ def get_listening_weather(
     artist_ratio = unique_artists / max(1, total_plays)
     if repeat_pct >= 50 and total_plays >= 10:
         condition = "storm"
-        title = "High-Voltage Loop"
+        title = "On repeat"
         summary = (
-            f"Heavy fixation weather in {chosen}: {repeat_pct}% repeat density across {hours}h of {top_genre}, "
+            f"You played the same songs a lot in {chosen}: {repeat_pct}% of your {hours} hours of {top_genre} were repeats, "
             f"led by {top_track_item[0][0]} ({top_track_item[1]} plays)."
             if top_track_item
-            else f"Heavy fixation across {hours}h of {top_genre}."
+            else f"You played the same {top_genre} songs a lot across {hours} hours."
         )
         palette = {"sky_top": "#1E1038", "sky_bottom": "#4C1D95", "glow": "#FB7185", "particle": "lightning"}
     elif late_night_pct >= 45:
         condition = "haze"
-        title = "Late-Night Haze"
+        title = "Late-night mood"
         summary = (
-            f"{late_night_pct}% of your {hours}h landed after 10 PM, drifting through {top_genre} "
-            f"with {top_artist_item[0]} anchoring the air."
-            if top_artist_item
-            else f"{late_night_pct}% of plays landed late at night."
+            f"{late_night_pct}% of your {hours} hours was after 10 PM, mostly {top_genre}"
+            f"{f", with {top_artist_item[0]} on repeat." if top_artist_item else "."}"
         )
         palette = {"sky_top": "#0B132B", "sky_bottom": "#1C2541", "glow": "#A5B4FC", "particle": "stars"}
     elif (artist_ratio >= 0.45 and total_plays >= 8) or skip_pct >= 32:
         condition = "prism"
-        title = "Restless Prism"
+        title = "All over the place"
         summary = (
-            f"Scattered gusts across {unique_artists} distinct artists in {total_plays} plays of {top_genre} "
-            f"({variety_pct}% variety, {skip_pct}% quick skips)."
+            f"You bounced around a lot: {unique_artists} different artists in {total_plays} plays, mostly {top_genre}."
         )
         palette = {"sky_top": "#0A2239", "sky_bottom": "#1D4E89", "glow": "#38BDF8", "particle": "rain"}
     elif repeat_pct <= 28 and total_plays >= 6:
         condition = "golden"
-        title = "Golden Hour Drift"
+        title = "Easy mix"
         summary = (
-            f"Warm, unhurried flow across {hours}h and {unique_tracks} unique songs, "
-            f"centered around {top_genre}."
+            f"A relaxed mix: {hours} hours and {unique_tracks} different songs, mostly {top_genre}."
         )
         palette = {"sky_top": "#2B1608", "sky_bottom": "#7C2D12", "glow": "#FBBF24", "particle": "sunbeams"}
     elif genre_profile:
         condition = genre_profile["condition"]
         title = genre_profile["title"]
         summary = (
-            f"Steady {top_genre} rotation with {total_plays} plays over {hours}h, "
-            f"led by {top_artist_item[0] if top_artist_item else 'your library'}."
+            f"A steady {top_genre} stretch: {total_plays} plays over {hours} hours"
+            f"{f", led by {top_artist_item[0]}." if top_artist_item else "."}"
         )
         palette = {
             "sky_top": genre_profile["sky_top"],
@@ -721,10 +778,10 @@ def get_listening_weather(
         }
     else:
         condition = "clear"
-        title = "Clear & Steady"
+        title = "Steady listening"
         summary = (
-            f"Balanced horizon with {total_plays} plays over {hours}h, "
-            f"{top_artist_item[0] if top_artist_item else 'your rotation'} leading {top_genre}."
+            f"A steady mix: {total_plays} plays over {hours} hours, mostly {top_genre}"
+            f"{f" with {top_artist_item[0]} showing up most." if top_artist_item else "."}"
         )
         palette = {"sky_top": "#06281E", "sky_bottom": "#115E59", "glow": "#34D399", "particle": "breeze"}
 
@@ -1317,13 +1374,27 @@ def get_history_playground(
 
     # --- B. Obsession Spikes vs Lifers + Gateway Tracks ---
     top_35 = [a for a, _ in artist_totals.most_common(35)]
+    # Determine whether the archive spans enough months for monthly buckets, or use daily buckets
+    archive_month_count = (
+        db.execute(
+            text(
+                "SELECT COUNT(DISTINCT strftime('%Y-%m', datetime(played_at, :tz))) "
+                "FROM streams WHERE is_qualified_play = 1"
+            ),
+            {"tz": tz_mod},
+        ).scalar()
+        or 0
+    )
+    use_daily_buckets = archive_month_count < 5
+    bucket_fmt = "%Y-%m-%d" if use_daily_buckets else "%Y-%m"
+
     obs_rows = (
         db.execute(
             text(
-                "SELECT artist_clean, strftime('%Y-%m', datetime(played_at, :tz)) as ym, COUNT(*) as cnt "
+                f"SELECT artist_clean, strftime('{bucket_fmt}', datetime(played_at, :tz)) as bucket, COUNT(*) as cnt "
                 "FROM streams WHERE is_qualified_play = 1 AND artist_clean IN ("
                 + ",".join([f":a{i}" for i in range(len(top_35))])
-                + ") GROUP BY artist_clean, ym ORDER BY ym ASC"
+                + ") GROUP BY artist_clean, bucket ORDER BY bucket ASC"
             ),
             {"tz": tz_mod, **{f"a{i}": a for i, a in enumerate(top_35)}},
         ).fetchall()
@@ -1331,9 +1402,9 @@ def get_history_playground(
         else []
     )
     by_artist_month: Dict[str, List[Tuple[str, int]]] = defaultdict(list)
-    for a, ym, cnt in obs_rows:
-        if ym:
-            by_artist_month[a].append((ym, cnt))
+    for a, bucket, cnt in obs_rows:
+        if bucket:
+            by_artist_month[a].append((bucket, cnt))
 
     # First stream ever ("Gateway Track") per top artist
     gateway_rows = (
@@ -1369,7 +1440,10 @@ def get_history_playground(
         peak_ym, peak_cnt = max(series, key=lambda x: x[1])
         avg_cnt = sum(counts) / len(counts)
         burstiness = round(peak_cnt / max(1.0, avg_cnt), 2)
-        archetype = "Fever Spike" if burstiness >= 2.6 or len(counts) <= 4 else "Lifer"
+        if use_daily_buckets:
+            archetype = "Fever Spike" if burstiness >= 2.0 or len(counts) <= 2 else "Lifer"
+        else:
+            archetype = "Fever Spike" if burstiness >= 2.6 or len(counts) <= 4 else "Lifer"
         obsessions.append({
             "artist": a,
             "total_plays": artist_totals[a],
@@ -1407,10 +1481,12 @@ def get_history_playground(
     never_skip.sort(key=lambda x: (-x[0], -x[1]))
     false_starts.sort(key=lambda x: (-x[0], -x[1]))
 
+    # Resolve missing covers for loyalty tracks + obsession gateway tracks
     def _pack_loyalty(items, is_skip: bool):
         res = []
         for metric, part, tot, t, a in items[:8]:
             meta = meta_map.get(make_track_meta_key(a, t))
+            art = meta.artwork_url if meta and not _is_video_thumbnail_url(meta.artwork_url) else None
             res.append({
                 "track": t,
                 "artist": a,
@@ -1418,10 +1494,29 @@ def get_history_playground(
                 "qualified_plays": tot - part if is_skip else part,
                 "skip_count": part if is_skip else tot - part,
                 "rate_pct": round(metric * 100),
-                "artwork_url": meta.artwork_url if meta else None,
+                "artwork_url": art,
                 "video_id": meta.ytm_video_id if meta else None,
             })
         return res
+
+    cover_pairs: List[Tuple[str, str]] = []
+    for _, _, _, t, a in never_skip[:8]:
+        cover_pairs.append((a, t))
+    for _, _, _, t, a in false_starts[:8]:
+        cover_pairs.append((a, t))
+    for obs in obsessions[:12]:
+        gw = obs.get("gateway")
+        if gw and gw.get("track"):
+            cover_pairs.append((obs["artist"], gw["track"]))
+    fetched_pg_covers = _backfill_missing_covers(db, meta_map, cover_pairs, max_lookups=16)
+    for obs in obsessions:
+        gw = obs.get("gateway")
+        if gw and gw.get("track"):
+            key = make_track_meta_key(obs["artist"], gw["track"])
+            meta = meta_map.get(key)
+            art = fetched_pg_covers.get(key) or (meta.artwork_url if meta else None)
+            if art and not _is_video_thumbnail_url(art):
+                gw["artwork_url"] = art
 
     # --- D. Genre-Colored Sonics Calendar ---
     year_rows = db.execute(
@@ -1482,16 +1577,22 @@ def get_history_playground(
         ),
         {"min_cnt": min_gem_cnt, "cutoff": cutoff_str},
     ).fetchall()
+    gem_cover_pairs = [(a, t) for t, a, *_ in gem_rows[:12]]
+    fetched_gem_covers = _backfill_missing_covers(db, meta_map, gem_cover_pairs, max_lookups=10)
     forgotten_gems = []
     for t, a, cnt, last_at, vid in gem_rows:
-        meta = meta_map.get(make_track_meta_key(a, t))
+        key = make_track_meta_key(a, t)
+        meta = meta_map.get(key)
+        art = fetched_gem_covers.get(key) or (meta.artwork_url if meta else None)
+        if _is_video_thumbnail_url(art):
+            art = None
         forgotten_gems.append({
             "track": t,
             "artist": a,
             "plays": cnt,
             "last_played_at": str(last_at)[:10],
             "video_id": vid or (meta.ytm_video_id if meta else None),
-            "artwork_url": meta.artwork_url if meta else None,
+            "artwork_url": art,
         })
 
     # --- F. Taste Blind-Spot Map ---
@@ -1601,12 +1702,19 @@ def get_relive_day(
         {"tz": tz_mod, "d": chosen_date},
     ).fetchall()
 
+    day_pairs = [(a, t) for t, a, *_ in rows[:30]]
+    fetched_day_covers = _backfill_missing_covers(db, meta_map, day_pairs, max_lookups=14)
+
     streams = []
     total_ms = 0
     sp = 0
     yt = 0
     for t, a, alb, plat, dur_ms, qual, local_dt, vid in rows:
-        meta = meta_map.get(make_track_meta_key(a, t))
+        key = make_track_meta_key(a, t)
+        meta = meta_map.get(key)
+        art = fetched_day_covers.get(key) or (meta.artwork_url if meta else None)
+        if _is_video_thumbnail_url(art):
+            art = None
         total_ms += dur_ms or 0
         if plat == "spotify":
             sp += 1
@@ -1622,7 +1730,7 @@ def get_relive_day(
             "local_time": str(local_dt)[11:16] if local_dt else "",
             "local_dt": str(local_dt),
             "video_id": vid or (meta.ytm_video_id if meta else None),
-            "artwork_url": meta.artwork_url if meta else None,
+            "artwork_url": art,
         })
 
     return {
@@ -1705,6 +1813,16 @@ def build_era_clash(
     distinct_a = [x for x in raw_a if (_clean_for_match(x["title"]), _clean_for_match(x["artist"])) not in keys_b] or raw_a
     distinct_b = [x for x in raw_b if (_clean_for_match(x["title"]), _clean_for_match(x["artist"])) not in keys_a] or raw_b
 
+    # Best-effort cover backfill for compare-mix candidates.
+    meta_map = _get_track_meta_map(db)
+    cover_pairs = [(x.get("artist", ""), x.get("title", "")) for x in (distinct_a[:limit_per_side] + distinct_b[:limit_per_side])]
+    fetched = _backfill_missing_covers(db, meta_map, cover_pairs, max_lookups=10)
+    for x in (distinct_a + distinct_b):
+        key = make_track_meta_key(x.get("artist", ""), x.get("title", ""))
+        art = fetched.get(key) or (meta_map.get(key).artwork_url if meta_map.get(key) else None)
+        if art and not _is_video_thumbnail_url(art):
+            x["artwork_url"] = art
+
     resolved_a = _resolve_items_parallel(distinct_a, max_items=limit_per_side)
     resolved_b = _resolve_items_parallel(distinct_b, max_items=limit_per_side)
 
@@ -1768,7 +1886,7 @@ def get_vault_trivia(db: Session, count: int = 6) -> Dict[str, Any]:
             rounds.append({
                 "id": f"clip-{m.id}",
                 "kind": "intro_clip",
-                "prompt": "Name this track from a 1.8-second snippet from your archive.",
+                "prompt": "Name this song from a short clip.",
                 "preview_url": m.preview_url,
                 "artwork_url": m.artwork_url,
                 "options": opts,
@@ -1790,7 +1908,7 @@ def get_vault_trivia(db: Session, count: int = 6) -> Dict[str, Any]:
         rounds.append({
             "id": f"duel-{i}",
             "kind": "hours_duel",
-            "prompt": "Which of these two tracks holds more listening hours in your vault?",
+            "prompt": "Which of these two songs have you listened to more?",
             "options": [f"{t1} - {a1}", f"{t2} - {a2}"],
             "answer": winner,
             "fact": f"{t1}: {h1}h ({p1} plays) vs. {t2}: {h2}h ({p2} plays)",
@@ -1816,10 +1934,10 @@ def get_vault_trivia(db: Session, count: int = 6) -> Dict[str, Any]:
         rounds.append({
             "id": f"year-{chosen_a}",
             "kind": "first_year",
-            "prompt": f"What year did you first log a play for {chosen_a}?",
+            "prompt": f"What year did you first play {chosen_a}?",
             "options": [str(y) for y in opts_yr],
             "answer": str(actual_yr),
-            "fact": f"First played on {first_dt.strftime('%b %d, %Y')} ({cnt} total plays since).",
+            "fact": f"First played on {first_dt.strftime('%b %d, %Y')} ({cnt} plays since).",
         })
 
     # Round type 4: Redacted lyric guess from SyncedLyricsCache
@@ -1855,10 +1973,10 @@ def get_vault_trivia(db: Session, count: int = 6) -> Dict[str, Any]:
                 rounds.append({
                     "id": f"lyric-{cl.video_id}",
                     "kind": "lyric_guess",
-                    "prompt": f'Which track from your history opens with: "{snippet}"',
+                    "prompt": f'Which song has these lyrics: "{snippet}"',
                     "options": opts,
                     "answer": ans,
-                    "fact": f"Pulled straight from your local synced lyrics cache ({cl.video_id}).",
+                    "fact": f"From {stream_match[0]} by {stream_match[1]}.",
                 })
                 break
         except Exception:
