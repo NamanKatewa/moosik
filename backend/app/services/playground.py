@@ -252,14 +252,14 @@ GENRE_HUE_MAP: List[Tuple[str, int]] = [
 ]
 
 BLIND_SPOT_SEEDS = [
-    {"bucket": "1970s Soul & Funk", "decade": 1970, "genre": "Soul", "seed_query": "1970s funk soul classics Marvin Gaye Curtis Mayfield"},
-    {"bucket": "1980s Synth & New Wave", "decade": 1980, "genre": "New Wave", "seed_query": "1980s synth pop new wave Depeche Mode Talking Heads"},
-    {"bucket": "1990s Shoegaze & Trip-Hop", "decade": 1990, "genre": "Shoegaze & Dream Pop", "seed_query": "90s shoegaze trip hop Portishead Slowdive"},
-    {"bucket": "Jazz & Fusion", "decade": None, "genre": "Jazz", "seed_query": "spiritual jazz modern fusion Yussef Dayes Miles Davis"},
-    {"bucket": "Ambient & Neo-Classical", "decade": None, "genre": "Ambient", "seed_query": "ambient neo classical Brian Eno Nils Frahm"},
-    {"bucket": "Bossa Nova & MPB", "decade": 1960, "genre": "Bossa Nova", "seed_query": "classic bossa nova Joao Gilberto Antonio Carlos Jobim"},
-    {"bucket": "UK Garage & 2-Step", "decade": None, "genre": "Electronic", "seed_query": "UK garage 2-step soulful electronic Burial Disclosure"},
-    {"bucket": "Desert Blues & Afrobeat", "decade": None, "genre": "Afrobeat", "seed_query": "Tuareg desert blues Tinariwen Tony Allen"},
+    {"bucket": "1970s Soul & Funk", "decade": 1970, "genre": "Soul", "seed_query": "Marvin Gaye What's Going On"},
+    {"bucket": "1980s Synth & New Wave", "decade": 1980, "genre": "New Wave", "seed_query": "Depeche Mode Enjoy the Silence"},
+    {"bucket": "1990s Trip-Hop & Shoegaze", "decade": 1990, "genre": "Shoegaze & Dream Pop", "seed_query": "Portishead Glory Box"},
+    {"bucket": "Jazz & Fusion", "decade": None, "genre": "Jazz", "seed_query": "Miles Davis So What"},
+    {"bucket": "Ambient & Neo-Classical", "decade": None, "genre": "Ambient", "seed_query": "Nils Frahm Says"},
+    {"bucket": "Bossa Nova & MPB", "decade": 1960, "genre": "Bossa Nova", "seed_query": "Stan Getz The Girl From Ipanema"},
+    {"bucket": "UK Garage & 2-Step", "decade": None, "genre": "UK Garage", "seed_query": "Burial Archangel"},
+    {"bucket": "Desert Blues & Afrobeat", "decade": None, "genre": "Afrobeat", "seed_query": "Tinariwen Cler Achel"},
 ]
 
 
@@ -1611,13 +1611,13 @@ def get_history_playground(
             blind_spots.append({
                 **spot,
                 "reason": (
-                    f"You have 0 enriched {spot['decade']}s tracks"
+                    f"Nothing from the {spot['decade']}s yet"
                     if spot["decade"] and not has_decade
-                    else f"Near-zero plays in {spot['genre']}"
+                    else f"Barely played {spot['genre']}"
                 ),
             })
     if not blind_spots:
-        blind_spots = [{**s, "reason": "Adjacent sonic territory"} for s in BLIND_SPOT_SEEDS[:4]]
+        blind_spots = [{**s, "reason": "Something outside your usual rotation"} for s in BLIND_SPOT_SEEDS[:4]]
 
     payload = {
         "empty": False,
@@ -2704,24 +2704,98 @@ def get_blind_flight(db: Session, count: int = 6) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 async def get_artist_credits_hole(db: Session, artist_name: str) -> Dict[str, Any]:
-    mb_data = await fetch_artist_relationships_from_mb(artist_name)
-    rels = mb_data.get("relations", [])
-    # Resolve playable sample tracks for the top 6 linked artists
-    sample_candidates = [{"title": r["name"], "artist": r["name"]} for r in rels[:6]]
+    target = (artist_name or "").strip()
+    target_low = target.lower()
+    if not target:
+        return {"artist": artist_name, "mbid": None, "country": None, "type": None, "disambiguation": None, "tags": [], "relations": []}
+
+    genre_map, _ = get_all_genre_maps(db)
+    tags: List[str] = list(genre_map.get(target_low, []))[:6]
+    rels: List[Dict[str, Any]] = []
+    seen_names: set = {target_low}
+
+    # 1. Local library collaborations (instant, real shared tracks)
+    collab_rows = (
+        db.query(Stream.artist_clean, Stream.track_clean, func.count(Stream.id).label("cnt"))
+        .filter(Stream.is_qualified_play == True, Stream.artist_clean.ilike(f"%{target}%"))
+        .group_by(Stream.artist_clean, Stream.track_clean)
+        .order_by(desc("cnt"))
+        .limit(40)
+        .all()
+    )
+    for raw_artist, track_title, _cnt in collab_rows:
+        parts = _split_individual_artists(raw_artist)
+        if not any(p.lower() == target_low for p in parts):
+            continue
+        for p in parts:
+            p_low = p.lower()
+            if p_low in seen_names:
+                continue
+            seen_names.add(p_low)
+            rels.append({
+                "name": p,
+                "relation": f"Collaborated on {track_title}" if track_title else "Collaborator",
+                "attributes": [],
+                "_seed_track": track_title,
+            })
+
+    # 2. YouTube Music related artists (fast & reliable when MusicBrainz is unavailable)
+    try:
+        ytm = _get_ytm(require_auth=False)
+        search_res = ytm.search(target, filter="artists", limit=1) or []
+        browse_id = search_res[0].get("browseId") if search_res else None
+        if browse_id:
+            detail = ytm.get_artist(browse_id) or {}
+            rel_items = (detail.get("related") or {}).get("results") or []
+            for item in rel_items[:10]:
+                r_name = (item.get("title") or "").strip()
+                if not r_name or r_name.lower() in seen_names:
+                    continue
+                seen_names.add(r_name.lower())
+                rels.append({
+                    "name": r_name,
+                    "relation": "Related artist",
+                    "attributes": [],
+                })
+    except Exception as e:
+        logger.debug(f"YTM related artists lookup failed for {target}: {e}")
+
+    # 3. Try MusicBrainz only if we still need more relations
+    mb_data: Dict[str, Any] = {}
+    if len(rels) < 4:
+        try:
+            mb_data = await fetch_artist_relationships_from_mb(target)
+            for r in mb_data.get("relations", []):
+                r_name = (r.get("name") or "").strip()
+                if not r_name or r_name.lower() in seen_names:
+                    continue
+                seen_names.add(r_name.lower())
+                rels.append(r)
+            if not tags:
+                tags = mb_data.get("tags", [])
+        except Exception:
+            pass
+
+    rels = rels[:14]
+    sample_candidates = [
+        {"title": r.get("_seed_track") or r["name"], "artist": r["name"]}
+        for r in rels[:6]
+    ]
     resolved = _resolve_items_parallel(sample_candidates, max_items=6) if sample_candidates else []
     track_by_idx = {i: resolved[i].model_dump() for i in range(len(resolved))}
     enriched_rels = []
     for idx, r in enumerate(rels):
+        clean_r = {k: v for k, v in r.items() if k != "_seed_track"}
         enriched_rels.append({
-            **r,
+            **clean_r,
             "sample_track": track_by_idx.get(idx),
         })
     return {
-        "artist": artist_name,
+        "artist": target,
         "mbid": mb_data.get("mbid"),
         "country": mb_data.get("country"),
         "type": mb_data.get("type"),
         "disambiguation": mb_data.get("disambiguation"),
-        "tags": mb_data.get("tags", []),
+        "tags": tags,
         "relations": enriched_rels,
     }
