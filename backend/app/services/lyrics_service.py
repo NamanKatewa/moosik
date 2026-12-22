@@ -37,7 +37,7 @@ _LYRICS_HTTP_CLIENT: Optional[httpx.AsyncClient] = None
 
 # Synced against upstream github.com/better-lyrics/better-lyrics
 # (src/core/constants.ts & src/modules/lyrics/providers/*.ts)
-BLYRICS_UPSTREAM_TAG = "v3.1.0.1"
+BLYRICS_UPSTREAM_TAG = "v3.2.0.1"
 
 UNISON_ENDPOINT = "https://unison.betterlyrics.org/lyrics"
 BLYRICS_ENDPOINT = "https://lyrics-api.boidu.dev/getLyrics"
