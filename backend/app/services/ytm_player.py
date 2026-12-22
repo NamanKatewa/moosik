@@ -2390,25 +2390,53 @@ def get_browse_artist(channel_id: str) -> PlayerArtistDetail:
     artist_name = raw.get("name") or "Artist"
     fallback_artists = [{"name": artist_name, "id": channel_id}]
 
+    albums_section = raw.get("albums") or {}
+    singles_section = raw.get("singles") or {}
+
+    def _fetch_full_discog(section: dict) -> List[dict]:
+        bid = section.get("browseId")
+        params = section.get("params")
+        if bid and params:
+            try:
+                full = ytm.get_artist_albums(bid, params)
+                if full:
+                    return full
+            except Exception as e:
+                logger.debug(f"Full discography fetch failed for {channel_id}: {e}")
+        return section.get("results") or []
+
+    al_future = _YTM_EXECUTOR.submit(_fetch_full_discog, albums_section)
+    sg_future = _YTM_EXECUTOR.submit(_fetch_full_discog, singles_section)
+    raw_albums = al_future.result()
+    raw_singles = sg_future.result()
+
     albums: List[PlayerShelfItem] = []
-    for a in (raw.get("albums") or {}).get("results", []):
+    seen_albums: set = set()
+    for a in raw_albums:
         s = _normalize_shelf_item({
             **a,
             "resultType": "album",
             "artists": a.get("artists") or fallback_artists,
         })
         if s:
-            albums.append(s)
+            key = s.browse_id or s.title.lower()
+            if key not in seen_albums:
+                seen_albums.add(key)
+                albums.append(s)
 
     singles: List[PlayerShelfItem] = []
-    for a in (raw.get("singles") or {}).get("results", []):
+    seen_singles: set = set()
+    for a in raw_singles:
         s = _normalize_shelf_item({
             **a,
             "resultType": "album",
             "artists": a.get("artists") or fallback_artists,
         })
         if s:
-            singles.append(s)
+            key = s.browse_id or s.title.lower()
+            if key not in seen_singles:
+                seen_singles.add(key)
+                singles.append(s)
 
     related: List[PlayerShelfItem] = []
     for r in (raw.get("related") or {}).get("results", []):

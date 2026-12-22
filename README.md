@@ -31,14 +31,17 @@
 
 ## Features
 
-- **Home & Quick Picks.** Jump back into your most-played tracks, recent repeats, and personalized mixes.
-- **Auto Beat-Match Mix.** On-device Web Audio BPM detection and beat-aligned dual-deck crossfading with bass-swap EQ, loudness compensation, and tempo matching (enabled by default, toggleable from the player bar).
-- **Explore & Search.** Browse trending charts, moods, genres, albums, and artists without leaving the app.
-- **Library & Playlists.** Manage your liked songs, custom playlists, and listening queue with instant radio mixes.
+- **Now Playing & Visualizer.** Fullscreen Now Playing mode, audio-reactive album-colored backdrops, live seekbar spectrum bars, animated canvas, and 1080p music videos.
+- **Karaoke & Poster Lyrics.** Word-by-word synced lyrics plus a full-screen Poster mode with dynamic fonts. Optional on-device auto-syncing (Demucs + Whisper) for tracks that lack syllable timing.
+- **Auto Beat-Match Mix & Audio Effects.** On-device BPM detection and beat-aligned dual-deck crossfading with bass-swap EQ, loudness compensation, tempo matching, and live Web Audio DSP presets including vinyl texture.
+- **Mini Widget (PiP).** Close-to-tray floating player with an album-colored reactive visualizer and hover controls.
+- **Atlas (Beta).** Explore your listening history with Rabbit Hole trails, Listening Weather, audio-reactive Constellations, Play History, and Crate Dig.
+- **Wrapped & History Import.** Import your listening history and view local Wrapped recaps anytime.
+- **Moment Mixtape.** Turn what you are listening to into a shareable mixtape card with PNG export.
+- **Explore, Library & Playlists.** Browse charts, moods, genres, and full artist discographies, manage your library and queue, and launch instant radio mixes.
 - **Spotify to YouTube Music.** Import public or private Spotify playlists and transfer them straight into your library.
 - **Playlist Cleanup.** Take snapshots of playlists, spot duplicates, and clean them up safely.
-- **AI Playlists.** Describe a mood, era, or activity in plain English to generate a playlist (supports Gemini, OpenAI, Anthropic, Ollama, and custom endpoints).
-- **Auto-Synced Lyrics (Optional).** Download the local alignment runtime (Demucs + Whisper) on demand from onboarding or **Settings -> Desktop & AI** to generate word-level lyrics on your device. Uses NVIDIA GPU (`cuda`) or Apple Silicon (`mps` for vocal separation) when available with CPU fallback, caches results locally, and persists across app updates.
+- **Auto-Synced Lyrics (Optional).** Download the local alignment runtime (Demucs + Whisper) on demand from onboarding or **Settings -> Desktop**. Uses NVIDIA GPU (`cuda`) or Apple Silicon (`mps` for vocal separation) when available with CPU fallback, caches results locally, and persists across app updates.
 - **Everything stays local.** Your library, listening history, and sessions stay on your machine.
 - **Silent updates.** New releases download in the background and install when you quit.
 
@@ -61,12 +64,11 @@ Download the latest release directly or browse [GitHub Releases](https://github.
 No account is required to browse, search, import history, or play public Spotify playlists.
 
 <details>
-<summary><strong>Account, AI &amp; Lyrics Sync setup (optional)</strong></summary>
+<summary><strong>Account &amp; Lyrics Sync setup (optional)</strong></summary>
 
 - **YouTube Music:** Sign in via the private in-app window for your personal library, likes, and playlist editing.
 - **Spotify Sync:** Public playlists work out of the box. Private playlists and Liked Songs use your own Spotify Developer App credentials (**Settings -> Spotify Sync**).
-- **AI:** Optional playlist generation via Gemini, OpenAI, Anthropic, Ollama (local), or any OpenAI-compatible endpoint (**Settings -> Desktop & AI**).
-- **Auto-Synced Lyrics:** Optional on-demand local runtime (~450 MB CPU / ~2.8 GB NVIDIA GPU) stored in your app data folder so it stays intact across updates (**Settings -> Desktop & AI**).
+- **Auto-Synced Lyrics:** Optional on-demand local runtime (~450 MB CPU / ~2.8 GB NVIDIA GPU) stored in your app data folder so it stays intact across updates (**Settings -> Desktop**).
 
 </details>
 

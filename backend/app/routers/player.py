@@ -295,6 +295,97 @@ def player_artist_detail(channel_id: str):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@router.get("/artist-library-songs", response_model=List[PlayerTrackItem])
+def player_artist_library_songs(
+    artist: str = Query(..., min_length=1),
+    limit: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    """Return songs by this artist from the user's own listening history (including collaborations)."""
+    from sqlalchemy import desc, func
+    from ..models import Stream, TrackMetadata
+    from ..services.playground import (
+        _backfill_missing_covers,
+        _is_video_thumbnail_url,
+        _split_individual_artists,
+    )
+    from ..services.wrapped_enrichment import make_track_meta_key
+
+    target_low = artist.strip().lower()
+    if not target_low:
+        return []
+
+    rows = (
+        db.query(
+            Stream.track_clean,
+            Stream.artist_clean,
+            Stream.album_clean,
+            func.max(Stream.video_id).label("vid"),
+            func.avg(Stream.duration_ms).label("avg_ms"),
+            func.count(Stream.id).label("cnt"),
+        )
+        .filter(
+            Stream.is_qualified_play == True,
+            Stream.track_clean != "",
+            Stream.artist_clean.ilike(f"%{artist.strip()}%"),
+        )
+        .group_by(func.lower(Stream.track_clean), func.lower(Stream.artist_clean))
+        .order_by(desc("cnt"))
+        .limit(max(limit * 3, 60))
+        .all()
+    )
+    if not rows:
+        return []
+
+    metas = db.query(TrackMetadata).all()
+    meta_map = {m.id: m for m in metas}
+    picked: List[tuple] = []
+    seen: set = set()
+    for track_title, raw_artist, album, vid, avg_ms, _cnt in rows:
+        parts = _split_individual_artists(raw_artist or "")
+        if not any(p.lower() == target_low for p in parts):
+            continue
+        dedupe_key = (track_title or "").strip().lower()
+        if not dedupe_key or dedupe_key in seen:
+            continue
+        meta = meta_map.get(make_track_meta_key(raw_artist or "", track_title or ""))
+        resolved_vid = vid or (meta.ytm_video_id if meta else None)
+        if not resolved_vid:
+            continue
+        seen.add(dedupe_key)
+        picked.append((track_title, raw_artist, album, resolved_vid, avg_ms, parts))
+        if len(picked) >= limit:
+            break
+
+    cover_pairs = [(raw_artist or artist, track_title) for track_title, raw_artist, *_ in picked]
+    fetched_covers = _backfill_missing_covers(db, meta_map, cover_pairs, max_lookups=16)
+
+    out: List[PlayerTrackItem] = []
+    for track_title, raw_artist, album, resolved_vid, avg_ms, parts in picked:
+        key = make_track_meta_key(raw_artist or "", track_title or "")
+        meta = meta_map.get(key)
+        art = fetched_covers.get(key) or (meta.artwork_url if meta else None)
+        if art and _is_video_thumbnail_url(art):
+            art = None
+        dur_sec = int((avg_ms or 0) / 1000) if avg_ms else None
+        dur_txt = f"{dur_sec // 60}:{dur_sec % 60:02d}" if dur_sec and dur_sec > 0 else None
+        out.append(
+            PlayerTrackItem(
+                video_id=resolved_vid,
+                title=track_title,
+                artist=raw_artist or artist,
+                album=album or (meta.album_name if meta else None),
+                duration_seconds=dur_sec,
+                duration_text=dur_txt,
+                artwork_url=art,
+                artists=[{"name": p, "id": None} for p in parts],
+                is_explicit=False,
+                source="library",
+            )
+        )
+    return out
+
+
 @router.get("/liked", response_model=List[PlayerTrackItem])
 def player_liked_songs(limit: int = Query(100, ge=1, le=1000)):
     try:

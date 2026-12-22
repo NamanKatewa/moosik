@@ -181,15 +181,10 @@ export interface RuntimeInfo {
   db_size_bytes: number;
   stream_count: number;
   default_timezone: string;
-  ai: { providers: Record<string, { label: string; default_model: string; default_base_url: string; requires_key: boolean }>; configured: boolean; active_provider?: string | null };
 }
 
 export async function getRuntimeInfo(): Promise<RuntimeInfo> {
   return fetchJson<RuntimeInfo>("/api/settings/runtime");
-}
-
-export async function testAIConnection(): Promise<{ success: boolean; provider: string }> {
-  return fetchJson("/api/settings/ai-test", { method: "POST" });
 }
 
 export async function downloadDatabaseBackup(): Promise<void> {
@@ -397,26 +392,6 @@ export async function removeTracksFromPlaylist(
   });
   invalidatePlayerHomeCache();
   return res;
-}
-
-// --- AI Studio Endpoints ---
-
-export async function generateStudioTracks(
-  prompt: string,
-  track_count: number = 25,
-  options?: { use_history?: boolean; adventurousness?: number }
-): Promise<StudioGenerateResponse> {
-  return fetchJson<StudioGenerateResponse>("/api/studio/generate", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      prompt,
-      track_count,
-      include_ytm_search: true,
-      use_history: options?.use_history ?? true,
-      adventurousness: options?.adventurousness ?? 50,
-    }),
-  });
 }
 
 export async function createYtmPlaylist(
@@ -1454,6 +1429,15 @@ export async function getBrowseArtist(channelId: string): Promise<PlayerArtistDe
     300_000,
     48,
     () => fetchJson<PlayerArtistDetail>(`/api/player/artist/${encodeURIComponent(channelId)}`)
+  );
+}
+
+export async function getArtistLibrarySongs(
+  artist: string,
+  limit: number = 20
+): Promise<PlayerTrackItem[]> {
+  return fetchJson<PlayerTrackItem[]>(
+    `/api/player/artist-library-songs?artist=${encodeURIComponent(artist)}&limit=${limit}`
   );
 }
 
