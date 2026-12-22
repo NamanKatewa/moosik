@@ -8,9 +8,8 @@ import type { DspPreset } from "@/lib/audioAnalyser";
 import { useRoomMood } from "@/lib/roomMood";
 import BetterLyricsView from "./BetterLyricsView";
 import CustomVideoPlayer from "./CustomVideoPlayer";
-import DimRoomOverlay from "./DimRoomOverlay";
-import KawarpBackdrop from "./KawarpBackdrop";
-import { usePlayer } from "./PlayerContext";
+import { usePlayer, type MixArtworkPair } from "./PlayerContext";
+import MixArtworkTransition, { type MixArtPhase } from "./MixArtworkTransition";
 import SwissPosterLyrics from "./SwissPosterLyrics";
 import TrackArtwork from "./TrackArtwork";
 import YouAndThisSongCard from "./YouAndThisSongCard";
@@ -47,9 +46,9 @@ export default function NowPlayingSheet() {
     currentTrack,
     autoMix,
     mixStatus,
+    mixArtworkPair,
     triggerMixNow,
     isPlaying,
-    isBuffering,
     seekNonce,
     playMode,
     effectiveEngine,
@@ -71,6 +70,8 @@ export default function NowPlayingSheet() {
     audioElement,
     videoElement,
     setVisualizerVideoElement,
+    artworkStageRef,
+    getRoomCanvas,
     setPlayMode,
     setAutoRadio,
     setNowPlayingOpen,
@@ -103,7 +104,6 @@ export default function NowPlayingSheet() {
 
   type VisualMode = "apple" | "canvas" | "static" | "video";
 
-  const artworkStageRef = useRef<HTMLDivElement | null>(null);
   const activeQueueRowRef = useRef<HTMLDivElement | null>(null);
   const visualTabListRef = useRef<HTMLDivElement | null>(null);
   const visualTabBtnRefs = useRef<Partial<Record<VisualMode, HTMLButtonElement | null>>>({});
@@ -128,6 +128,7 @@ export default function NowPlayingSheet() {
   const [coverVideoUrl, setCoverVideoUrl] = useState<string | null>(null);
   const [coverVideoEl, setCoverVideoEl] = useState<HTMLVideoElement | null>(null);
   const [coverVideoReady, setCoverVideoReady] = useState(false);
+  const [customVideoAspect, setCustomVideoAspect] = useState<number | null>(null);
   const [artworkSettled, setArtworkSettled] = useState(true);
   const [lyricsViewStyle, setLyricsViewStyle] = useState<"word" | "line" | "poster" | "hide">(() => {
     if (typeof window === "undefined") return "poster";
@@ -158,11 +159,6 @@ export default function NowPlayingSheet() {
     return () => window.removeEventListener("moosik:lyrics-style", onSync);
   }, []);
   const prevTrackForSettleRef = useRef<string | null>(null);
-  const roomBackdropRef = useRef<HTMLDivElement | null>(null);
-  const getRoomCanvas = useCallback(
-    () => roomBackdropRef.current?.querySelector("canvas") ?? null,
-    []
-  );
 
   useEffect(() => {
     const vid = currentTrack?.video_id ?? null;
@@ -177,6 +173,30 @@ export default function NowPlayingSheet() {
       return () => window.clearTimeout(t);
     }
   }, [currentTrack?.video_id]);
+
+  // During a mix the real artwork stage holds both covers side by side. When
+  // the crossfade ends the new cover slides into the normal stage position and
+  // the selected visual mode takes over again.
+  const [mixDuoPair, setMixDuoPair] = useState<MixArtworkPair | null>(null);
+  const [mixPhase, setMixPhase] = useState<MixArtPhase | null>(null);
+
+  useEffect(() => {
+    if (mixArtworkPair) {
+      setMixDuoPair(mixArtworkPair);
+      setMixPhase("split");
+      return;
+    }
+    setMixPhase((prev) => (prev === "split" ? "finish" : prev));
+  }, [mixArtworkPair]);
+
+  useEffect(() => {
+    if (mixPhase !== "finish") return;
+    const t = window.setTimeout(() => {
+      setMixPhase(null);
+      setMixDuoPair(null);
+    }, 860);
+    return () => window.clearTimeout(t);
+  }, [mixPhase]);
 
   const bindCoverVideo = useCallback((el: HTMLVideoElement | null) => {
     setCoverVideoEl(el);
@@ -200,6 +220,7 @@ export default function NowPlayingSheet() {
     setCanvasFailed(false);
     setCoverVideoReady(false);
     setCoverVideoEl(null);
+    setCustomVideoAspect(null);
     visualPillMeasuredRef.current = false;
   }, [currentTrack?.video_id]);
 
@@ -343,8 +364,28 @@ export default function NowPlayingSheet() {
   const ambientArtwork = currentTrack?.artwork_url
     ? getArtworkSrc(currentTrack.artwork_url, { size: 128 })
     : undefined;
+  const [customVideoReady, setCustomVideoReady] = useState(false);
+  useEffect(() => {
+    if (!videoElement) {
+      setCustomVideoReady(false);
+      return;
+    }
+    if (videoElement.readyState >= 2) {
+      setCustomVideoReady(true);
+      return;
+    }
+    setCustomVideoReady(false);
+    const onReady = () => setCustomVideoReady(true);
+    videoElement.addEventListener("loadeddata", onReady, { once: true });
+    videoElement.addEventListener("canplay", onReady, { once: true });
+    return () => {
+      videoElement.removeEventListener("loadeddata", onReady);
+      videoElement.removeEventListener("canplay", onReady);
+    };
+  }, [videoElement]);
+
   const backdropVideoElement =
-    showCustomVideo && !videoError
+    showCustomVideo && !videoError && customVideoReady
       ? videoElement
       : showAnimatedCover && coverVideoReady
       ? coverVideoEl
@@ -354,40 +395,20 @@ export default function NowPlayingSheet() {
     setVisualizerVideoElement(backdropVideoElement);
   }, [backdropVideoElement, setVisualizerVideoElement]);
 
+  // Give the two covers the full stage while they are held side by side.
+  const mixChromeHidden = mixPhase ? "opacity-0 pointer-events-none" : "opacity-100";
+
   return (
     <div
       aria-hidden={!sheetOpen}
-      className={`fixed inset-0 z-40 bg-[#030303] pt-16 pb-[72px] transition-[transform,opacity] duration-200 ease-out overflow-hidden ${
+      className={`fixed inset-0 z-[45] bg-transparent pt-16 pb-[72px] transition-transform duration-200 ease-out overflow-hidden ${
         sheetOpen
-          ? "translate-y-0 opacity-100 pointer-events-auto"
-          : "translate-y-full opacity-0 pointer-events-none"
+          ? "translate-y-0 pointer-events-auto"
+          : "translate-y-full pointer-events-none"
       }`}
-      style={{ visibility: sheetPaintHidden ? "hidden" : "visible", willChange: "transform, opacity" }}
+      style={{ visibility: sheetPaintHidden ? "hidden" : "visible", willChange: "transform" }}
     >
-      {/* Room Mood Visual Backdrops */}
-      {(roomMood === "room" || roomMood === "amber") && (
-        <KawarpBackdrop
-          artworkUrl={ambientArtwork}
-          audioElement={showEmbedFallback ? null : audioElement}
-          videoElement={backdropVideoElement}
-          artworkStageRef={showCustomVideo || showEmbedFallback ? undefined : artworkStageRef}
-          backdropContainerRef={roomBackdropRef}
-          active={sheetOpen}
-          isPlaying={isPlaying}
-          isBuffering={isBuffering}
-          opacity={roomMood === "amber" ? 0.26 : 0.95}
-        />
-      )}
-      {roomMood === "amber" && (
-        <DimRoomOverlay
-          artworkUrl={ambientArtwork}
-          videoElement={backdropVideoElement}
-          getRoomCanvas={getRoomCanvas}
-          audioElement={showEmbedFallback ? null : audioElement}
-          isPlaying={isPlaying}
-          active={sheetOpen}
-        />
-      )}
+      {/* Room Mood Visual Backdrops are hosted persistently in YTMShell so opening/closing never recreates WebGL */}
       {lyricsViewStyle === "poster" && currentTrack && (
         <SwissPosterLyrics
           key={currentTrack.video_id}
@@ -410,13 +431,15 @@ export default function NowPlayingSheet() {
         {/* Centered Media Stage: Song Artwork / Canvas / Direct Custom Video */}
         <div className="flex flex-col items-center justify-center w-full flex-1 min-h-0 gap-3">
           {/* Top Bar: Visual Media Mode Switcher + 3-way Lyrics Toggle */}
-          <div className="flex items-center justify-center flex-wrap gap-2">
+          <div
+            className={`flex items-center justify-center flex-wrap gap-2 transition-opacity duration-300 ${mixChromeHidden}`}
+          >
           {!showEmbedFallback && visualOptions.length > 1 && (
             <div
               ref={visualTabListRef}
               role="tablist"
               aria-label="Artwork and video mode"
-              className="relative inline-flex items-center gap-0.5 rounded-full bg-white/[0.08] border border-white/10 p-1 text-xs font-medium backdrop-blur-md"
+              className="relative inline-flex items-center gap-0.5 rounded-full bg-[#121216]/75 border border-white/10 p-1 text-xs font-medium"
             >
               {visualPill.ready && (
                 <span
@@ -476,7 +499,7 @@ export default function NowPlayingSheet() {
               <div
                 role="tablist"
                 aria-label="Lyrics display mode"
-                className="inline-flex items-center gap-0.5 rounded-full bg-white/[0.08] border border-white/10 p-1 text-xs font-medium backdrop-blur-md"
+                className="inline-flex items-center gap-0.5 rounded-full bg-[#121216]/75 border border-white/10 p-1 text-xs font-medium"
               >
                 {(
                   [
@@ -530,7 +553,7 @@ export default function NowPlayingSheet() {
           <div
             role="tablist"
             aria-label="Room visual mood"
-            className="inline-flex items-center gap-0.5 rounded-full bg-white/[0.08] border border-white/10 p-1 text-xs font-medium backdrop-blur-md"
+            className="inline-flex items-center gap-0.5 rounded-full bg-[#121216]/75 border border-white/10 p-1 text-xs font-medium"
           >
             {(
               [
@@ -560,7 +583,7 @@ export default function NowPlayingSheet() {
             <div
               role="tablist"
               aria-label="Audio room effect"
-              className="inline-flex items-center gap-0.5 rounded-full bg-white/[0.08] border border-white/10 p-1 text-xs font-medium backdrop-blur-md"
+              className="inline-flex items-center gap-0.5 rounded-full bg-[#121216]/75 border border-white/10 p-1 text-xs font-medium"
             >
               {(
                 [
@@ -591,16 +614,20 @@ export default function NowPlayingSheet() {
 
           {/* Media Frame */}
           <div
-            key={showEmbedFallback ? "embed-fallback" : showCustomVideo ? "custom-video" : "media-stage"}
             style={{ containerType: "size" }}
             className="relative w-full flex-1 min-h-0 flex items-center justify-center"
           >
-            {!showCustomVideo && !showEmbedFallback && currentTrack && (
+            {!showEmbedFallback && currentTrack && (
               <div
                 ref={artworkStageRef}
                 style={{
                   willChange: "transform",
-                  ...(showAnimatedCover && coverVideoReady && artworkSettled && activeVisualMode === "canvas"
+                  ...(showCustomVideo
+                    ? {
+                        width: `min(100cqw, calc(100cqh * ${customVideoAspect ?? 16 / 9}))`,
+                        height: `min(100cqh, calc(100cqw / ${customVideoAspect ?? 16 / 9}))`,
+                      }
+                    : showAnimatedCover && coverVideoReady && artworkSettled && activeVisualMode === "canvas"
                     ? {
                         width: "min(100cqw, calc(100cqh * 9 / 16))",
                         height: "min(100cqh, calc(100cqw * 16 / 9))",
@@ -622,7 +649,9 @@ export default function NowPlayingSheet() {
                   }
                 }}
               >
-                {currentTrack.artwork_url ? (
+                {mixPhase && mixDuoPair ? (
+                  <MixArtworkTransition pair={mixDuoPair} phase={mixPhase} />
+                ) : currentTrack.artwork_url ? (
                   <TrackArtwork
                     trackId={currentTrack.video_id}
                     src={getArtworkSrc(currentTrack.artwork_url, { maxRes: true }) ?? null}
@@ -630,8 +659,11 @@ export default function NowPlayingSheet() {
                     clipOverflow={false}
                     stageMode
                     direction={trackTransitionDir}
-                    className={`absolute inset-0 transition-opacity duration-300 ${
-                      showAnimatedCover && coverVideoReady && artworkSettled ? "opacity-0 delay-300" : "opacity-100"
+                    className={`absolute inset-0 transition-opacity duration-500 ${
+                      (showAnimatedCover && coverVideoReady && artworkSettled) ||
+                      (showCustomVideo && customVideoReady && !videoError)
+                        ? "opacity-0 delay-200"
+                        : "opacity-100"
                     }`}
                   />
                 ) : (
@@ -640,7 +672,7 @@ export default function NowPlayingSheet() {
                   </div>
                 )}
 
-                {showAnimatedCover && coverVideoUrl && (
+                {showAnimatedCover && !mixPhase && coverVideoUrl && (
                   <video
                     key={coverVideoUrl}
                     ref={bindCoverVideo}
@@ -658,20 +690,20 @@ export default function NowPlayingSheet() {
                     }`}
                   />
                 )}
-              </div>
-            )}
 
-            {currentTrack && (
-              <div
-                style={showCustomVideo ? { containerType: "size" } : undefined}
-                className={
-                  showCustomVideo
-                    ? "w-full h-full flex items-center justify-center"
-                    : "hidden"
-                }
-                aria-hidden={!showCustomVideo}
-              >
-                <CustomVideoPlayer isVisible={showCustomVideo} />
+                <div
+                  aria-hidden={!showCustomVideo}
+                  className={`absolute inset-0 rounded-lg overflow-hidden transition-opacity duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+                    showCustomVideo && customVideoReady
+                      ? "opacity-100 pointer-events-auto"
+                      : "opacity-0 pointer-events-none"
+                  }`}
+                >
+                  <CustomVideoPlayer
+                    isVisible={showCustomVideo}
+                    onAspectChange={setCustomVideoAspect}
+                  />
+                </div>
               </div>
             )}
 
@@ -690,11 +722,11 @@ export default function NowPlayingSheet() {
           {/* Track Meta + Radio shortcut */}
           {currentTrack && (
             <div
-              className={
+              className={`transition-opacity duration-300 ${mixChromeHidden} ${
                 showCustomVideo
                   ? "w-full max-w-6xl shrink-0 px-2 pb-12 sm:pb-2 sm:pr-44 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5"
                   : "w-full max-w-2xl shrink-0 px-2 flex flex-col items-center text-center gap-2"
-              }
+              }`}
             >
               <div
                 key={currentTrack.video_id}
@@ -782,9 +814,14 @@ export default function NowPlayingSheet() {
         {/* Bottom Lyrics Strip (preserve height in poster mode so artwork size never shifts) */}
         {currentTrack &&
           (lyricsViewStyle === "poster" ? (
-            <div className="w-full max-w-3xl shrink-0 pb-2 px-2 sm:px-16 min-h-[88px]" aria-hidden="true" />
+            <div
+              className={`w-full max-w-3xl shrink-0 pb-2 px-2 sm:px-16 min-h-[88px] transition-opacity duration-300 ${mixChromeHidden}`}
+              aria-hidden="true"
+            />
           ) : (
-            <div className="w-full max-w-3xl shrink-0 pb-2 px-2 sm:px-16">
+            <div
+              className={`w-full max-w-3xl shrink-0 pb-2 px-2 sm:px-16 transition-opacity duration-300 ${mixChromeHidden}`}
+            >
               <BetterLyricsView
                 key={currentTrack.video_id}
                 videoId={currentTrack.video_id}
@@ -804,9 +841,11 @@ export default function NowPlayingSheet() {
           ))}
 
         {/* Bottom-Right Floating Up Next & Related Overlay + Pills */}
-        <div className="fixed bottom-24 right-4 sm:right-6 z-40 flex flex-col items-end gap-2">
+        <div
+          className={`fixed bottom-24 right-4 sm:right-6 z-40 flex flex-col items-end gap-2 transition-opacity duration-300 ${mixChromeHidden}`}
+        >
           {drawerTab !== null && (
-            <div className="w-[360px] max-w-[calc(100vw-2rem)] h-[56vh] max-h-[520px] rounded-2xl border border-white/15 bg-[#0B0B0E]/92 backdrop-blur-2xl shadow-2xl flex flex-col overflow-hidden">
+            <div className="w-[360px] max-w-[calc(100vw-2rem)] h-[56vh] max-h-[520px] rounded-2xl border border-white/15 bg-[#0B0B0E]/95 shadow-2xl flex flex-col overflow-hidden">
               <div className="flex items-center justify-between border-b border-white/10 px-4 py-2.5 shrink-0">
                 <span className="text-xs font-semibold uppercase tracking-wider text-white">
                   {drawerTab === "upnext" ? "Up next" : "Related"}
@@ -1195,7 +1234,7 @@ export default function NowPlayingSheet() {
             <button
               type="button"
               onClick={() => setDrawerTab((prev) => (prev === "upnext" ? null : "upnext"))}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium backdrop-blur-md transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors ${
                 drawerTab === "upnext"
                   ? "border-white bg-white text-[#030303] font-semibold"
                   : "border-white/15 bg-black/55 text-white/85 hover:bg-white/15 hover:text-white"
@@ -1207,7 +1246,7 @@ export default function NowPlayingSheet() {
             <button
               type="button"
               onClick={() => setDrawerTab((prev) => (prev === "related" ? null : "related"))}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium backdrop-blur-md transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors ${
                 drawerTab === "related"
                   ? "border-white bg-white text-[#030303] font-semibold"
                   : "border-white/15 bg-black/55 text-white/85 hover:bg-white/15 hover:text-white"

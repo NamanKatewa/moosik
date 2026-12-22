@@ -4,11 +4,19 @@ import React, { useEffect, useState } from "react";
 import { getArtworkSrc, getPlayerVideoUrl } from "@/lib/api";
 import { usePlayer } from "./PlayerContext";
 
-export default function CustomVideoPlayer({ isVisible = true }: { isVisible?: boolean }) {
+export default function CustomVideoPlayer({
+  isVisible = true,
+  onAspectChange,
+}: {
+  isVisible?: boolean;
+  onAspectChange?: (aspect: number | null) => void;
+}) {
   const {
     currentTrack,
+    playMode,
     videoError,
     videoQuality,
+    videoPreloadReady,
     musicVideo,
     bindVideoElement,
     syncAudioWithVideoReady,
@@ -24,34 +32,43 @@ export default function CustomVideoPlayer({ isVisible = true }: { isVisible?: bo
 
   useEffect(() => {
     setVideoAspect(null);
-  }, [activeVideoId]);
+    onAspectChange?.(null);
+  }, [activeVideoId, onAspectChange]);
+
+  const prevVisibleRef = React.useRef(false);
+  useEffect(() => {
+    const wasVisible = prevVisibleRef.current;
+    prevVisibleRef.current = isVisible;
+    if (isVisible && !wasVisible) {
+      syncAudioWithVideoReady();
+    }
+  }, [isVisible, syncAudioWithVideoReady]);
 
   if (!currentTrack) return null;
 
-  const videoSrc = activeVideoId
+  // In song mode, wait until Phase 3 (videoPreloadReady) before attaching src so
+  // video frame buffering never competes with the current song or next cover art.
+  const shouldLoadVideo = Boolean(activeVideoId && (isVisible || playMode === "video" || videoPreloadReady));
+  const videoSrc = shouldLoadVideo && activeVideoId
     ? getPlayerVideoUrl(activeVideoId, videoQuality)
     : null;
   const posterUrl = currentTrack.artwork_url
     ? getArtworkSrc(currentTrack.artwork_url, { maxRes: true })
     : undefined;
-  const effectiveAspect = videoAspect ?? 16 / 9;
-  const stageStyle: React.CSSProperties = {
-    aspectRatio: `${effectiveAspect}`,
-    width: `min(100cqw, calc(100cqh * ${effectiveAspect}))`,
-    height: `min(100cqh, calc(100cqw / ${effectiveAspect}))`,
-  };
-
   return (
     <div
-      style={stageStyle}
-      className="relative overflow-hidden bg-black shadow-2xl select-none rounded-xl cursor-pointer"
-      onClick={togglePlay}
+      className="relative h-full w-full overflow-hidden rounded-lg bg-black shadow-2xl select-none cursor-pointer"
+      onClick={(e) => {
+        e.stopPropagation();
+        togglePlay();
+      }}
       role="button"
       tabIndex={0}
       aria-label="Toggle playback"
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
+          e.stopPropagation();
           togglePlay();
         }
       }}
@@ -71,7 +88,9 @@ export default function CustomVideoPlayer({ isVisible = true }: { isVisible?: bo
             const vw = e.currentTarget.videoWidth;
             const vh = e.currentTarget.videoHeight;
             if (vw > 0 && vh > 0) {
-              setVideoAspect(vw / vh);
+              const nextAspect = vw / vh;
+              setVideoAspect(nextAspect);
+              onAspectChange?.(nextAspect);
             }
             if (isVisible) syncAudioWithVideoReady();
           }}
