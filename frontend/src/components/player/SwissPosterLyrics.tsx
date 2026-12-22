@@ -41,6 +41,115 @@ const POSTER_SLOTS: PosterSlot[] = [
   { style: { top: "25%", right: "5.5%" }, align: "right", baseTilt: -2.8 },
 ];
 
+interface PosterFont {
+  id: string;
+  family: string;
+  weight: number;
+  style?: "normal" | "italic";
+  letterSpacing: string;
+  lineHeight: number;
+  uppercase: boolean;
+  scale: number;
+  bucket: "heavy" | "mid" | "soft";
+}
+
+const POSTER_FONTS: PosterFont[] = [
+  {
+    id: "anton",
+    family: "var(--font-poster-anton), sans-serif",
+    weight: 400,
+    letterSpacing: "0.01em",
+    lineHeight: 0.9,
+    uppercase: true,
+    scale: 1.08,
+    bucket: "heavy",
+  },
+  {
+    id: "syne",
+    family: "var(--font-poster-syne), sans-serif",
+    weight: 800,
+    letterSpacing: "-0.04em",
+    lineHeight: 0.92,
+    uppercase: true,
+    scale: 0.92,
+    bucket: "heavy",
+  },
+  {
+    id: "archivo",
+    family: "var(--font-poster-archivo), sans-serif",
+    weight: 400,
+    letterSpacing: "-0.025em",
+    lineHeight: 0.93,
+    uppercase: true,
+    scale: 0.96,
+    bucket: "mid",
+  },
+  {
+    id: "unbounded",
+    family: "var(--font-poster-unbounded), sans-serif",
+    weight: 800,
+    letterSpacing: "-0.03em",
+    lineHeight: 0.95,
+    uppercase: true,
+    scale: 0.84,
+    bucket: "mid",
+  },
+  {
+    id: "space",
+    family: "var(--font-poster-space), sans-serif",
+    weight: 700,
+    letterSpacing: "-0.035em",
+    lineHeight: 0.94,
+    uppercase: true,
+    scale: 1.0,
+    bucket: "mid",
+  },
+  {
+    id: "serif",
+    family: "var(--font-poster-serif), serif",
+    weight: 400,
+    style: "italic",
+    letterSpacing: "-0.01em",
+    lineHeight: 0.95,
+    uppercase: false,
+    scale: 1.24,
+    bucket: "soft",
+  },
+  {
+    id: "bodoni",
+    family: "var(--font-poster-bodoni), serif",
+    weight: 700,
+    style: "italic",
+    letterSpacing: "-0.02em",
+    lineHeight: 0.96,
+    uppercase: false,
+    scale: 1.06,
+    bucket: "soft",
+  },
+];
+
+function pickPosterFont(
+  intensity: number,
+  vocalLevel: number,
+  lastFontId: string | null
+): PosterFont {
+  let targetBucket: PosterFont["bucket"] = "mid";
+  if (intensity >= 0.56) {
+    targetBucket = "heavy";
+  } else if (intensity < 0.24 || (vocalLevel > 0.52 && intensity < 0.36)) {
+    targetBucket = "soft";
+  } else {
+    targetBucket = "mid";
+  }
+  // Occasional surprise cross-bucket pick keeps even steady sections visually lively.
+  const useBucket = Math.random() < 0.78;
+  const pool = POSTER_FONTS.filter((f) =>
+    (useBucket ? f.bucket === targetBucket : true) && f.id !== lastFontId
+  );
+  const candidates = pool.length > 0 ? pool : POSTER_FONTS.filter((f) => f.id !== lastFontId);
+  return candidates[Math.floor(Math.random() * candidates.length)] ?? POSTER_FONTS[0];
+}
+
 interface StampedPhrase {
   id: string;
   text: string;
@@ -51,6 +160,7 @@ interface StampedPhrase {
   intensity: number; // 0..1 captured from bass/energy at stamp time
   tilt: number;
   useSecondary: boolean;
+  font: PosterFont;
 }
 
 function sampleFallbackFromArtwork(
@@ -105,6 +215,7 @@ export default function SwissPosterLyrics({
   const lastLineIdxRef = useRef<number>(-1);
   const lastWordIdxRef = useRef<number>(-1);
   const lastSlotIdxRef = useRef<number>(-1);
+  const lastFontIdRef = useRef<string | null>(null);
   const activeSlotSetRef = useRef<number[]>([]);
   const stampSeqRef = useRef<number>(0);
   const lastVideoSampleMsRef = useRef<number>(0);
@@ -334,6 +445,9 @@ export default function SwissPosterLyrics({
 
           const rawIntensity = Math.min(1, bands.bass * 0.48 + bands.beat * 0.42 + bands.energy * 0.32);
           const intensity = Math.pow(rawIntensity, 1.35);
+          const vocalLevel = Math.min(1, bands.high * 0.55 + bands.mid * 0.45);
+          const chosenFont = pickPosterFont(intensity, vocalLevel, lastFontIdRef.current);
+          lastFontIdRef.current = chosenFont.id;
           // Alternate tilt direction across stamps (with occasional organic break), scaled by music intensity
           const nextDir: 1 | -1 = Math.random() < 0.8 ? (lastTiltDirRef.current === 1 ? -1 : 1) : lastTiltDirRef.current;
           lastTiltDirRef.current = nextDir;
@@ -350,6 +464,7 @@ export default function SwissPosterLyrics({
             intensity,
             tilt: randomTilt,
             useSecondary: Math.random() < 0.4,
+            font: chosenFont,
           };
           setStamps((prev) => [...prev.slice(-2), newStamp]);
         }
@@ -378,7 +493,8 @@ export default function SwissPosterLyrics({
         const slot = POSTER_SLOTS[stamp.slotIndex];
         const accentColor = stamp.useSecondary ? cssSecondary : cssPrimary;
         const lengthFactor = Math.max(0.68, Math.min(1.22, 18 / Math.max(8, stamp.text.length)));
-        const fontSizeVw = (1.25 + stamp.intensity * 3.5 + (isCurrent ? 0.35 : 0)) * lengthFactor;
+        const fontSizeVw =
+          (1.25 + stamp.intensity * 3.5 + (isCurrent ? 0.35 : 0)) * lengthFactor * stamp.font.scale;
         const opacity = isCurrent ? 0.98 : idx === stamps.length - 2 ? 0.20 : 0.08;
         const nudgedStyle: React.CSSProperties = {
           ...(slot.style.top !== undefined
@@ -393,12 +509,18 @@ export default function SwissPosterLyrics({
           <div
             key={stamp.id}
             ref={isCurrent ? activeStampElRef : undefined}
-            className="hidden sm:block fixed max-w-[34vw] font-lyrics font-black uppercase leading-[0.94] tracking-[-0.03em] transition-opacity duration-500"
+            className="hidden sm:block fixed max-w-[34vw] transition-opacity duration-500"
             style={{
               ...nudgedStyle,
               textAlign: slot.align,
               opacity,
               color: isCurrent ? "#FFFFFF" : accentColor,
+              fontFamily: stamp.font.family,
+              fontWeight: stamp.font.weight,
+              fontStyle: stamp.font.style ?? "normal",
+              letterSpacing: stamp.font.letterSpacing,
+              lineHeight: stamp.font.lineHeight,
+              textTransform: stamp.font.uppercase ? "uppercase" : "none",
               fontSize: `clamp(1.05rem, ${fontSizeVw.toFixed(2)}vw, 6.2rem)`,
               filter: isCurrent ? undefined : idx === stamps.length - 2 ? "blur(0.4px)" : "blur(1.2px)",
               textShadow: isCurrent
