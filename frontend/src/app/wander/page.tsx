@@ -1,56 +1,69 @@
 "use client";
 
-import { useState } from "react";
-import { CloudSun, Compass, Disc3, History, Orbit } from "lucide-react";
+import { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import ListeningWeather from "@/components/wander/ListeningWeather";
 import RabbitHoleTrail from "@/components/wander/RabbitHoleTrail";
 import ListeningConstellation from "@/components/wander/ListeningConstellation";
 import HistoryPlayground from "@/components/wander/HistoryPlayground";
 import CrateDigLab from "@/components/wander/CrateDigLab";
 
-type WanderTab = "weather" | "rabbit-hole" | "constellation" | "history" | "crate-dig";
+type WanderTab = "rabbit-hole" | "weather" | "constellation" | "history" | "crate-dig";
 
-const TABS: Array<{ id: WanderTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: "rabbit-hole", label: "Rabbit Hole", icon: Compass },
-  { id: "weather", label: "Weather", icon: CloudSun },
-  { id: "constellation", label: "Constellations", icon: Orbit },
-  { id: "history", label: "Play History", icon: History },
-  { id: "crate-dig", label: "Crate Dig", icon: Disc3 },
+const TABS: Array<{ id: WanderTab; label: string }> = [
+  { id: "rabbit-hole", label: "Rabbit Hole" },
+  { id: "weather", label: "Weather" },
+  { id: "constellation", label: "Constellations" },
+  { id: "history", label: "Play History" },
+  { id: "crate-dig", label: "Crate Dig" },
 ];
 
-export default function WanderPage() {
-  const [tab, setTab] = useState<WanderTab>("rabbit-hole");
+function AtlasContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const rawTab = (searchParams?.get("tab") || "rabbit-hole").toLowerCase();
+  const tab: WanderTab = TABS.some((t) => t.id === rawTab)
+    ? (rawTab as WanderTab)
+    : "rabbit-hole";
+
   const [rabbitSeed, setRabbitSeed] = useState<
     { track: string; artist: string; video_id?: string | null } | undefined
   >(undefined);
 
+  const selectTab = (next: WanderTab) => {
+    router.replace(`/wander?tab=${next}`, { scroll: false });
+  };
+
   return (
     <div className="space-y-6 pb-10">
-      <div className="flex flex-col gap-4 border-b border-white/10 pb-4">
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">Atlas</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-white">
+            Atlas <span className="text-sm font-medium text-white/45">(Beta)</span>
+          </h1>
           <p className="mt-1 text-xs text-[#AAAAAA]">
-            Turn your listening history into trails, forecasts, star maps, and crate-digging experiments.
+            Explore your listening history and find new music from it.
           </p>
         </div>
 
-        <nav aria-label="Atlas experiences" className="flex items-center gap-1.5 overflow-x-auto pb-1">
+        <nav
+          aria-label="Atlas sections"
+          className="inline-flex items-center gap-0.5 rounded-full bg-white/[0.08] border border-white/10 p-1 text-xs font-medium backdrop-blur-md max-w-full overflow-x-auto"
+        >
           {TABS.map((t) => {
-            const Icon = t.icon;
             const active = tab === t.id;
             return (
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setTab(t.id)}
-                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-4 py-1.5 text-xs font-medium transition-colors ${
+                onClick={() => selectTab(t.id)}
+                className={`whitespace-nowrap rounded-full px-3.5 py-1.5 transition-colors duration-200 ${
                   active
-                    ? "bg-white text-[#030303] font-semibold"
-                    : "border border-white/10 bg-[#121212] text-[#AAAAAA] hover:text-white hover:bg-white/10"
+                    ? "bg-white text-[#030303] font-semibold shadow-sm"
+                    : "text-white/70 hover:text-white"
                 }`}
               >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{t.label}</span>
+                {t.label}
               </button>
             );
           })}
@@ -66,7 +79,7 @@ export default function WanderPage() {
           <ListeningConstellation
             onStartRabbitHole={(seed) => {
               setRabbitSeed({ ...seed });
-              setTab("rabbit-hole");
+              selectTab("rabbit-hole");
             }}
           />
         )}
@@ -74,5 +87,20 @@ export default function WanderPage() {
         {tab === "crate-dig" && <CrateDigLab />}
       </div>
     </div>
+  );
+}
+
+export default function WanderPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="space-y-6 pt-2">
+          <div className="h-14 w-56 rounded-lg bg-[#0F0F0F] animate-pulse" />
+          <div className="h-64 rounded-xl bg-[#0F0F0F] animate-pulse" />
+        </div>
+      }
+    >
+      <AtlasContent />
+    </Suspense>
   );
 }
