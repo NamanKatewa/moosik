@@ -654,7 +654,7 @@ export default function CrateDigLab() {
             </div>
           ) : (
             <p className="py-6 text-xs text-white/40">
-              No older favorites have gone quiet yet.
+              No old favorites have gone quiet yet. Keep listening.
             </p>
           )}
         </section>

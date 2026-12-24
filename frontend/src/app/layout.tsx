@@ -89,7 +89,8 @@ const bodoniModa = Bodoni_Moda({
 
 export const metadata: Metadata = {
   title: "moosik",
-  description: "Local YouTube Music player and music telemetry console",
+  description:
+    "Bring taste back into your life. Experience music and art the way they were meant to be experienced.",
 };
 
 export default function RootLayout({

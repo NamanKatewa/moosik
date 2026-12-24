@@ -177,12 +177,12 @@ export default function HomePage() {
         <div className="rounded-xl bg-[#0F0F0F] border border-white/10 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h2 className="text-base font-semibold text-white">
-              {loadError ? "Waiting for moosik backend..." : "No home recommendations yet"}
+              {loadError ? "Waiting for moosik to wake up..." : "Nothing queued up yet"}
             </h2>
             <p className="text-sm text-[#AAAAAA] mt-1">
               {loadError
-                ? "The local server is still starting up. This page retries automatically."
-                : "Play a track or import history in Settings to populate Quick picks and shelves."}
+                ? "The local engine is still starting. This page retries on its own."
+                : "Play something you actually want to hear, or import your history in Settings to shape Quick picks."}
             </p>
           </div>
           <button

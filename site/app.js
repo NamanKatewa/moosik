@@ -48,17 +48,11 @@ function setOS(os) {
 
 async function loadLatestRelease() {
   const os = detectOS();
-  const primary = document.getElementById("primary-download");
-  const secondary = document.getElementById("secondary-install");
-
-  if (os === "mac") {
-    primary.innerHTML = "Install for macOS";
-    primary.href = "#install";
-    if (secondary) secondary.hidden = true;
-  } else {
-    const osLabel = os === "win" ? "Windows" : "Linux";
-    document.getElementById("detected-os").textContent = osLabel;
-  }
+  const downloadBtn = document.getElementById("primary-download");
+  const detectedOs = document.getElementById("detected-os");
+  const osLabel = os === "mac" ? "macOS" : os === "win" ? "Windows" : "Linux";
+  if (detectedOs) detectedOs.textContent = osLabel;
+  if (downloadBtn) downloadBtn.href = os === "mac" ? "#install" : FALLBACK_URL;
   setOS(os);
 
   try {
@@ -73,14 +67,14 @@ async function loadLatestRelease() {
       link.href = asset ? asset.browser_download_url : release.html_url || FALLBACK_URL;
     });
 
-    if (os !== "mac") {
+    if (downloadBtn && os !== "mac") {
       const preferred =
         os === "win"
           ? assets.find((a) => a.name === "moosik-Setup.exe")
           : assets.find((a) => a.name.endsWith(".AppImage"));
 
       if (preferred) {
-        primary.href = preferred.browser_download_url;
+        downloadBtn.href = preferred.browser_download_url;
       }
     }
   } catch {
@@ -126,8 +120,9 @@ loadLatestRelease();
   let isMuted = true;
 
   function resize() {
-    w = canvas.width = Math.max(1, Math.floor(window.innerWidth * 0.5));
-    h = canvas.height = Math.max(1, Math.floor(window.innerHeight * 0.5));
+    // Low-res canvas + GPU bilinear scaling gives a smooth soft backdrop with near-zero GPU cost
+    w = canvas.width = Math.max(120, Math.min(240, Math.floor(window.innerWidth * 0.18)));
+    h = canvas.height = Math.max(80, Math.min(160, Math.floor(window.innerHeight * 0.18)));
   }
   window.addEventListener("resize", resize);
   resize();
@@ -151,6 +146,8 @@ loadLatestRelease();
     freqData = new Uint8Array(analyser.frequencyBinCount);
   }
 
+  const ICON_PLAY =
+    '<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 3 20 12 6 21 6 3"/></svg>';
   const ICON_UNMUTED =
     '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
   const ICON_MUTED =
@@ -158,14 +155,44 @@ loadLatestRelease();
 
   function updateIcon() {
     if (!toggle) return;
+    if (video.paused) {
+      toggle.innerHTML = ICON_PLAY;
+      toggle.classList.add("is-paused");
+      toggle.classList.remove("is-muted");
+      toggle.setAttribute("aria-label", "Play video with sound");
+      toggle.title = "Play video";
+      return;
+    }
+    toggle.classList.remove("is-paused");
     toggle.innerHTML = isMuted ? ICON_MUTED : ICON_UNMUTED;
     toggle.classList.toggle("is-muted", isMuted);
+    toggle.setAttribute("aria-label", isMuted ? "Unmute video" : "Mute video");
+    toggle.title = isMuted ? "Unmute" : "Mute";
+  }
+
+  function startPlaybackWithSound() {
+    ensureAudio();
+    if (audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
+    }
+    isMuted = false;
+    if (gainNode && audioCtx) {
+      gainNode.gain.setTargetAtTime(1, audioCtx.currentTime, 0.03);
+    } else {
+      video.muted = false;
+    }
+    video.play().catch(() => {});
+    updateIcon();
   }
 
   function toggleSound() {
+    if (video.paused) {
+      startPlaybackWithSound();
+      return;
+    }
     ensureAudio();
     if (audioCtx && audioCtx.state === "suspended") {
-      audioCtx.resume();
+      audioCtx.resume().catch(() => {});
     }
     isMuted = !isMuted;
     if (gainNode && audioCtx) {
@@ -173,23 +200,31 @@ loadLatestRelease();
     } else {
       video.muted = isMuted;
     }
-    if (video.paused) video.play().catch(() => {});
     updateIcon();
   }
 
-  // Try unmuted autoplay; if browser blocks it, fall back to muted autoplay
-  video.muted = false;
-  video.play().then(() => {
-    isMuted = false;
-    ensureAudio();
-    updateIcon();
-  }).catch(() => {
-    isMuted = true;
-    video.muted = true;
-    video.play().catch(() => {});
-    updateIcon();
-  });
+  // Never autoplay. Stay paused and muted until the user clicks Play.
+  video.pause();
+  video.muted = true;
+  isMuted = true;
   updateIcon();
+
+  video.addEventListener("play", updateIcon);
+  video.addEventListener("pause", updateIcon);
+
+  // Only pause automatically when scrolled completely out of view
+  if ("IntersectionObserver" in window) {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry && !entry.isIntersecting && !video.paused) {
+          video.pause();
+        }
+      },
+      { threshold: 0.05 }
+    );
+    observer.observe(video);
+  }
 
   if (toggle) {
     toggle.addEventListener("click", (e) => {
@@ -197,17 +232,13 @@ loadLatestRelease();
       toggleSound();
     });
   }
-  video.addEventListener("click", toggleSound);
-
-  // Resume AudioContext on first user gesture anywhere so analyser runs even if muted
-  const wakeAudio = () => {
-    ensureAudio();
-    if (audioCtx && audioCtx.state === "suspended") {
-      audioCtx.resume().catch(() => {});
+  video.addEventListener("click", () => {
+    if (video.paused) {
+      startPlaybackWithSound();
+    } else {
+      video.pause();
     }
-    window.removeEventListener("pointerdown", wakeAudio);
-  };
-  window.addEventListener("pointerdown", wakeAudio, { once: true });
+  });
 
   // Offscreen canvas to sample live colors from the playing video frames
   const sampleCanvas = document.createElement("canvas");
@@ -227,6 +258,15 @@ loadLatestRelease();
   let smoothHigh = 0;
   let frameCount = 0;
 
+  function boostSaturation(r, g, b, satMult) {
+    const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+    return [
+      Math.max(0, Math.min(255, Math.round(luma + (r - luma) * satMult + 14))),
+      Math.max(0, Math.min(255, Math.round(luma + (g - luma) * satMult + 14))),
+      Math.max(0, Math.min(255, Math.round(luma + (b - luma) * satMult + 14))),
+    ];
+  }
+
   function sampleVideoColors() {
     if (!sampleCtx || video.readyState < 2) return;
     try {
@@ -234,10 +274,7 @@ loadLatestRelease();
       const data = sampleCtx.getImageData(0, 0, 8, 4).data;
       for (const o of orbs) {
         const idx = (o.px[1] * 8 + o.px[0]) * 4;
-        // Boost brightness/saturation slightly so dark frames still tint the backdrop nicely
-        const r = Math.min(255, Math.round(data[idx] * 1.25 + 18));
-        const g = Math.min(255, Math.round(data[idx + 1] * 1.25 + 18));
-        const b = Math.min(255, Math.round(data[idx + 2] * 1.25 + 18));
+        const [r, g, b] = boostSaturation(data[idx] * 1.25, data[idx + 1] * 1.25, data[idx + 2] * 1.25, 1.75);
         o.target[0] = r;
         o.target[1] = g;
         o.target[2] = b;
@@ -247,21 +284,33 @@ loadLatestRelease();
     }
   }
 
-  function draw() {
-    frameCount++;
-    if (frameCount % 15 === 0) sampleVideoColors();
+  let lastDrawMs = 0;
 
+  function draw(now = 0) {
+    requestAnimationFrame(draw);
+    if (document.hidden) return;
+
+    const playing = !video.paused && !video.ended;
+    // Full 60fps while the video is playing (tiny canvas draws in <0.2ms); idle gently when paused
+    const minInterval = playing ? 0 : 40;
+    if (now - lastDrawMs < minInterval) return;
+    lastDrawMs = now;
+
+    frameCount++;
+    if (playing && frameCount % 10 === 0) sampleVideoColors();
+
+    const colorLerp = playing ? 0.09 : 0.03;
     for (const o of orbs) {
-      o.color[0] += (o.target[0] - o.color[0]) * 0.025;
-      o.color[1] += (o.target[1] - o.color[1]) * 0.025;
-      o.color[2] += (o.target[2] - o.color[2]) * 0.025;
+      o.color[0] += (o.target[0] - o.color[0]) * colorLerp;
+      o.color[1] += (o.target[1] - o.color[1]) * colorLerp;
+      o.color[2] += (o.target[2] - o.color[2]) * colorLerp;
     }
 
     let bass = 0;
     let mid = 0;
     let high = 0;
 
-    if (analyser && freqData && audioCtx && audioCtx.state === "running") {
+    if (analyser && freqData && audioCtx && audioCtx.state === "running" && playing) {
       analyser.getByteFrequencyData(freqData);
       const n = freqData.length;
       const bEnd = Math.max(1, Math.floor(n * 0.14));
@@ -273,24 +322,28 @@ loadLatestRelease();
       mid /= (mEnd - bEnd) * 255;
       high /= (n - mEnd) * 255;
     } else {
-      // Gentle ambient motion before first browser audio unlock
-      bass = 0.22 + 0.14 * Math.sin(t * 1.4);
-      mid = 0.18 + 0.12 * Math.cos(t * 1.1);
-      high = 0.12 + 0.08 * Math.sin(t * 2.3);
+      bass = 0.26 + 0.16 * Math.sin(t * 1.4);
+      mid = 0.2 + 0.12 * Math.cos(t * 1.1);
+      high = 0.14 + 0.09 * Math.sin(t * 2.3);
     }
 
-    smoothBass += (bass - smoothBass) * 0.08;
-    smoothMid += (mid - smoothMid) * 0.07;
-    smoothHigh += (high - smoothHigh) * 0.09;
+    // Fast attack, smoother decay so kicks punch immediately without jitter
+    smoothBass += (bass - smoothBass) * (bass > smoothBass ? 0.26 : 0.09);
+    smoothMid += (mid - smoothMid) * (mid > smoothMid ? 0.18 : 0.08);
+    smoothHigh += (high - smoothHigh) * (high > smoothHigh ? 0.22 : 0.1);
 
-    t += 0.012 + smoothMid * 0.018 + smoothHigh * 0.014;
+    // Calm on the title card; wakes up to full intensity when scrolled to preview or playing
+    const scrollProgress = Math.min(1, Math.max(0, window.scrollY / (window.innerHeight * 0.65)));
+    const wake = playing ? Math.max(0.85, scrollProgress) : 0.42 + scrollProgress * 0.58;
+
+    t += (0.011 + smoothMid * 0.032 + smoothHigh * 0.024) * (0.75 + wake * 0.55);
 
     ctx.clearRect(0, 0, w, h);
     ctx.globalCompositeOperation = "screen";
 
-    const warp = 0.08 + smoothBass * 0.14;
-    const scale = 1 + smoothBass * 0.28 + smoothHigh * 0.12;
-    const alphaBase = 0.16 + smoothBass * 0.22 + smoothMid * 0.1;
+    const warp = (0.08 + smoothBass * 0.26) * wake;
+    const scale = 1 + (smoothBass * 0.42 + smoothHigh * 0.18) * wake;
+    const alphaBase = Math.min(0.68, (0.2 + smoothBass * 0.42 + smoothMid * 0.18) * wake);
 
     for (let i = 0; i < orbs.length; i++) {
       const o = orbs[i];
@@ -303,7 +356,7 @@ loadLatestRelease();
       const g = Math.round(o.color[1]);
       const b = Math.round(o.color[2]);
       grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${alphaBase.toFixed(3)})`);
-      grad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, ${(alphaBase * 0.35).toFixed(3)})`);
+      grad.addColorStop(0.5, `rgba(${r}, ${g}, ${b}, ${(alphaBase * 0.42).toFixed(3)})`);
       grad.addColorStop(1, "rgba(3, 3, 3, 0)");
 
       ctx.fillStyle = grad;
@@ -311,7 +364,6 @@ loadLatestRelease();
     }
 
     ctx.globalCompositeOperation = "source-over";
-    requestAnimationFrame(draw);
   }
-  draw();
+  requestAnimationFrame(draw);
 })();
