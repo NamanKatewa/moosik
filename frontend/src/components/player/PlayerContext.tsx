@@ -19,7 +19,6 @@ import {
   getPlayerLyrics,
   getPlayerStreamStatus,
   getPlayerStreamUrl,
-  getPlayerVideoUrl,
   getSongRelated,
   getTrackLikeStatus,
   getWatchQueue,
@@ -396,7 +395,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [animatedArtwork, setAnimatedArtwork] = useState<PlayerAnimatedArtworkResponse | null>(null);
   const [musicVideo, setMusicVideo] = useState<PlayerMusicVideoResponse | null>(null);
   const [loadingMusicVideo, setLoadingMusicVideo] = useState(false);
-  const [nextMusicVideoId, setNextMusicVideoId] = useState<string | null>(null);
   const [related, setRelated] = useState<PlayerRelatedResponse | null>(null);
   const [loadingRelated, setLoadingRelated] = useState(false);
   const relatedCacheRef = useRef<Map<string, PlayerRelatedResponse>>(new Map());
@@ -1248,14 +1246,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       ]);
       if (cancelled) return;
 
-      // Phase 3: preload current track's video frames (and alternate audio URL) last.
+      // Phase 3: mount current track's video element last (URL resolution is kicked off eagerly below).
       if (playMode !== "video" && activeMusicVideoId && !videoError) {
-        const alternateAudioIds =
-          activeMusicVideoId !== currentTrack.video_id ? [activeMusicVideoId] : [];
-        void prefetchPlayerStreams(alternateAudioIds, {
-          videoIds: [activeMusicVideoId],
-          quality: videoQuality,
-        });
         phase3Timer = setTimeout(() => {
           if (!cancelled) setVideoPreloadReady(true);
         }, 120);
@@ -1284,17 +1276,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     videoQuality,
   ]);
 
+  // Kick off the current track's yt-dlp video extraction as soon as its official MV id is known
+  // (without waiting for lyrics or next-track cover art). One video extraction warms both caches.
+  useEffect(() => {
+    if (!activeMusicVideoId || videoError) return;
+    void prefetchPlayerStreams([], {
+      videoIds: [activeMusicVideoId],
+      quality: videoQuality,
+    });
+  }, [activeMusicVideoId, videoQuality, videoError]);
+
   // In video mode, resolve the next official video's audio and video URLs early.
   useEffect(() => {
-    if (playMode !== "video" || currentIndex < 0) {
-      setNextMusicVideoId(null);
-      return;
-    }
+    if (playMode !== "video" || currentIndex < 0) return;
     const nextTrack = queue[currentIndex + 1];
-    if (!nextTrack) {
-      setNextMusicVideoId(null);
-      return;
-    }
+    if (!nextTrack) return;
     let cancelled = false;
     getMusicVideo(nextTrack.video_id, {
       title: nextTrack.title,
@@ -1302,19 +1298,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       durationSeconds: nextTrack.duration_seconds,
     })
       .then((result) => {
-        if (cancelled || !result.available || !result.music_video_id) {
-          if (!cancelled) setNextMusicVideoId(null);
-          return;
-        }
-        setNextMusicVideoId(result.music_video_id);
-        return prefetchPlayerStreams([result.music_video_id], {
+        if (cancelled || !result.available || !result.music_video_id) return;
+        return prefetchPlayerStreams([], {
           videoIds: [result.music_video_id],
           quality: videoQuality,
         });
       })
-      .catch(() => {
-        if (!cancelled) setNextMusicVideoId(null);
-      });
+      .catch(() => {});
     return () => { cancelled = true; };
   }, [currentIndex, queue, playMode, videoQuality]);
 
@@ -1847,21 +1837,37 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (!audio || !video || videoError || video.readyState < 2 || video.seeking) return;
 
       if (!audio.paused && !pausedForVideoRef.current) {
-        const drift = Math.abs(video.currentTime - audio.currentTime);
+        const rawDrift = audio.currentTime - video.currentTime;
+        const absDrift = Math.abs(rawDrift);
         const nowMs = Date.now();
-        if (drift > 0.6 && video.readyState >= 3 && nowMs - lastVideoResyncAtRef.current > 1200) {
+        if (absDrift > 1.5 && video.readyState >= 3 && nowMs - lastVideoResyncAtRef.current > 2500) {
           lastVideoResyncAtRef.current = nowMs;
+          if (video.playbackRate !== 1) video.playbackRate = 1;
           video.currentTime = audio.currentTime;
+        } else if (absDrift > 0.15 && video.readyState >= 3) {
+          // Gently slew playbackRate instead of hard-seeking so Chromium keeps its buffered frames.
+          const targetRate = rawDrift > 0 ? (absDrift > 0.6 ? 1.06 : 1.03) : (absDrift > 0.6 ? 0.94 : 0.97);
+          if (Math.abs(video.playbackRate - targetRate) > 0.005) {
+            video.playbackRate = targetRate;
+          }
+        } else if (video.playbackRate !== 1) {
+          video.playbackRate = 1;
         }
         if (video.paused && !videoBuffering) {
           video.play().catch(() => {});
         }
       } else if (audio.paused && !video.paused) {
+        if (video.playbackRate !== 1) video.playbackRate = 1;
         video.pause();
       }
     }, 350);
 
-    return () => clearInterval(syncInterval);
+    return () => {
+      clearInterval(syncInterval);
+      if (videoRef.current && videoRef.current.playbackRate !== 1) {
+        videoRef.current.playbackRate = 1;
+      }
+    };
   }, [effectiveEngine, playMode, activeMusicVideoId, videoError, videoBuffering]);
 
   const pauseAudioForVideoBuffer = useCallback(() => {
@@ -1918,10 +1924,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setVideoBuffering(false);
     setVideoError(null);
 
-    if (Math.abs(video.currentTime - audio.currentTime) > 0.6) {
+    if (Math.abs(video.currentTime - audio.currentTime) > 1.5) {
       const nowMs = Date.now();
-      if (nowMs - lastVideoResyncAtRef.current > 1200) {
+      if (nowMs - lastVideoResyncAtRef.current > 2500) {
         lastVideoResyncAtRef.current = nowMs;
+        if (video.playbackRate !== 1) video.playbackRate = 1;
         video.currentTime = audio.currentTime;
       }
     }
@@ -3251,21 +3258,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       <PlayerProgressContext.Provider value={progressContextValue}>
         {children}
 
-        {/* Current track's <video> is mounted once in CustomVideoPlayer (reused for preload + playback). */}
-
-        {playMode === "video" && nextMusicVideoId && nextMusicVideoId !== activeMusicVideoId && (
-          <video
-            key={`next-preload-${nextMusicVideoId}-${videoQuality}`}
-            src={getPlayerVideoUrl(nextMusicVideoId, videoQuality)}
-            crossOrigin="anonymous"
-            muted
-            playsInline
-            preload="auto"
-            aria-hidden="true"
-            tabIndex={-1}
-            style={{ position: "fixed", left: "-10000px", top: 0, width: 1, height: 1, opacity: 0 }}
-          />
-        )}
+        {/* Current track's <video> is mounted once in CustomVideoPlayer (reused for preload + playback).
+            Next-track URL resolution is prefetched via prefetchPlayerStreams without downloading a
+            second full video stream in parallel. */}
 
         {/* Dual hidden HTML5 audio decks (Deck A & Deck B) for seamless streaming & beat-matched crossfades */}
         {(["A", "B"] as const).map((deck) => (

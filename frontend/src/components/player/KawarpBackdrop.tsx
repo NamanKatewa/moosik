@@ -57,7 +57,7 @@ export const TINT_DARK: [number, number, number] = [0.03, 0.03, 0.05];
 // hook requestVideoFrameCallback and run texImage2D(UNPACK_FLIP_Y_WEBGL) on full 1080p frames.
 const VIDEO_PROXY_WIDTH = 64;
 const VIDEO_PROXY_HEIGHT = 36;
-const VIDEO_PROXY_INTERVAL_MS = 180;
+const VIDEO_PROXY_INTERVAL_MS = 1000;
 
 function detectWebGLSupport(): boolean {
   if (typeof window === "undefined") return false;
