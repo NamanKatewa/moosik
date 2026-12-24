@@ -581,6 +581,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     tr.outgoingEl = null;
     tr.incomingEl = null;
     tr.handedOver = false;
+    forceMixNowRef.current = false;
     setMixArtworkPair(null);
   }, [getStandbyAudio, resetDeckAudioProcessing]);
 
@@ -1031,6 +1032,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       playMode === "song" &&
       repeatMode !== "one" &&
       hasMixTarget &&
+      mixStatus.phase === "ready" &&
       !mixTransitionRef.current.active
     ) {
       triggerMixNow();
@@ -1109,7 +1111,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     } else {
       setIsPlaying(false);
     }
-  }, [queue, currentIndex, repeatMode, shuffle, autoRadio, currentTrack, effectiveEngine, playMode, autoMix, isPlaying, triggerMixNow, setProgressSafe, rememberPlayedTrack, updateTrackWithTransition, cancelMixTransition]);
+  }, [queue, currentIndex, repeatMode, shuffle, autoRadio, currentTrack, effectiveEngine, playMode, autoMix, isPlaying, mixStatus.phase, triggerMixNow, setProgressSafe, rememberPlayedTrack, updateTrackWithTransition, cancelMixTransition]);
 
   useEffect(() => {
     nextTrackRef.current = nextTrack;
@@ -2703,6 +2705,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     let analysisB: TrackBeatAnalysis | null = null;
     let preloadedStandby = false;
     let triggered = false;
+    forceMixNowRef.current = false;
 
     setMixStatus({
       phase: "analyzing",
@@ -2727,7 +2730,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           abortCtrl.signal
         ),
       ]);
-      if (abortCtrl.signal.aborted) return;
+      if (abortCtrl.signal.aborted || triggered || mixTransitionRef.current.active) return;
       analysisA = a;
       analysisB = b;
 
@@ -3020,6 +3023,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       abortCtrl.abort();
       clearTimeout(analysisStartTimer);
       clearInterval(pollId);
+      forceMixNowRef.current = false;
+      if (preloadedStandby && !mixTransitionRef.current.active) {
+        const standby = getStandbyAudio();
+        if (standby && standby !== audioRef.current) {
+          standby.pause();
+          standby.removeAttribute("src");
+          resetDeckAudioProcessing(standby);
+        }
+      }
     };
   }, [
     autoMix,
