@@ -172,7 +172,7 @@ export default function LibraryPage() {
             {(
               [
                 { id: "playlists", label: "Playlists" },
-                { id: "history", label: "Your History" },
+                { id: "history", label: "History" },
               ] as const
             ).map((item) => (
               <button
@@ -214,10 +214,10 @@ export default function LibraryPage() {
                 <div className="rounded-xl bg-[#0F0F0F] border border-white/10 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
                     <h2 className="text-base font-semibold text-white">
-                      Connect YouTube Music to sync your playlists
+                      Connect YouTube Music to bring your shelves over
                     </h2>
                     <p className="text-sm text-[#AAAAAA] mt-1">
-                      Paste your browser headers in Settings to load your private playlists and Liked Music.
+                      Sign in or paste your browser headers in Settings to load your playlists and Liked Music.
                     </p>
                   </div>
                   <Link
@@ -313,7 +313,7 @@ export default function LibraryPage() {
                   ))}
                 </div>
               ) : history.length === 0 ? (
-                <p className="text-sm text-[#AAAAAA]">No recent listening history found.</p>
+                <p className="text-sm text-[#AAAAAA]">Nothing played yet. Put a record on.</p>
               ) : (
                 <div className="divide-y divide-white/[0.06]">
                   {history.map((t, idx) => (

@@ -109,7 +109,7 @@ export default function RabbitHoleTrail({ initialSeed }: RabbitHoleTrailProps) {
       const seedA = overrideSeed?.artist ?? tip?.track.artist ?? effectiveSeed?.artist;
       const seedV = overrideSeed?.video_id ?? tip?.track.video_id ?? effectiveSeed?.video_id ?? undefined;
       if (!seedT && !seedA) {
-        setErrorMsg("Play a song first to start a Rabbit Hole.");
+        setErrorMsg("Put a song on first to start a trail.");
         return;
       }
       const exclude = currentTrail.map(
@@ -135,7 +135,7 @@ export default function RabbitHoleTrail({ initialSeed }: RabbitHoleTrailProps) {
         setTrail([...currentTrail, first]);
         setAlternates(uniqueAlts);
       } else {
-        setErrorMsg("No matching next step found from here. Try another move or reset.");
+        setErrorMsg("Nothing followed cleanly from that track. Try another turn or reset.");
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Could not load the next step.");

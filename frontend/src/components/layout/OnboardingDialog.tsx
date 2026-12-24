@@ -107,10 +107,10 @@ export default function OnboardingDialog() {
         />
 
         <h1 id="welcome-title" className="mt-5 text-3xl font-semibold tracking-tight text-white">
-          Welcome to moosik
+          Bring taste back into your life.
         </h1>
         <p className="mt-2.5 text-sm leading-6 text-white/60">
-          Everything stays local on your device. Connect YouTube Music to sync your playlists and library, or jump straight in.
+          Experience music and art the way they were meant to be experienced. Connect YouTube Music to sync your playlists and library, or jump straight in. Everything stays local.
         </p>
 
         {runtime && !isReady && (

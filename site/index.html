@@ -3,92 +3,73 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>moosik: A music player built to be worth looking at</title>
+    <title>moosik: Bring taste back into your life</title>
     <meta
       name="description"
-      content="Visualizer, word-by-word karaoke, music videos, Auto Beat-Match Mix, and calm playback. Everything stays local."
+      content="Experience music and art the way they were meant to be experienced. Local-first desktop music player with audio-reactive visuals, karaoke, music videos, and Auto Beat-Match Mix."
     />
-    <link rel="stylesheet" href="styles.css?v=13" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&family=Syne:wght@700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
     <canvas id="reactive-bg" aria-hidden="true"></canvas>
 
-    <main>
-      <section class="hero">
-        <h1>A music player built<br />to be worth looking at.</h1>
-        <p class="subtitle">
-          Visualizer, word-by-word karaoke, music videos, and Auto Beat-Match Mix.
-          Everything stays local.
-        </p>
+    <main id="top">
+      <section class="hero" aria-label="Introduction">
+        <div class="hero-inner">
+          <h1>Bring taste back<br />into your life.</h1>
+          <p class="subtitle">
+            Experience music and art the way they were meant to be experienced.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" id="secondary-install" href="#install">Install via terminal</a>
+            <a class="btn btn-secondary" id="primary-download" href="https://github.com/NamanKatewa/moosik/releases/latest">
+              Download for&nbsp;<span id="detected-os">Desktop</span>
+            </a>
+          </div>
+        </div>
 
-        <div class="showcase-frame" aria-label="moosik desktop app preview">
+        <a class="scroll-cue" href="#preview" aria-label="Scroll to preview">
+          <span>Preview</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 5v14" />
+            <path d="m19 12-7 7-7-7" />
+          </svg>
+        </a>
+      </section>
+
+      <section class="showcase" id="preview" aria-label="moosik desktop app preview">
+        <div class="showcase-frame" id="showcase-frame">
           <video
             id="hero-video"
-            src="media/hero.mp4?v=2"
-            autoplay
+            src="media/hero.mp4"
+            muted
             loop
             playsinline
-            preload="auto"
+            preload="metadata"
           ></video>
           <button class="sound-toggle" id="sound-toggle" type="button" aria-label="Toggle video sound"></button>
         </div>
 
         <div class="hero-brand hero-brand-below">
-          <img class="brand-logo" src="media/logo.png" alt="moosik logo" width="72" height="72" />
+          <img class="brand-logo" src="media/logo.png" alt="moosik logo" width="128" height="128" />
           <span>moosik</span>
         </div>
 
-        <div class="hero-actions">
-          <a class="btn btn-primary" id="primary-download" href="https://github.com/NamanKatewa/moosik/releases/latest">
-            Download for&nbsp;<span id="detected-os">Desktop</span>
-          </a>
-          <a class="btn btn-secondary" id="secondary-install" href="#install">Install via terminal</a>
-        </div>
-      </section>
-
-      <section class="features" id="features">
-        <div class="section-head">
-          <h2>Reactive by default.</h2>
-          <p>Every surface responds to what is playing, while your library and sessions stay local.</p>
-        </div>
-        <div class="feature-grid">
-          <article class="feature-card">
-            <span class="feature-tag">Visuals</span>
-            <h3>Visualizer &amp; Music Videos</h3>
-            <p>Watch live visuals pulse to the beat, switch to animated album art, or play official music videos.</p>
-          </article>
-          <article class="feature-card">
-            <span class="feature-tag">Lyrics</span>
-            <h3>Word-by-Word Karaoke</h3>
-            <p>Sing along with lyrics that highlight every word in time, even on tracks without built-in timing.</p>
-          </article>
-          <article class="feature-card">
-            <span class="feature-tag">Mixing</span>
-            <h3>Beat-Matched Transitions</h3>
-            <p>Songs blend smoothly from one track to the next, matching tempo and rhythm like a live DJ.</p>
-          </article>
-          <article class="feature-card">
-            <span class="feature-tag">Playlists</span>
-            <h3>Bring Your Spotify Library</h3>
-            <p>Move your public or private Spotify playlists straight into YouTube Music in a few clicks.</p>
-          </article>
-          <article class="feature-card">
-            <span class="feature-tag">Discovery</span>
-            <h3>Atlas (Beta)</h3>
-            <p>Walk your listening history with Rabbit Hole trails, Weather, audio-reactive Constellations, Play History, and Crate Dig.</p>
-          </article>
-          <article class="feature-card">
-            <span class="feature-tag">Browse</span>
-            <h3>Explore &amp; Search</h3>
-            <p>Exact-match search across charts, moods, and full artist discographies, plus the songs already in your library.</p>
-          </article>
-        </div>
+        <p class="manifesto">
+          No feed trying to decide what plays next. Just album color filling the room, word-by-word lyrics, beat-matched mixes, and a library that stays on your machine.
+        </p>
       </section>
 
       <section class="install" id="install">
-        <div class="section-head">
+        <div class="install-head">
           <h2>Get moosik.</h2>
-          <p>Pick your device for the quickest way to install.</p>
+          <p>Pick your system and run it locally.</p>
         </div>
 
         <div class="os-tabs" role="tablist" aria-label="Operating system">
@@ -103,7 +84,7 @@
             <span class="install-badge" id="terminal-badge">Recommended for macOS</span>
           </div>
           <div class="terminal-box">
-            <code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/NamanKatewa/moosik/master/site/install.sh | bash</code>
+            <code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/NamanKatewa/moosik/main/site/install.sh | bash</code>
             <button class="copy-btn" id="copy-cmd" type="button">Copy</button>
           </div>
           <p class="install-note" id="install-note">
@@ -127,6 +108,6 @@
       <p>moosik &middot; <a href="https://github.com/NamanKatewa/moosik" target="_blank" rel="noreferrer">Open source</a> desktop music player</p>
     </footer>
 
-    <script src="app.js?v=8"></script>
+    <script src="app.js"></script>
   </body>
 </html>

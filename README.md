@@ -1,8 +1,8 @@
 <div align="center">
   <img src="frontend/public/logo.png" alt="moosik" width="96" />
   <h1>moosik</h1>
-  <p><strong>A music player built to be worth looking at.</strong></p>
-  <p>Visualizer, karaoke, music videos, and calm playback. Everything stays local.</p>
+  <p><strong>Bring taste back into your life.</strong></p>
+  <p>Experience music and art the way they were meant to be experienced.</p>
 
   <p>
     <a href="https://github.com/NamanKatewa/moosik/releases">Download</a> ·

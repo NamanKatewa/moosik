@@ -42,7 +42,7 @@ function AtlasContent() {
             Atlas <span className="text-sm font-medium text-white/45">(Beta)</span>
           </h1>
           <p className="mt-1 text-xs text-[#AAAAAA]">
-            Explore your listening history and find new music from it.
+            Walk your listening history, follow what connects, and dig up records you forgot you loved.
           </p>
         </div>
 
