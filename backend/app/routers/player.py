@@ -401,6 +401,43 @@ def player_track_rating(video_id: str):
 
 
 _STREAM_HTTP_CLIENT: Optional[httpx.AsyncClient] = None
+_UPSTREAM_RANGE_CHUNK_BYTES = 2 * 1024 * 1024  # 2 MB bounded chunks bypass googlevideo open-ended pacing
+
+
+def _parse_client_range(range_header: Optional[str]) -> tuple[int, Optional[int]]:
+    """Parse a single HTTP byte range header (e.g. 'bytes=0-' or 'bytes=100-999')."""
+    if not range_header:
+        return 0, None
+    raw = range_header.strip()
+    if not raw.lower().startswith("bytes="):
+        return 0, None
+    spec = raw[6:].split(",", 1)[0].strip()
+    if "-" not in spec:
+        return 0, None
+    start_s, end_s = spec.split("-", 1)
+    start_s, end_s = start_s.strip(), end_s.strip()
+    if not start_s:
+        return 0, None
+    try:
+        start = int(start_s)
+        end = int(end_s) if end_s else None
+    except ValueError:
+        return 0, None
+    if start < 0 or (end is not None and end < start):
+        return 0, None
+    return start, end
+
+
+def _parse_content_range_total(content_range: Optional[str]) -> Optional[int]:
+    if not content_range or "/" not in content_range:
+        return None
+    total_s = content_range.rsplit("/", 1)[-1].strip()
+    if total_s == "*":
+        return None
+    try:
+        return int(total_s)
+    except ValueError:
+        return None
 
 
 def _get_stream_http_client():
@@ -425,7 +462,9 @@ async def close_player_http_client() -> None:
 
 
 async def _prefetch_worker(video_ids: List[str], video_video_ids: List[str], quality: int):
-    tasks = [resolve_stream_info(vid) for vid in video_ids[:3]]
+    # One video extraction populates both audio and video caches, so skip duplicate audio calls.
+    video_set = set(video_video_ids[:3])
+    tasks = [resolve_stream_info(vid) for vid in video_ids[:3] if vid not in video_set]
     tasks.extend(resolve_video_info(vid, quality=quality) for vid in video_video_ids[:3])
     await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -450,9 +489,21 @@ async def _proxy_range_stream(
     if not video_id or len(video_id) > 32:
         raise HTTPException(status_code=400, detail="Invalid video_id")
 
-    range_header = request.headers.get("range")
+    raw_range_header = request.headers.get("range")
+    req_start, req_end = _parse_client_range(raw_range_header)
+    use_chunked_upstream = raw_range_header is None or req_end is None or (
+        req_end - req_start + 1 > _UPSTREAM_RANGE_CHUNK_BYTES
+    )
 
-    async def open_upstream(force_refresh: bool = False):
+    def _build_upstream_range(start: int, end: Optional[int]) -> Optional[str]:
+        if not use_chunked_upstream:
+            return raw_range_header
+        chunk_end = start + _UPSTREAM_RANGE_CHUNK_BYTES - 1
+        if end is not None:
+            chunk_end = min(chunk_end, end)
+        return f"bytes={start}-{chunk_end}"
+
+    async def open_upstream(byte_range: Optional[str], force_refresh: bool = False):
         info = await resolver(force_refresh=force_refresh)
         upstream_headers = dict(info.get("headers") or {})
         # Range offsets and Content-Length must refer to the same uncompressed bytes.
@@ -460,22 +511,27 @@ async def _proxy_range_stream(
             if header.lower() == "accept-encoding":
                 del upstream_headers[header]
         upstream_headers["Accept-Encoding"] = "identity"
-        if range_header:
-            upstream_headers["Range"] = range_header
+        if byte_range:
+            upstream_headers["Range"] = byte_range
 
         client, should_close = _get_stream_http_client()
         req = client.build_request("GET", info["url"], headers=upstream_headers)
         resp = await client.send(req, stream=True)
         return client, should_close, resp, info
 
+    first_range = _build_upstream_range(req_start, req_end)
     try:
-        client, should_close, upstream_resp, info = await open_upstream(force_refresh=False)
+        client, should_close, upstream_resp, info = await open_upstream(
+            first_range, force_refresh=False
+        )
         if upstream_resp.status_code in (403, 410):
             await upstream_resp.aclose()
             if should_close:
                 await client.aclose()
             invalidator()
-            client, should_close, upstream_resp, info = await open_upstream(force_refresh=True)
+            client, should_close, upstream_resp, info = await open_upstream(
+                first_range, force_refresh=True
+            )
     except Exception as e:
         logger.error(f"{kind_label} resolution failed for {video_id}: {e}")
         detail = e.user_message if isinstance(e, StreamUnavailableError) else f"{kind_label} extraction failed: {e}"
@@ -488,32 +544,93 @@ async def _proxy_range_stream(
             await client.aclose()
         raise HTTPException(status_code=502, detail=f"Upstream {kind_label.lower()} error ({status})")
 
+    total_size = _parse_content_range_total(upstream_resp.headers.get("content-range"))
+    if total_size is None and info.get("content_length"):
+        try:
+            total_size = int(info["content_length"])
+        except (TypeError, ValueError):
+            total_size = None
+
+    # Compute the full client-facing range when we split upstream into bounded 2 MB requests.
+    response_status = upstream_resp.status_code
     response_headers = {
         "Accept-Ranges": "bytes",
         "Cache-Control": "public, max-age=3600",
     }
-    if upstream_resp.headers.get("content-range"):
-        response_headers["Content-Range"] = upstream_resp.headers["content-range"]
-    if upstream_resp.headers.get("content-length"):
-        response_headers["Content-Length"] = upstream_resp.headers["content-length"]
+    client_end: Optional[int] = req_end
+    if use_chunked_upstream and total_size is not None and total_size > 0:
+        if req_start >= total_size:
+            await upstream_resp.aclose()
+            if should_close:
+                await client.aclose()
+            raise HTTPException(status_code=416, detail="Requested range not satisfiable")
+        client_end = min(req_end, total_size - 1) if req_end is not None else total_size - 1
+        response_headers["Content-Range"] = f"bytes {req_start}-{client_end}/{total_size}"
+        response_headers["Content-Length"] = str(client_end - req_start + 1)
+        response_status = 206 if raw_range_header else 200
+    else:
+        if upstream_resp.headers.get("content-range"):
+            response_headers["Content-Range"] = upstream_resp.headers["content-range"]
+        if upstream_resp.headers.get("content-length"):
+            response_headers["Content-Length"] = upstream_resp.headers["content-length"]
+
     if info.get("height"):
         response_headers["X-Video-Quality"] = str(info["height"])
 
     content_type = upstream_resp.headers.get("content-type") or info.get("content_type") or default_mime
 
     async def stream_body():
+        nonlocal client, should_close, upstream_resp
+        pos = req_start
         try:
-            # Larger chunks reduce proxy overhead and improve video buffering throughput.
-            async for chunk in upstream_resp.aiter_bytes(chunk_size=262144):
-                yield chunk
-        finally:
-            await upstream_resp.aclose()
-            if should_close:
-                await client.aclose()
+            while True:
+                got_from_window = 0
+                try:
+                    # Larger chunks reduce proxy overhead and keep video buffering smooth.
+                    async for chunk in upstream_resp.aiter_bytes(chunk_size=262144):
+                        if not chunk:
+                            continue
+                        if use_chunked_upstream and client_end is not None:
+                            remaining = client_end - pos + 1
+                            if remaining <= 0:
+                                return
+                            if len(chunk) > remaining:
+                                chunk = chunk[:remaining]
+                        got_from_window += len(chunk)
+                        pos += len(chunk)
+                        yield chunk
+                finally:
+                    await upstream_resp.aclose()
+                    if should_close:
+                        await client.aclose()
+
+                if not use_chunked_upstream or client_end is None or pos > client_end or got_from_window == 0:
+                    return
+
+                next_end = min(pos + _UPSTREAM_RANGE_CHUNK_BYTES - 1, client_end)
+                next_range = f"bytes={pos}-{next_end}"
+                client, should_close, upstream_resp, _ = await open_upstream(
+                    next_range, force_refresh=False
+                )
+                if upstream_resp.status_code in (403, 410):
+                    await upstream_resp.aclose()
+                    if should_close:
+                        await client.aclose()
+                    invalidator()
+                    client, should_close, upstream_resp, _ = await open_upstream(
+                        next_range, force_refresh=True
+                    )
+                if upstream_resp.status_code >= 400:
+                    await upstream_resp.aclose()
+                    if should_close:
+                        await client.aclose()
+                    return
+        except Exception as e:
+            logger.debug(f"{kind_label} stream ended early for {video_id} at byte {pos}: {e}")
 
     return StreamingResponse(
         stream_body(),
-        status_code=upstream_resp.status_code,
+        status_code=response_status,
         media_type=content_type,
         headers=response_headers,
     )

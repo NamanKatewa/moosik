@@ -197,6 +197,113 @@ class TestLyricsAndVideo(unittest.TestCase):
             self.assertEqual(resp.headers.get("accept-ranges"), "bytes")
             self.assertEqual(resp.headers.get("x-video-quality"), "720")
 
+    def test_video_stream_splits_open_ended_range_into_bounded_chunks(self):
+        payload = bytes(range(256)) * 40  # 10,240 bytes
+        fake_info = {
+            "url": "https://example.com/fake-video.mp4",
+            "headers": {"User-Agent": "moosik-test"},
+            "content_type": "video/mp4",
+            "content_length": len(payload),
+            "height": 1080,
+        }
+        seen_ranges = []
+
+        class FakeUpstreamResp:
+            def __init__(self, start, end):
+                self.status_code = 206
+                self._data = payload[start : end + 1]
+                self.headers = {
+                    "content-type": "video/mp4",
+                    "content-range": f"bytes {start}-{end}/{len(payload)}",
+                    "content-length": str(len(self._data)),
+                }
+
+            async def aiter_bytes(self, chunk_size=65536):
+                yield self._data
+
+            async def aclose(self):
+                return None
+
+        class FakeAsyncClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def build_request(self, method, url, headers=None):
+                return ("GET", url, headers or {})
+
+            async def send(self, req, stream=True):
+                rng = req[2].get("Range", "")
+                seen_ranges.append(rng)
+                spec = rng.replace("bytes=", "")
+                s, e = spec.split("-")
+                start = int(s)
+                end = min(int(e), len(payload) - 1) if e else len(payload) - 1
+                return FakeUpstreamResp(start, end)
+
+            async def aclose(self):
+                return None
+
+        with (
+            patch("app.routers.player._UPSTREAM_RANGE_CHUNK_BYTES", 4096),
+            patch("app.routers.player.resolve_video_info", new=AsyncMock(return_value=fake_info)),
+            patch("app.routers.player.httpx.AsyncClient", side_effect=FakeAsyncClient),
+        ):
+            client = TestClient(app)
+            resp = client.get(
+                "/api/player/video/testvid2?quality=1080",
+                headers={"Range": "bytes=0-"},
+            )
+            self.assertEqual(resp.status_code, 206)
+            self.assertEqual(resp.content, payload)
+            self.assertEqual(resp.headers.get("content-range"), f"bytes 0-{len(payload) - 1}/{len(payload)}")
+            self.assertEqual(resp.headers.get("content-length"), str(len(payload)))
+            self.assertEqual(
+                seen_ranges,
+                ["bytes=0-4095", "bytes=4096-8191", "bytes=8192-10239"],
+            )
+
+    def test_cache_formats_from_info_warms_both_audio_and_video(self):
+        import time
+        from app.services.ytm_player import (
+            _STREAM_CACHE,
+            _VIDEO_CACHE,
+            _cache_formats_from_info,
+        )
+
+        vid = "vidCacheBoth1"
+        _STREAM_CACHE.pop(vid, None)
+        for q in (360, 480, 720, 1080):
+            _VIDEO_CACHE.pop((vid, q), None)
+
+        info = {
+            "http_headers": {"User-Agent": "moosik-test"},
+            "formats": [
+                {
+                    "url": "https://example.com/v720.mp4",
+                    "ext": "mp4",
+                    "vcodec": "avc1.64001f",
+                    "acodec": "none",
+                    "protocol": "https",
+                    "height": 720,
+                    "filesize": 123456,
+                },
+                {
+                    "url": "https://example.com/a140.m4a",
+                    "ext": "m4a",
+                    "vcodec": "none",
+                    "acodec": "mp4a.40.2",
+                    "protocol": "https",
+                    "abr": 128,
+                    "filesize": 45678,
+                },
+            ],
+        }
+        heights = _cache_formats_from_info(vid, info, time.time() + 3600)
+        self.assertEqual(heights, [720])
+        self.assertEqual(_VIDEO_CACHE[(vid, 720)]["url"], "https://example.com/v720.mp4")
+        self.assertEqual(_STREAM_CACHE[vid]["url"], "https://example.com/a140.m4a")
+        self.assertEqual(_STREAM_CACHE[vid]["content_type"], "audio/mp4")
+
     def test_watch_singular_thumbnail_and_related_sections(self):
         from app.services.ytm_player import _RELATED_CACHE, _normalize_track
 

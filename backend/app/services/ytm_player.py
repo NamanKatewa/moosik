@@ -2512,6 +2512,92 @@ def update_cached_track_rating(video_id: str, rating: str) -> None:
             _PLAYLIST_CACHE.pop(k, None)
 
 
+def _cache_formats_from_info(video_id: str, info: Dict[str, Any], expires_at: float) -> List[int]:
+    """Opportunistically cache both audio-only and H.264 MP4 video formats from one yt-dlp extract."""
+    formats = [f for f in (info.get("formats") or []) if isinstance(f, dict)]
+    base_headers = info.get("http_headers") or {}
+
+    avail_heights = sorted(
+        {
+            int(f["height"])
+            for f in formats
+            if f.get("vcodec") not in (None, "none")
+            and str(f.get("protocol", "")).startswith("http")
+            and isinstance(f.get("height"), (int, float))
+            and int(f["height"]) in (360, 480, 720, 1080)
+        }
+    )
+
+    for f in formats:
+        fh = f.get("height")
+        furl = f.get("url")
+        if (
+            fh in (360, 480, 720, 1080)
+            and furl
+            and f.get("ext") == "mp4"
+            and str(f.get("vcodec") or "").startswith("avc1")
+            and str(f.get("protocol") or "").startswith("http")
+        ):
+            key = (video_id, int(fh))
+            existing = _VIDEO_CACHE.get(key)
+            if not existing or existing["expires_at"] <= time.time():
+                flen = f.get("filesize") or f.get("filesize_approx")
+                _lru_put(
+                    _VIDEO_CACHE,
+                    key,
+                    {
+                        "url": furl,
+                        "headers": f.get("http_headers") or base_headers,
+                        "content_type": "video/mp4",
+                        "content_length": int(flen) if flen else None,
+                        "ext": "mp4",
+                        "height": int(fh),
+                        "available_qualities": avail_heights,
+                        "expires_at": expires_at,
+                    },
+                    MAX_STREAM_CACHE_ITEMS,
+                )
+
+    # Also cache the best direct HTTP audio-only format so switching to Video mode or playing
+    # an MV's audio doesn't trigger a second 7-15s yt-dlp extraction.
+    existing_audio = _STREAM_CACHE.get(video_id)
+    if not existing_audio or existing_audio["expires_at"] <= time.time():
+        audio_candidates = [
+            f
+            for f in formats
+            if f.get("url")
+            and f.get("acodec") not in (None, "none")
+            and f.get("vcodec") in (None, "none")
+            and str(f.get("protocol") or "").startswith("http")
+        ]
+        if audio_candidates:
+            def _audio_rank(f: Dict[str, Any]):
+                ext = f.get("ext") or ""
+                pref = 2 if ext == "m4a" else (1 if ext == "webm" else 0)
+                abr = float(f.get("abr") or f.get("tbr") or 0)
+                return (pref, abr)
+
+            best_a = max(audio_candidates, key=_audio_rank)
+            a_ext = best_a.get("ext") or "m4a"
+            a_mime = "audio/mp4" if a_ext == "m4a" else ("audio/webm" if a_ext == "webm" else "audio/mpeg")
+            a_len = best_a.get("filesize") or best_a.get("filesize_approx")
+            _lru_put(
+                _STREAM_CACHE,
+                video_id,
+                {
+                    "url": best_a["url"],
+                    "headers": best_a.get("http_headers") or base_headers,
+                    "content_type": a_mime,
+                    "content_length": int(a_len) if a_len else None,
+                    "ext": a_ext,
+                    "expires_at": expires_at,
+                },
+                MAX_STREAM_CACHE_ITEMS,
+            )
+
+    return avail_heights
+
+
 def _extract_ytdlp_stream_sync(video_id: str) -> Dict[str, Any]:
     url = f"https://music.youtube.com/watch?v={video_id}"
     info = _ytdlp_extract(url, "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best")
@@ -2521,13 +2607,15 @@ def _extract_ytdlp_stream_sync(video_id: str) -> Dict[str, Any]:
     ext = info.get("ext") or "m4a"
     content_type = "audio/mp4" if ext == "m4a" else ("audio/webm" if ext == "webm" else "audio/mpeg")
     content_length = info.get("filesize") or info.get("filesize_approx")
+    expires_at = time.time() + STREAM_CACHE_TTL_SECONDS
+    _cache_formats_from_info(video_id, info, expires_at)
     return {
         "url": stream_url,
         "headers": info.get("http_headers") or {},
         "content_type": content_type,
         "content_length": int(content_length) if content_length else None,
         "ext": ext,
-        "expires_at": time.time() + STREAM_CACHE_TTL_SECONDS,
+        "expires_at": expires_at,
     }
 
 
@@ -2590,55 +2678,12 @@ def _extract_ytdlp_video_sync(video_id: str, quality: int = 720) -> Dict[str, An
     content_length = info.get("filesize") or info.get("filesize_approx")
     height = info.get("height") or q
 
-    avail_heights = sorted(
-        {
-            int(f["height"])
-            for f in (info.get("formats") or [])
-            if isinstance(f, dict)
-            and f.get("vcodec") not in (None, "none")
-            and str(f.get("protocol", "")).startswith("http")
-            and isinstance(f.get("height"), (int, float))
-            and int(f["height"]) in (360, 480, 720, 1080)
-        }
-    )
-
-    # Opportunistically cache direct HTTP H.264 MP4 variants for instant quality switching
-    base_headers = info.get("http_headers") or {}
     expires_at = time.time() + STREAM_CACHE_TTL_SECONDS
-    for f in info.get("formats") or []:
-        if not isinstance(f, dict):
-            continue
-        fh = f.get("height")
-        furl = f.get("url")
-        if (
-            fh in (360, 480, 720, 1080)
-            and furl
-            and f.get("ext") == "mp4"
-            and str(f.get("vcodec") or "").startswith("avc1")
-            and str(f.get("protocol") or "").startswith("http")
-        ):
-            key = (video_id, int(fh))
-            if key not in _VIDEO_CACHE:
-                flen = f.get("filesize") or f.get("filesize_approx")
-                _lru_put(
-                    _VIDEO_CACHE,
-                    key,
-                    {
-                        "url": furl,
-                        "headers": f.get("http_headers") or base_headers,
-                        "content_type": "video/mp4",
-                        "content_length": int(flen) if flen else None,
-                        "ext": "mp4",
-                        "height": int(fh),
-                        "available_qualities": avail_heights,
-                        "expires_at": expires_at,
-                    },
-                    MAX_STREAM_CACHE_ITEMS,
-                )
+    avail_heights = _cache_formats_from_info(video_id, info, expires_at)
 
     return {
         "url": stream_url,
-        "headers": base_headers,
+        "headers": info.get("http_headers") or {},
         "content_type": content_type,
         "content_length": int(content_length) if content_length else None,
         "ext": ext,
