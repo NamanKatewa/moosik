@@ -1018,7 +1018,7 @@ export default function BetterLyricsView({
     if (lyricsViewStyle === "hide") {
       return <div className="min-h-[88px]" />;
     }
-    const isSyncingWords = lyrics.auto_sync_status === "syncing";
+    const isSyncingWords = lyrics.auto_sync_status === "syncing" && isWordKinetic;
     const activePrepared = activeLineIndex >= 0 ? preparedSyncedLines[activeLineIndex] : null;
     if (!hasSynced) {
       const nonEmptyPlain = plainLines.map((s) => s.trim()).filter(Boolean);
@@ -1244,7 +1244,7 @@ export default function BetterLyricsView({
               }`}
             >
               <span>{lyrics.source || "Lyrics"}</span>
-              {(loading || lyrics.auto_sync_status === "syncing") && (
+              {(loading || (lyrics.auto_sync_status === "syncing" && isWordKinetic)) && (
                 <Loader2 className="h-3 w-3 animate-spin text-white/60" />
               )}
               {sources.length > 1 && <ChevronDown className="h-3 w-3 opacity-70" />}
