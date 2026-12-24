@@ -251,21 +251,38 @@ def _ytdlp_base_opts() -> Dict[str, Any]:
     return opts
 
 
+_YTDLP_FAST_EXTRACTOR_ARGS = {
+    "youtube": {
+        "player_client": ["tv_downgraded"],
+        "skip": ["webpage", "dash", "hls", "translated_subs"],
+    }
+}
+
+
 def _ytdlp_extract(url: str, fmt: str) -> Dict[str, Any]:
-    """Extract info with yt-dlp, refreshing cookies once if YouTube rejects the session."""
-    for attempt in range(2):
+    """Extract info with yt-dlp using the single-client fast path, falling back to full extract if needed."""
+    attempts = (
+        (_YTDLP_FAST_EXTRACTOR_ARGS, False),
+        (None, False),
+        (None, True),
+    )
+    last_exc: Optional[StreamUnavailableError] = None
+    for extractor_args, refresh_cookies in attempts:
+        if refresh_cookies:
+            _refresh_cookie_file(force=True)
         ydl_opts = _ytdlp_base_opts()
         ydl_opts["format"] = fmt
+        if extractor_args is not None:
+            ydl_opts["extractor_args"] = extractor_args
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 return ydl.extract_info(url, download=False)
         except Exception as exc:
             classified = _classify_stream_error(exc)
-            if attempt == 0 and classified.code in ("youtube_verification", "youtube_format"):
-                _refresh_cookie_file(force=True)
-                continue
-            raise classified
-    raise StreamUnavailableError("Stream extraction failed.", "stream_unavailable")
+            last_exc = classified
+            if classified.code not in ("youtube_verification", "youtube_format"):
+                raise classified
+    raise last_exc or StreamUnavailableError("Stream extraction failed.", "stream_unavailable")
 
 
 # Short-lived feed and browse caches to keep navigation snappy
@@ -2599,7 +2616,8 @@ def _cache_formats_from_info(video_id: str, info: Dict[str, Any], expires_at: fl
 
 
 def _extract_ytdlp_stream_sync(video_id: str) -> Dict[str, Any]:
-    url = f"https://music.youtube.com/watch?v={video_id}"
+    # Use www.youtube.com instead of music.youtube.com to avoid the extra web_music client + second node run.
+    url = f"https://www.youtube.com/watch?v={video_id}"
     info = _ytdlp_extract(url, "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best")
     stream_url = info.get("url")
     if not stream_url:
