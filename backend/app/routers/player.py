@@ -21,6 +21,7 @@ from ..models import (
     PlayerLyricsResponse,
     PlayerLyricsTranslateRequest,
     PlayerLyricsTranslateResponse,
+    PlayerMusicVideoOffsetResponse,
     PlayerMusicVideoResponse,
     PlayerPrefetchRequest,
     PlayerRelatedResponse,
@@ -35,6 +36,7 @@ from ..models import (
 from ..services.animated_artwork import get_animated_artwork_for_track
 from ..services.artwork_cache import get_cached_artwork, prewarm_artwork_urls
 from ..services.lyrics_service import get_rich_lyrics_for_video, translate_lyrics_lines
+from ..services.video_offset_service import compute_video_audio_offset_ms
 from ..services.ytm_client import YTMService
 from ..services.ytm_player import (
     StreamUnavailableError,
@@ -103,6 +105,35 @@ async def player_animated_artwork(
     except Exception as e:
         logger.debug(f"Animated artwork lookup skipped for {video_id}: {e}")
         return PlayerAnimatedArtworkResponse(video_id=video_id, source="none")
+
+
+@router.get("/music-video/{video_id}/offset", response_model=PlayerMusicVideoOffsetResponse)
+async def player_music_video_offset(
+    video_id: str,
+    music_video_id: str = Query(...),
+    duration: Optional[int] = Query(None),
+    mv_duration: Optional[int] = Query(None),
+):
+    """Estimate the audio offset (ms) between a song and its official music video."""
+    try:
+        res = await compute_video_audio_offset_ms(
+            song_id=video_id,
+            music_video_id=music_video_id,
+            song_duration_sec=duration,
+            mv_duration_sec=mv_duration,
+        )
+        return PlayerMusicVideoOffsetResponse(**res)
+    except Exception as e:
+        logger.debug(f"Music video offset lookup skipped for {video_id} -> {music_video_id}: {e}")
+        return PlayerMusicVideoOffsetResponse(
+            song_id=video_id,
+            music_video_id=music_video_id,
+            offset_ms=0,
+            confidence=0.0,
+            detected=False,
+            mode="unknown",
+            segments=[],
+        )
 
 
 @router.get("/music-video/{video_id}", response_model=PlayerMusicVideoResponse)

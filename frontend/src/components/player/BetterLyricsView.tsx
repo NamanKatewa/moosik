@@ -8,11 +8,14 @@ import {
   SyncedLyricLine,
   translatePlayerLyrics,
 } from "@/lib/api";
+import { mapMvTimeToSongTime, mapSongTimeToMvTime, VideoAlignmentSegment } from "@/lib/videoTimeMap";
 
 interface BetterLyricsViewProps {
   videoId: string;
   syncMode: "song" | "video";
   syncTargetId: string;
+  autoSyncOffsetMs?: number;
+  autoSyncSegments?: VideoAlignmentSegment[];
   lyrics: PlayerLyricsResponse | null;
   loading: boolean;
   isPlaying: boolean;
@@ -360,6 +363,8 @@ export default function BetterLyricsView({
   videoId,
   syncMode,
   syncTargetId,
+  autoSyncOffsetMs = 0,
+  autoSyncSegments,
   lyrics: lyricsProp,
   loading,
   isPlaying,
@@ -465,34 +470,8 @@ export default function BetterLyricsView({
   const [translations, setTranslations] = useState<string[]>([]);
   const [romanizations, setRomanizations] = useState<string[]>([]);
   const [displayMode, setDisplayMode] = useState<LyricsDisplayMode>("all");
-  const [syncOffsetMs, setSyncOffsetMs] = useState(0);
-  const [showSyncPanel, setShowSyncPanel] = useState(false);
-  const [syncOffsetInput, setSyncOffsetInput] = useState("0");
-  const syncStorageKey = syncMode === "song"
-    ? `moosik_lyrics_offset_${videoId}`
-    : `moosik_lyrics_offset_video_${videoId}_${syncTargetId}`;
-
-  useEffect(() => {
-    setSyncOffsetInput(formatSyncOffset(syncOffsetMs));
-  }, [syncOffsetMs]);
-
-  useEffect(() => {
-    try {
-      const saved = Number(localStorage.getItem(syncStorageKey) || 0);
-      setSyncOffsetMs(Number.isFinite(saved) ? saved : 0);
-    } catch { setSyncOffsetMs(0); }
-    setShowSyncPanel(false);
-  }, [syncStorageKey]);
-
-  const saveSyncOffset = useCallback((offsetMs: number) => {
-    if (!Number.isFinite(offsetMs)) return;
-    setSyncOffsetMs(offsetMs);
-    try { localStorage.setItem(syncStorageKey, String(offsetMs)); } catch {}
-  }, [syncStorageKey]);
-
-  const adjustSyncOffset = useCallback((delta: number) => {
-    saveSyncOffset(syncOffsetMs + delta);
-  }, [saveSyncOffset, syncOffsetMs]);
+  const syncOffsetMs = syncMode === "video" ? autoSyncOffsetMs : 0;
+  const syncSegments = syncMode === "video" ? autoSyncSegments : undefined;
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
@@ -733,7 +712,11 @@ export default function BetterLyricsView({
     if (activeLineIndex >= 0) {
       const parts = syncedLines[activeLineIndex]?.parts;
       if (parts && parts.length > 0) {
-        const nowMs = Math.round(getPlaybackTimeSec() * 1000) - syncOffsetMs;
+        const nowMs = mapMvTimeToSongTime(
+          Math.round(getPlaybackTimeSec() * 1000),
+          syncSegments,
+          syncOffsetMs
+        );
         const nextWordIdx = findActiveWordIndex(parts, nowMs);
         if (nextWordIdx !== activeWordIdxRef.current) {
           activeWordIdxRef.current = nextWordIdx;
@@ -754,7 +737,7 @@ export default function BetterLyricsView({
       activeWordIdxRef.current = -1;
       setActiveWordIndex(-1);
     }
-  }, [activeLineIndex, syncedLines, getPlaybackTimeSec, reducedMotion, syncOffsetMs, lyricsViewStyle]);
+  }, [activeLineIndex, syncedLines, getPlaybackTimeSec, reducedMotion, syncOffsetMs, syncSegments, lyricsViewStyle]);
 
   // 60fps imperative loop: only triggers React re-render when active line advances, never per frame
   useEffect(() => {
@@ -767,7 +750,11 @@ export default function BetterLyricsView({
     }
 
     const syncAtCurrentTime = () => {
-      const nowMs = Math.round(getPlaybackTimeSec() * 1000) - syncOffsetMs;
+      const nowMs = mapMvTimeToSongTime(
+        Math.round(getPlaybackTimeSec() * 1000),
+        syncSegments,
+        syncOffsetMs
+      );
       const nextIdx = findActiveLineIndex(
         syncedLines,
         nowMs,
@@ -823,6 +810,7 @@ export default function BetterLyricsView({
     getPlaybackTimeSec,
     reducedMotion,
     syncOffsetMs,
+    syncSegments,
   ]);
 
   const prevLayoutRef = useRef<{
@@ -976,10 +964,10 @@ export default function BetterLyricsView({
     (startMs?: number | null) => {
       if (typeof startMs === "number") {
         setManualScrollLock(false);
-        onSeek((startMs + syncOffsetMs) / 1000);
+        onSeek(mapSongTimeToMvTime(startMs, syncSegments, syncOffsetMs) / 1000);
       }
     },
-    [onSeek, syncOffsetMs]
+    [onSeek, syncOffsetMs, syncSegments]
   );
 
   // Show nothing only while the initial lyrics fetch is loading; keep line-by-line visible while auto-sync runs.

@@ -9,6 +9,7 @@ import {
   Rgb,
   sampleColorsFromSource,
 } from "@/lib/liveColorSampler";
+import { mapMvTimeToSongTime, VideoAlignmentSegment } from "@/lib/videoTimeMap";
 
 interface SwissPosterLyricsProps {
   track: PlayerTrackItem;
@@ -21,6 +22,8 @@ interface SwissPosterLyricsProps {
   isPlaying: boolean;
   active: boolean;
   getPlaybackTimeSec: () => number;
+  autoSyncOffsetMs?: number;
+  autoSyncSegments?: VideoAlignmentSegment[];
 }
 
 interface PosterSlot {
@@ -203,6 +206,8 @@ export default function SwissPosterLyrics({
   isPlaying,
   active,
   getPlaybackTimeSec,
+  autoSyncOffsetMs = 0,
+  autoSyncSegments,
 }: SwissPosterLyricsProps) {
   const [stamps, setStamps] = useState<StampedPhrase[]>([]);
   const [activeWordIndex, setActiveWordIndex] = useState(-1);
@@ -225,6 +230,10 @@ export default function SwissPosterLyrics({
   const lastTiltDirRef = useRef<1 | -1>(1);
   const isPlayingRef = useRef(isPlaying);
   isPlayingRef.current = isPlaying;
+  const autoSyncOffsetMsRef = useRef(autoSyncOffsetMs);
+  autoSyncOffsetMsRef.current = autoSyncOffsetMs;
+  const autoSyncSegmentsRef = useRef(autoSyncSegments);
+  autoSyncSegmentsRef.current = autoSyncSegments;
   const lastColorsRef = useRef<[Rgb, Rgb]>([DEFAULT_PRIMARY_RGB, DEFAULT_SECONDARY_RGB]);
   const [tabVisible, setTabVisible] = useState(() =>
     typeof document === "undefined" ? true : !document.hidden
@@ -375,7 +384,11 @@ export default function SwissPosterLyrics({
       if (lines.length > 0) {
         let idx = 0;
         if (lyricsForTrack?.synced_lines?.length) {
-          const ms = getPlaybackTimeSec() * 1000;
+          const ms = mapMvTimeToSongTime(
+            getPlaybackTimeSec() * 1000,
+            autoSyncSegmentsRef.current,
+            autoSyncOffsetMsRef.current
+          );
           idx = -1;
           for (let i = 0; i < lines.length; i++) {
             if (ms >= lines[i].startMs - 50) idx = i;

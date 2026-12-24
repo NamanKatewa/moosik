@@ -935,6 +935,25 @@ export interface PlayerMusicVideoResponse {
   duration_seconds?: number | null;
 }
 
+export interface VideoAlignmentSegment {
+  song_start_ms: number;
+  song_end_ms: number;
+  mv_start_ms: number;
+  mv_end_ms: number;
+  offset_ms: number;
+  confidence: number;
+}
+
+export interface PlayerMusicVideoOffsetResponse {
+  song_id: string;
+  music_video_id: string;
+  offset_ms: number;
+  confidence: number;
+  detected: boolean;
+  mode?: string;
+  segments?: VideoAlignmentSegment[];
+}
+
 export interface PlayerAlbumDetail {
   browse_id: string;
   title: string;
@@ -1381,6 +1400,34 @@ export async function getMusicVideo(
     3_600_000,
     96,
     () => fetchJson<PlayerMusicVideoResponse>(`/api/player/music-video/${encodeURIComponent(videoId)}${suffix}`)
+  );
+}
+
+const _musicVideoOffsetCache = new Map<string, TimedEntry<PlayerMusicVideoOffsetResponse>>();
+
+export async function getMusicVideoOffset(
+  videoId: string,
+  musicVideoId: string,
+  durationSeconds?: number | null,
+  mvDurationSeconds?: number | null
+): Promise<PlayerMusicVideoOffsetResponse> {
+  const params = new URLSearchParams({ music_video_id: musicVideoId });
+  if (durationSeconds && durationSeconds > 0) {
+    params.set("duration", String(Math.round(durationSeconds)));
+  }
+  if (mvDurationSeconds && mvDurationSeconds > 0) {
+    params.set("mv_duration", String(Math.round(mvDurationSeconds)));
+  }
+  const cacheKey = `mvoff:${videoId}:${musicVideoId}:${Math.round(durationSeconds || 0)}:${Math.round(mvDurationSeconds || 0)}`;
+  return cachedGet(
+    _musicVideoOffsetCache,
+    cacheKey,
+    3_600_000,
+    128,
+    () =>
+      fetchJson<PlayerMusicVideoOffsetResponse>(
+        `/api/player/music-video/${encodeURIComponent(videoId)}/offset?${params.toString()}`
+      )
   );
 }
 

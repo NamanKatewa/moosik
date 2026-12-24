@@ -66,6 +66,8 @@ export default function NowPlayingSheet() {
     animatedArtwork,
     musicVideo,
     loadingMusicVideo,
+    videoLyricsOffsetMs,
+    videoLyricsSegments,
     related,
     loadingRelated,
     videoError,
@@ -429,6 +431,8 @@ export default function NowPlayingSheet() {
           isPlaying={isPlaying}
           active={sheetOpen}
           getPlaybackTimeSec={getPlaybackTimeSec}
+          autoSyncOffsetMs={showCustomVideo ? videoLyricsOffsetMs : 0}
+          autoSyncSegments={showCustomVideo ? videoLyricsSegments : undefined}
         />
       )}
 
@@ -850,6 +854,8 @@ export default function NowPlayingSheet() {
                 videoId={currentTrack.video_id}
                 syncMode={showCustomVideo ? "video" : "song"}
                 syncTargetId={showCustomVideo ? musicVideo?.music_video_id || currentTrack.video_id : currentTrack.video_id}
+                autoSyncOffsetMs={showCustomVideo ? videoLyricsOffsetMs : 0}
+                autoSyncSegments={showCustomVideo ? videoLyricsSegments : undefined}
                 lyrics={lyrics}
                 loading={loadingLyrics}
                 isPlaying={isPlaying}

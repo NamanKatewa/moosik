@@ -15,6 +15,7 @@ import {
   getArtworkSrc,
   getLikedSongs,
   getMusicVideo,
+  getMusicVideoOffset,
   getPlayerHome,
   getPlayerLyrics,
   getPlayerStreamStatus,
@@ -27,6 +28,7 @@ import {
   PlayerMusicVideoResponse,
   PlayerRelatedResponse,
   PlayerTrackItem,
+  VideoAlignmentSegment,
   prefetchPlayerStreams,
   ratePlayerTrack,
   resolvePlayerTrack,
@@ -157,6 +159,8 @@ interface PlayerContextValue {
   animatedArtwork: PlayerAnimatedArtworkResponse | null;
   musicVideo: PlayerMusicVideoResponse | null;
   loadingMusicVideo: boolean;
+  videoLyricsOffsetMs: number;
+  videoLyricsSegments: VideoAlignmentSegment[];
   related: PlayerRelatedResponse | null;
   loadingRelated: boolean;
   playbackError: string | null;
@@ -395,6 +399,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [animatedArtwork, setAnimatedArtwork] = useState<PlayerAnimatedArtworkResponse | null>(null);
   const [musicVideo, setMusicVideo] = useState<PlayerMusicVideoResponse | null>(null);
   const [loadingMusicVideo, setLoadingMusicVideo] = useState(false);
+  const [videoLyricsOffsetMs, setVideoLyricsOffsetMs] = useState(0);
+  const [videoLyricsSegments, setVideoLyricsSegments] = useState<VideoAlignmentSegment[]>([]);
   const [related, setRelated] = useState<PlayerRelatedResponse | null>(null);
   const [loadingRelated, setLoadingRelated] = useState(false);
   const relatedCacheRef = useRef<Map<string, PlayerRelatedResponse>>(new Map());
@@ -1347,6 +1353,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setAnimatedArtwork(null);
     setMusicVideo(null);
     setLoadingMusicVideo(false);
+    setVideoLyricsOffsetMs(0);
+    setVideoLyricsSegments([]);
     setVideoPreloadReady(false);
   }, [currentTrack?.video_id, currentIndex, setProgressSafe, setDurationSafe]);
 
@@ -1441,6 +1449,46 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       .finally(() => { if (!cancelled) setLoadingMusicVideo(false); });
     return () => { cancelled = true; };
   }, [currentTrack, musicVideo?.video_id]);
+
+  // Automatically detect the audio offset when video mode swaps to the music video's own audio.
+  useEffect(() => {
+    const songId = currentTrack?.video_id;
+    if (!songId || playMode !== "video" || !activeMusicVideoId || isSameRecordingVideo) {
+      setVideoLyricsOffsetMs(0);
+      setVideoLyricsSegments([]);
+      return;
+    }
+    let cancelled = false;
+    setVideoLyricsOffsetMs(0);
+    setVideoLyricsSegments([]);
+    getMusicVideoOffset(
+      songId,
+      activeMusicVideoId,
+      currentTrack?.duration_seconds,
+      musicVideo?.duration_seconds
+    )
+      .then((res) => {
+        if (cancelled) return;
+        setVideoLyricsOffsetMs(res.detected ? res.offset_ms : 0);
+        setVideoLyricsSegments(res.detected && res.segments ? res.segments : []);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setVideoLyricsOffsetMs(0);
+          setVideoLyricsSegments([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    currentTrack?.video_id,
+    currentTrack?.duration_seconds,
+    musicVideo?.duration_seconds,
+    playMode,
+    activeMusicVideoId,
+    isSameRecordingVideo,
+  ]);
 
   // Ensure current track's like/dislike status is synced with YTM even for songs past initial liked slice
   useEffect(() => {
@@ -3096,6 +3144,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       animatedArtwork,
       musicVideo,
       loadingMusicVideo,
+      videoLyricsOffsetMs,
+      videoLyricsSegments,
       related,
       loadingRelated,
       playbackError,
@@ -3203,6 +3253,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       animatedArtwork,
       musicVideo,
       loadingMusicVideo,
+      videoLyricsOffsetMs,
+      videoLyricsSegments,
       related,
       loadingRelated,
       playbackError,
