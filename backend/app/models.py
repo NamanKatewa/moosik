@@ -881,6 +881,25 @@ class PlayerMusicVideoResponse(BaseModel):
     duration_seconds: Optional[int] = None
 
 
+class VideoAlignmentSegment(BaseModel):
+    song_start_ms: int
+    song_end_ms: int
+    mv_start_ms: int
+    mv_end_ms: int
+    offset_ms: int
+    confidence: float = 0.0
+
+
+class PlayerMusicVideoOffsetResponse(BaseModel):
+    song_id: str
+    music_video_id: str
+    offset_ms: int = 0
+    confidence: float = 0.0
+    detected: bool = False
+    mode: str = "unknown"  # "intro" | "outro" | "split" | "aligned" | "cut" | "piecewise" | "unknown"
+    segments: List[VideoAlignmentSegment] = Field(default_factory=list)
+
+
 class PlayerAlbumDetail(BaseModel):
     browse_id: str
     title: str
