@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "gradient-text",
+        "value": "*",
+        "files": [
+          "scripts/lyrics_lab/index.html"
+        ],
+        "createdAt": "2026-12-14T11:06:09.714Z",
+        "reason": "user confirmed: karaoke word-progress sweep for richsync lyrics"
+      }
+    ]
+  }
+}

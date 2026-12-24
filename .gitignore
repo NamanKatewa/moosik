@@ -37,3 +37,8 @@ Thumbs.db
 [Ee]xternal/
 .DS_Store
 .gemini/
+
+# Build caches & local tool state
+*.tsbuildinfo
+.impeccable/config.local.json
+.impeccable/hook.cache.json
