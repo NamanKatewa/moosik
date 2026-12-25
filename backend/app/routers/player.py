@@ -55,6 +55,7 @@ from ..services.ytm_player import (
     invalidate_stream_cache,
     invalidate_video_cache,
     record_live_play,
+    record_stream_error,
     resolve_official_music_video,
     resolve_stream_info,
     resolve_track_for_playback,
@@ -534,14 +535,26 @@ async def _proxy_range_stream(
             chunk_end = min(chunk_end, end)
         return f"bytes={start}-{chunk_end}"
 
-    async def open_upstream(byte_range: Optional[str], force_refresh: bool = False):
-        info = await resolver(force_refresh=force_refresh)
-        upstream_headers = dict(info.get("headers") or {})
-        # Range offsets and Content-Length must refer to the same uncompressed bytes.
-        for header in list(upstream_headers):
-            if header.lower() == "accept-encoding":
-                del upstream_headers[header]
-        upstream_headers["Accept-Encoding"] = "identity"
+    async def open_upstream(
+        byte_range: Optional[str],
+        force_refresh: bool = False,
+        minimal_headers: bool = False,
+        exclude_fast: bool = False,
+    ):
+        try:
+            info = await resolver(force_refresh=force_refresh, exclude_fast=exclude_fast)
+        except TypeError:
+            info = await resolver(force_refresh=force_refresh)
+        if minimal_headers:
+            # googlevideo sometimes rejects browser navigation headers (Accept: text/html, Sec-Fetch-Mode).
+            upstream_headers = {"Accept-Encoding": "identity"}
+        else:
+            upstream_headers = dict(info.get("headers") or {})
+            # Range offsets and Content-Length must refer to the same uncompressed bytes.
+            for header in list(upstream_headers):
+                if header.lower() == "accept-encoding":
+                    del upstream_headers[header]
+            upstream_headers["Accept-Encoding"] = "identity"
         if byte_range:
             upstream_headers["Range"] = byte_range
 
@@ -559,9 +572,16 @@ async def _proxy_range_stream(
             await upstream_resp.aclose()
             if should_close:
                 await client.aclose()
+            client, should_close, upstream_resp, info = await open_upstream(
+                first_range, force_refresh=False, minimal_headers=True
+            )
+        if upstream_resp.status_code in (403, 410):
+            await upstream_resp.aclose()
+            if should_close:
+                await client.aclose()
             invalidator()
             client, should_close, upstream_resp, info = await open_upstream(
-                first_range, force_refresh=True
+                first_range, force_refresh=True, minimal_headers=True, exclude_fast=True
             )
     except Exception as e:
         logger.error(f"{kind_label} resolution failed for {video_id}: {e}")
@@ -573,6 +593,12 @@ async def _proxy_range_stream(
         await upstream_resp.aclose()
         if should_close:
             await client.aclose()
+        if kind_label == "Audio":
+            err_code = "rate_limited" if status in (403, 429) else "stream_unavailable"
+            record_stream_error(
+                video_id,
+                StreamUnavailableError(f"Upstream {kind_label.lower()} error ({status})", err_code),
+            )
         raise HTTPException(status_code=502, detail=f"Upstream {kind_label.lower()} error ({status})")
 
     total_size = _parse_content_range_total(upstream_resp.headers.get("content-range"))
@@ -647,9 +673,16 @@ async def _proxy_range_stream(
                     await upstream_resp.aclose()
                     if should_close:
                         await client.aclose()
+                    client, should_close, upstream_resp, _ = await open_upstream(
+                        next_range, force_refresh=False, minimal_headers=True
+                    )
+                if upstream_resp.status_code in (403, 410):
+                    await upstream_resp.aclose()
+                    if should_close:
+                        await client.aclose()
                     invalidator()
                     client, should_close, upstream_resp, _ = await open_upstream(
-                        next_range, force_refresh=True
+                        next_range, force_refresh=True, minimal_headers=True, exclude_fast=True
                     )
                 if upstream_resp.status_code >= 400:
                     await upstream_resp.aclose()
@@ -673,7 +706,9 @@ async def player_stream_audio(video_id: str, request: Request):
     return await _proxy_range_stream(
         video_id=video_id,
         request=request,
-        resolver=lambda force_refresh=False: resolve_stream_info(video_id, force_refresh=force_refresh),
+        resolver=lambda force_refresh=False, exclude_fast=False: resolve_stream_info(
+            video_id, force_refresh=force_refresh, exclude_fast=exclude_fast
+        ),
         invalidator=lambda: invalidate_stream_cache(video_id),
         default_mime="audio/mp4",
         kind_label="Audio",

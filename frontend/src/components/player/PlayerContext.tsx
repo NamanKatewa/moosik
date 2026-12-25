@@ -170,15 +170,15 @@ interface PlayerContextValue {
   isYtmAuthed: boolean;
   accountName: string | null;
   accountPhotoUrl: string | null;
-  ytHostRef: React.RefObject<HTMLDivElement>;
+  ytHostRef: React.RefObject<HTMLDivElement | null>;
   audioElement: HTMLAudioElement | null;
-  videoRef: React.RefObject<HTMLVideoElement>;
+  videoRef: React.RefObject<HTMLVideoElement | null>;
   videoElement: HTMLVideoElement | null;
   bindVideoElement: (el: HTMLVideoElement | null) => void;
   visualizerVideoElement: HTMLVideoElement | null;
   setVisualizerVideoElement: (el: HTMLVideoElement | null) => void;
-  artworkStageRef: React.RefObject<HTMLDivElement>;
-  roomBackdropRef: React.RefObject<HTMLDivElement>;
+  artworkStageRef: React.RefObject<HTMLDivElement | null>;
+  roomBackdropRef: React.RefObject<HTMLDivElement | null>;
   getRoomCanvas: () => HTMLCanvasElement | null;
   videoPreloadReady: boolean;
   newPlaylistModalOpen: boolean;
@@ -206,6 +206,7 @@ interface PlayerContextValue {
   jumpToIndex: (index: number) => void;
   startRadioForTrack: (track: PlayerTrackItem) => Promise<void>;
   togglePlay: () => void;
+  retryPlayback: () => void;
   nextTrack: () => void;
   prevTrack: () => void;
   seek: (seconds: number) => void;
@@ -356,6 +357,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [videoBuffering, setVideoBuffering] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
   const [embedFallbackForVideo, setEmbedFallbackForVideo] = useState<string | null>(null);
+  const streamRetryRef = useRef<{ videoId: string; count: number }>({ videoId: "", count: 0 });
+  const streamRetryTimerRef = useRef<number | null>(null);
   const [autoRadio, setAutoRadio] = useState(true);
   const [autoMix, setAutoMixState] = useState(true);
   const [dspPreset, setDspPresetState] = useState<DspPreset>(() => {
@@ -2106,9 +2109,47 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [currentTrack]
   );
 
+  const retryPlayback = useCallback(() => {
+    if (!currentTrack) return;
+    restorePendingRef.current = null;
+    if (streamRetryTimerRef.current !== null) {
+      window.clearTimeout(streamRetryTimerRef.current);
+      streamRetryTimerRef.current = null;
+    }
+    const resumeAt = progressRef.current || 0;
+    streamRetryRef.current = { videoId: currentTrack.video_id, count: 0 };
+    setPlaybackError(null);
+    setEmbedFallbackForVideo(null);
+    setIsBuffering(true);
+    const audio = audioRef.current;
+    if (audio) {
+      const base = getPlayerStreamUrl(currentTrack.video_id);
+      audio.src = `${base}${base.includes("?") ? "&" : "?"}_r=${Date.now()}`;
+      if (resumeAt > 0) {
+        try {
+          audio.currentTime = resumeAt;
+        } catch {
+          // Seek applies after metadata loads.
+        }
+      }
+      ensureAudioAnalyser(audio);
+      audio
+        .play()
+        .then(() => {
+          setIsPlaying(true);
+          setIsBuffering(false);
+        })
+        .catch(() => {});
+    }
+  }, [currentTrack]);
+
   const togglePlay = useCallback(() => {
     if (!currentTrack) return;
     restorePendingRef.current = null;
+    if (playbackError && !isPlaying) {
+      retryPlayback();
+      return;
+    }
     if (effectiveEngine === "stream") {
       const audio = audioRef.current;
       const video = videoRef.current;
@@ -3191,6 +3232,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       jumpToIndex,
       startRadioForTrack,
       togglePlay,
+      retryPlayback,
       nextTrack,
       prevTrack,
       seek,
@@ -3296,6 +3338,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       jumpToIndex,
       startRadioForTrack,
       togglePlay,
+      retryPlayback,
       nextTrack,
       prevTrack,
       seek,
@@ -3355,6 +3398,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             onPlaying={(e) => {
               if (e.currentTarget !== audioRef.current) return;
               if (effectiveEngine === "stream") {
+                if (streamRetryTimerRef.current !== null) {
+                  window.clearTimeout(streamRetryTimerRef.current);
+                  streamRetryTimerRef.current = null;
+                }
+                if (currentTrack) {
+                  streamRetryRef.current = { videoId: currentTrack.video_id, count: 0 };
+                }
+                setPlaybackError(null);
                 ensureAudioAnalyser(e.currentTarget);
                 setIsBuffering(false);
                 setIsPlaying(true);
@@ -3377,11 +3428,55 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             }}
             onError={(e) => {
               if (e.currentTarget !== audioRef.current) return;
-              if (effectiveEngine === "stream" && currentTrack) {
-                // Automatic fallback to YouTube IFrame Player API
-                pendingSeekRef.current = progressRef.current;
-                setEmbedFallbackForVideo(currentTrack.video_id);
+              if (effectiveEngine !== "stream" || !currentTrack) return;
+              const failedEl = e.currentTarget;
+              const failedId = currentTrack.video_id;
+              const resumeAt = progressRef.current || 0;
+              if (streamRetryRef.current.videoId !== failedId) {
+                streamRetryRef.current = { videoId: failedId, count: 0 };
               }
+              const attempt = streamRetryRef.current.count + 1;
+              streamRetryRef.current.count = attempt;
+
+              void getPlayerStreamStatus(failedId).then((status) => {
+                if (audioRef.current !== failedEl) return;
+                if (status && !status.ok && status.code === "youtube_verification") {
+                  setIsBuffering(false);
+                  setIsPlaying(false);
+                  setPlaybackError(status.message || "YouTube needs verification. Open Settings > Connections and sync YouTube Music.");
+                  return;
+                }
+                if (attempt <= 1) {
+                  setIsBuffering(true);
+                  if (streamRetryTimerRef.current !== null) {
+                    window.clearTimeout(streamRetryTimerRef.current);
+                  }
+                  streamRetryTimerRef.current = window.setTimeout(() => {
+                    streamRetryTimerRef.current = null;
+                    if (audioRef.current !== failedEl) return;
+                    const base = getPlayerStreamUrl(failedId);
+                    failedEl.src = `${base}${base.includes("?") ? "&" : "?"}_r=${attempt}`;
+                    if (resumeAt > 0) {
+                      try {
+                        failedEl.currentTime = resumeAt;
+                      } catch {
+                        // Seek will apply after metadata loads.
+                      }
+                    }
+                    failedEl.play().catch(() => {});
+                  }, 900);
+                  return;
+                }
+                if (status && !status.ok && status.message) {
+                  setIsBuffering(false);
+                  setIsPlaying(false);
+                  setPlaybackError(status.message);
+                  return;
+                }
+                // Automatic fallback to YouTube IFrame Player API only after audio retry fails
+                pendingSeekRef.current = resumeAt;
+                setEmbedFallbackForVideo(failedId);
+              });
             }}
           />
         ))}
