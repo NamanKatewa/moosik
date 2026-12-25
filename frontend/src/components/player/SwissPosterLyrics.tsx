@@ -561,6 +561,12 @@ export default function SwissPosterLyrics({
                     WebkitBackgroundClip: "text",
                     backgroundClip: "text",
                     WebkitTextFillColor: pIdx === activeWordIndex ? "transparent" : undefined,
+                    paddingBlock: "0.32em",
+                    marginBlock: "-0.32em",
+                    paddingInline: "0.06em",
+                    marginInline: "-0.06em",
+                    boxDecorationBreak: "clone",
+                    WebkitBoxDecorationBreak: "clone",
                     transition: "none",
                   }}
                 >
@@ -578,6 +584,12 @@ export default function SwissPosterLyrics({
                   WebkitBackgroundClip: "text",
                   backgroundClip: "text",
                   WebkitTextFillColor: "transparent",
+                  paddingBlock: "0.32em",
+                  marginBlock: "-0.32em",
+                  paddingInline: "0.06em",
+                  marginInline: "-0.06em",
+                  boxDecorationBreak: "clone",
+                  WebkitBoxDecorationBreak: "clone",
                   transition: "none",
                 }}
               >
