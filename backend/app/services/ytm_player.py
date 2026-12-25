@@ -259,12 +259,16 @@ _YTDLP_FAST_EXTRACTOR_ARGS = {
 }
 
 
-def _ytdlp_extract(url: str, fmt: str) -> Dict[str, Any]:
+def _ytdlp_extract(url: str, fmt: str, exclude_fast: bool = False) -> Dict[str, Any]:
     """Extract info with yt-dlp using the single-client fast path, falling back to full extract if needed."""
     attempts = (
-        (_YTDLP_FAST_EXTRACTOR_ARGS, False),
-        (None, False),
-        (None, True),
+        ((None, False), (None, True))
+        if exclude_fast
+        else (
+            (_YTDLP_FAST_EXTRACTOR_ARGS, False),
+            (None, False),
+            (None, True),
+        )
     )
     last_exc: Optional[StreamUnavailableError] = None
     for extractor_args, refresh_cookies in attempts:
@@ -2615,10 +2619,14 @@ def _cache_formats_from_info(video_id: str, info: Dict[str, Any], expires_at: fl
     return avail_heights
 
 
-def _extract_ytdlp_stream_sync(video_id: str) -> Dict[str, Any]:
+def _extract_ytdlp_stream_sync(video_id: str, exclude_fast: bool = False) -> Dict[str, Any]:
     # Use www.youtube.com instead of music.youtube.com to avoid the extra web_music client + second node run.
     url = f"https://www.youtube.com/watch?v={video_id}"
-    info = _ytdlp_extract(url, "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best")
+    info = _ytdlp_extract(
+        url,
+        "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
+        exclude_fast=exclude_fast,
+    )
     stream_url = info.get("url")
     if not stream_url:
         raise StreamUnavailableError("No audio stream URL extracted.", "youtube_format")
@@ -2637,7 +2645,11 @@ def _extract_ytdlp_stream_sync(video_id: str) -> Dict[str, Any]:
     }
 
 
-async def resolve_stream_info(video_id: str, force_refresh: bool = False) -> Dict[str, Any]:
+async def resolve_stream_info(
+    video_id: str,
+    force_refresh: bool = False,
+    exclude_fast: bool = False,
+) -> Dict[str, Any]:
     now = time.time()
     if not force_refresh:
         cached = _STREAM_CACHE.get(video_id)
@@ -2657,7 +2669,7 @@ async def resolve_stream_info(video_id: str, force_refresh: bool = False) -> Dic
                 _STREAM_CACHE.move_to_end(video_id)
                 return cached
         try:
-            info = await asyncio.to_thread(_extract_ytdlp_stream_sync, video_id)
+            info = await asyncio.to_thread(_extract_ytdlp_stream_sync, video_id, exclude_fast)
         except StreamUnavailableError as exc:
             record_stream_error(video_id, exc)
             raise

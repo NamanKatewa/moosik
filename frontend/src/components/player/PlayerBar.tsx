@@ -480,6 +480,7 @@ export default function PlayerBar() {
     dislikedIds,
     playbackError,
     togglePlay,
+    retryPlayback,
     nextTrack,
     prevTrack,
     seek,
@@ -628,9 +629,30 @@ export default function PlayerBar() {
               )}
             </div>
             {playbackError && (
-              <p className="text-[11px] text-red-400 truncate" title={playbackError}>
-                {playbackError}
-              </p>
+              <div className="flex items-center gap-2 min-w-0">
+                <p className="text-[11px] text-red-400 truncate" title={playbackError}>
+                  {playbackError}
+                </p>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    retryPlayback();
+                  }}
+                  className="shrink-0 text-[11px] font-medium text-white/90 underline underline-offset-2 hover:text-white"
+                >
+                  Retry
+                </button>
+                {playbackError.toLowerCase().includes("settings") && (
+                  <Link
+                    href="/settings"
+                    onClick={(e) => e.stopPropagation()}
+                    className="shrink-0 text-[11px] font-medium text-white/75 underline underline-offset-2 hover:text-white"
+                  >
+                    Settings
+                  </Link>
+                )}
+              </div>
             )}
           </div>
 
