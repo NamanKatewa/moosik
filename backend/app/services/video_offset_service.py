@@ -736,14 +736,16 @@ def _estimate_spectral_piecewise_alignment(
     n_s = sf.shape[0]
     n_m = mf.shape[0]
 
-    # Exact lag search bounds from duration difference
+    # Always allow positive intro offsets even when an MV is shorter than the studio track
+    # (e.g. Kendrick Lamar - Count Me Out cuts the second half AND still has a +67s skit intro).
     duration_diff_sec: Optional[float] = (n_m - n_s) / fps
+    max_possible_pos = max(DURATION_SLACK_SEC, (n_m / fps) - 15.0)
     if duration_diff_sec >= 0:
         min_lag = int(math.floor(-DURATION_SLACK_SEC * fps))
-        max_lag = int(math.ceil((duration_diff_sec + DURATION_SLACK_SEC) * fps))
+        max_lag = int(math.ceil(min(max_possible_pos, max(duration_diff_sec + DURATION_SLACK_SEC, 90.0)) * fps))
     else:
         min_lag = int(math.floor((duration_diff_sec - DURATION_SLACK_SEC) * fps))
-        max_lag = int(math.ceil(DURATION_SLACK_SEC * fps))
+        max_lag = int(math.ceil(min(max_possible_pos, 90.0) * fps))
 
     # Build diagonal similarity matrix D[lag_idx, s_frame] using vectorized dot products
     lags = np.arange(min_lag, max_lag + 1, dtype=np.int32)
@@ -894,6 +896,16 @@ def _estimate_spectral_piecewise_alignment(
 
     if not segments:
         return None, 0.0, "unknown"
+
+    # Ensure MV timestamps never jump backwards over already-played frames (e.g. shorter MVs that cut out early).
+    monotonic_segments: List[Dict[str, object]] = []
+    for seg in segments:
+        if monotonic_segments and int(seg["mv_start_ms"]) < int(monotonic_segments[-1]["mv_end_ms"]) - 1000:  # type: ignore[arg-type]
+            if float(seg["confidence"]) > float(monotonic_segments[-1]["confidence"]) + 0.10:  # type: ignore[arg-type]
+                monotonic_segments[-1] = seg
+            continue
+        monotonic_segments.append(seg)
+    segments = monotonic_segments
 
     # Clamp outer boundaries cleanly to full song length
     segments[0]["song_start_ms"] = 0

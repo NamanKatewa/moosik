@@ -20,6 +20,7 @@ import {
   getPlayerLyrics,
   getPlayerStreamStatus,
   getPlayerStreamUrl,
+  getPlayerVideoUrl,
   getSongRelated,
   getTrackLikeStatus,
   getWatchQueue,
@@ -402,6 +403,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [animatedArtwork, setAnimatedArtwork] = useState<PlayerAnimatedArtworkResponse | null>(null);
   const [musicVideo, setMusicVideo] = useState<PlayerMusicVideoResponse | null>(null);
   const [loadingMusicVideo, setLoadingMusicVideo] = useState(false);
+  const [nextVideoPreloadUrl, setNextVideoPreloadUrl] = useState<string | null>(null);
   const [videoLyricsOffsetMs, setVideoLyricsOffsetMs] = useState(0);
   const [videoLyricsSegments, setVideoLyricsSegments] = useState<VideoAlignmentSegment[]>([]);
   const [related, setRelated] = useState<PlayerRelatedResponse | null>(null);
@@ -1314,22 +1316,42 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     });
   }, [activeMusicVideoId, videoQuality, videoError]);
 
-  // In video mode, resolve the next official video's audio and video URLs early.
+  // In video mode, resolve and buffer the next official video's audio + opening frames early
+  // so video-to-video transitions don't sit blank waiting for the next video to load.
   useEffect(() => {
-    if (playMode !== "video" || currentIndex < 0) return;
+    if (playMode !== "video" || currentIndex < 0) {
+      setNextVideoPreloadUrl(null);
+      return;
+    }
     const nextTrack = queue[currentIndex + 1];
-    if (!nextTrack) return;
+    if (!nextTrack) {
+      setNextVideoPreloadUrl(null);
+      return;
+    }
     let cancelled = false;
+    setNextVideoPreloadUrl(null);
     getMusicVideo(nextTrack.video_id, {
       title: nextTrack.title,
       artist: nextTrack.artist,
       durationSeconds: nextTrack.duration_seconds,
     })
       .then((result) => {
-        if (cancelled || !result.available || !result.music_video_id) return;
-        return prefetchPlayerStreams([], {
+        if (cancelled) return;
+        const audioIds = [nextTrack.video_id];
+        if (!result.available || !result.music_video_id) {
+          void prefetchPlayerStreams(audioIds);
+          return;
+        }
+        if (result.music_video_id !== nextTrack.video_id) {
+          audioIds.push(result.music_video_id);
+        }
+        void prefetchPlayerStreams(audioIds, {
           videoIds: [result.music_video_id],
           quality: videoQuality,
+        }).finally(() => {
+          if (!cancelled) {
+            setNextVideoPreloadUrl(getPlayerVideoUrl(result.music_video_id!, videoQuality));
+          }
         });
       })
       .catch(() => {});
@@ -3390,6 +3412,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         {/* Current track's <video> is mounted once in CustomVideoPlayer (reused for preload + playback).
             Next-track URL resolution is prefetched via prefetchPlayerStreams without downloading a
             second full video stream in parallel. */}
+
+        {/* Hidden preloader for the next track's official music video so video-to-video transitions start immediately. */}
+        {nextVideoPreloadUrl && (
+          <video
+            key={nextVideoPreloadUrl}
+            src={nextVideoPreloadUrl}
+            crossOrigin="anonymous"
+            muted
+            playsInline
+            preload="auto"
+            aria-hidden="true"
+            className="fixed -left-[9999px] -top-[9999px] w-px h-px opacity-0 pointer-events-none"
+          />
+        )}
 
         {/* Dual hidden HTML5 audio decks (Deck A & Deck B) for seamless streaming & beat-matched crossfades */}
         {(["A", "B"] as const).map((deck) => (

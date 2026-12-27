@@ -325,7 +325,7 @@ export default function CustomVideoPlayer({
                 }
               : undefined
           }
-          className={hasCrop ? "object-fill bg-black" : "h-full w-full object-contain bg-black"}
+          className={hasCrop ? "object-cover bg-black" : "h-full w-full object-contain bg-black"}
         />
       ) : (
         <div className="h-full w-full bg-black flex items-center justify-center">
