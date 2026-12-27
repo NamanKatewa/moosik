@@ -86,7 +86,7 @@ def _fetch_itunes_cover_art(track_name: str, artist_name: str) -> Optional[str]:
                     t_score = fuzz.token_sort_ratio(norm_t, _norm_cover_query(item.get("trackName", "")))
                     a_score = fuzz.token_sort_ratio(norm_a, _norm_cover_query(item.get("artistName", "")))
                     combo = t_score * 0.65 + a_score * 0.35
-                    if t_score >= 65 and (a_score >= 55 or t_score >= 88) and combo > best_score:
+                    if t_score >= 68 and a_score >= 60 and combo > best_score:
                         best_score = combo
                         best_art = re.sub(r"\d+x\d+bb\.(jpg|png)", "600x600bb.jpg", art)
                 if best_art:
@@ -161,11 +161,11 @@ def _resolve_album_cover_for_track(
     art = _fetch_itunes_cover_art(track_name, artist_name)
     if art:
         return art
-    # Fallback to YTM song search only if it returns square lh3 cover art, never a video thumbnail
+    # Fallback to YTM song search only if it returns square lh3/yt3 cover art, never a video thumbnail
     try:
         resolved = _resolve_ytm_track_cached(track_name, artist_name)
         if resolved and resolved.artwork_url and not _is_video_thumbnail_url(resolved.artwork_url):
-            return resolved.artwork_url
+            return re.sub(r"=w\d+-h\d+", "=w544-h544", resolved.artwork_url)
     except Exception:
         pass
     return existing_art if existing_art and not _is_video_thumbnail_url(existing_art) else None
@@ -345,20 +345,46 @@ def _resolve_ytm_track_cached(
     key = (_clean_for_match(artist), _clean_for_match(title))
     if key in _TRACK_RESOLVE_CACHE:
         return _TRACK_RESOLVE_CACHE[key]
+    norm_t = _norm_cover_query(title)
+    primary_artist = re.split(r"[,|&]|\bx\b|\bfeat\.?\b|\bft\.?\b", artist or "", flags=re.IGNORECASE)[0].strip()
+    norm_a = _norm_cover_query(primary_artist) if primary_artist and primary_artist.lower() != "unknown artist" else ""
     try:
         ytm = _get_ytm(require_auth=False)
         query = f"{artist} - {title}" if artist and artist != "Unknown Artist" else title
-        results = ytm.search(query, filter="songs", limit=2) or ytm.search(query, limit=2) or []
+        results = ytm.search(query, filter="songs", limit=5) or []
+        best_norm: Optional[PlayerTrackItem] = None
+        best_score = 0.0
         for raw in results:
             norm = _normalize_track(raw, fallback_artwork=fallback_artwork)
-            if norm and norm.video_id:
-                if not norm.duration_seconds and fallback_duration_sec:
-                    norm.duration_seconds = fallback_duration_sec
-                    norm.duration_text = _format_duration_text(fallback_duration_sec)
-                if len(_TRACK_RESOLVE_CACHE) > 600:
-                    _TRACK_RESOLVE_CACHE.clear()
-                _TRACK_RESOLVE_CACHE[key] = norm
-                return norm
+            if not norm or not norm.video_id:
+                continue
+            cand_t = _norm_cover_query(norm.title or "")
+            cand_a = _norm_cover_query(norm.artist or "")
+            if not cand_t or not norm_t:
+                continue
+            t_score = fuzz.token_sort_ratio(norm_t, cand_t)
+            if norm_t in cand_t or cand_t in norm_t:
+                t_score = max(t_score, 85.0)
+            a_score = fuzz.partial_ratio(norm_a, cand_a) if norm_a and cand_a else 0.0
+            if norm_a:
+                if t_score < 68 or a_score < 60:
+                    continue
+                combo = t_score * 0.65 + a_score * 0.35
+            else:
+                if t_score < 80:
+                    continue
+                combo = t_score
+            if combo > best_score:
+                best_score = combo
+                best_norm = norm
+        if best_norm:
+            if not best_norm.duration_seconds and fallback_duration_sec:
+                best_norm.duration_seconds = fallback_duration_sec
+                best_norm.duration_text = _format_duration_text(fallback_duration_sec)
+            if len(_TRACK_RESOLVE_CACHE) > 600:
+                _TRACK_RESOLVE_CACHE.clear()
+            _TRACK_RESOLVE_CACHE[key] = best_norm
+            return best_norm
     except Exception as e:
         logger.debug(f"YTM resolve skipped for {artist} - {title}: {e}")
     return None

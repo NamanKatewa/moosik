@@ -112,21 +112,39 @@ async def _query_itunes(
 def _query_ytm_sync(artist: str, track: str, ytm: YTMusic) -> Optional[Dict[str, Any]]:
     try:
         query = f"{artist} - {track}".strip()
-        results = ytm.search(query, filter="songs", limit=3)
-        if not results:
-            results = ytm.search(query, filter="videos", limit=3)
+        results = ytm.search(query, filter="songs", limit=5) or []
         if not results:
             return None
 
         norm_track = _normalize_for_match(track)
+        norm_artist = _normalize_for_match(
+            re.split(r"[,|&]|\bx\b|\bfeat\.?\b|\bft\.?\b", artist or "", flags=re.IGNORECASE)[0].strip()
+        )
         best = None
+        best_score = 0.0
         for r in results:
             cand_t = _normalize_for_match(r.get("title", ""))
-            if fuzz.token_sort_ratio(norm_track, cand_t) >= 65 or norm_track in cand_t:
+            cand_artists = " ".join(a.get("name", "") for a in (r.get("artists") or []) if isinstance(a, dict))
+            cand_a = _normalize_for_match(cand_artists)
+            if not cand_t or not norm_track:
+                continue
+            t_score = fuzz.token_sort_ratio(norm_track, cand_t)
+            if norm_track in cand_t or cand_t in norm_track:
+                t_score = max(t_score, 85.0)
+            a_score = fuzz.partial_ratio(norm_artist, cand_a) if norm_artist and cand_a else 0.0
+            if norm_artist:
+                if t_score < 68 or a_score < 60:
+                    continue
+                combo = t_score * 0.65 + a_score * 0.35
+            else:
+                if t_score < 80:
+                    continue
+                combo = t_score
+            if combo > best_score:
+                best_score = combo
                 best = r
-                break
         if not best:
-            best = results[0]
+            return None
 
         thumbs = best.get("thumbnails") or []
         art = _upscale_ytm_art(thumbs[-1].get("url")) if thumbs else None
