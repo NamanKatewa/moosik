@@ -29,7 +29,7 @@ CHUNK_STRIDE_SEC = 4.0
 DP_STEP_FRAMES = 5  # 0.5 s offset grid for Viterbi states
 JUMP_FORWARD_PENALTY = 0.75  # skit / pause inserted inside MV
 JUMP_BACKWARD_PENALTY = 0.95  # verse cut inside MV
-DRIFT_SMALL_PENALTY = 0.08  # absorb slight rounding / tempo drift (<= 1.0 s)
+DRIFT_SMALL_PENALTY = 0.25  # resist creeping drift across quiet bridges / skits
 
 CACHE_HIT_TTL_SEC = 6 * 3600
 CACHE_MISS_TTL_SEC = 300
@@ -222,8 +222,8 @@ def _refine_segment_offset_ms(
     win_len = min(seg_len, 45 * FRAME_HZ)
     win_s_start = song_start_f + (seg_len - win_len) // 2
 
-    lo = max(min_lag_f, approx_lag_f - FRAME_HZ)
-    hi = min(max_lag_f, approx_lag_f + FRAME_HZ)
+    lo = max(min_lag_f, approx_lag_f - 2 * FRAME_HZ)
+    hi = min(max_lag_f, approx_lag_f + 2 * FRAME_HZ)
 
     best_score = -1.0
     best_lag = approx_lag_f
@@ -412,32 +412,32 @@ def estimate_piecewise_alignment(
         path_states[i] = states[cur]
         cur = backptr[i][cur]
 
-    # Group consecutive chunks with close offsets (within 1.0 s) into segments
+    # Group consecutive chunks with close offsets (within 1.0 s of group median) into segments
     raw_groups: List[Dict[str, object]] = []
     for i, s_start in enumerate(chunk_starts):
         s_end = min(c_len_song, s_start + chunk_len)
         lag_c = path_states[i]
         em = emissions[i][states.index(lag_c)]
-        if (
-            raw_groups
-            and abs(lag_c - int(raw_groups[-1]["lag_c"])) <= COARSE_HZ  # type: ignore[arg-type]
-        ):
-            grp = raw_groups[-1]
-            grp["s_end_c"] = s_end
-            lags = grp["lags"]  # type: ignore[assignment]
-            ems = grp["ems"]  # type: ignore[assignment]
-            lags.append(lag_c)
-            ems.append(em)
-        else:
-            raw_groups.append(
-                {
-                    "s_start_c": s_start,
-                    "s_end_c": s_end,
-                    "lag_c": lag_c,
-                    "lags": [lag_c],
-                    "ems": [em],
-                }
-            )
+        if raw_groups:
+            prev_lags = sorted(raw_groups[-1]["lags"])  # type: ignore[arg-type]
+            prev_median = int(prev_lags[len(prev_lags) // 2])
+            if abs(lag_c - prev_median) <= COARSE_HZ:
+                grp = raw_groups[-1]
+                grp["s_end_c"] = s_end
+                lags = grp["lags"]  # type: ignore[assignment]
+                ems = grp["ems"]  # type: ignore[assignment]
+                lags.append(lag_c)
+                ems.append(em)
+                continue
+        raw_groups.append(
+            {
+                "s_start_c": s_start,
+                "s_end_c": s_end,
+                "lag_c": lag_c,
+                "lags": [lag_c],
+                "ems": [em],
+            }
+        )
 
     # Merge any tiny 1-chunk noisy blip if it sits between two identical offsets
     cleaned_groups: List[Dict[str, object]] = []

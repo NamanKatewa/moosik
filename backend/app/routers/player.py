@@ -125,7 +125,7 @@ async def player_music_video_offset(
         )
         return PlayerMusicVideoOffsetResponse(**res)
     except Exception as e:
-        logger.debug(f"Music video offset lookup skipped for {video_id} -> {music_video_id}: {e}")
+        logger.warning(f"Music video offset lookup failed for {video_id} -> {music_video_id}: {e}")
         return PlayerMusicVideoOffsetResponse(
             song_id=video_id,
             music_video_id=music_video_id,

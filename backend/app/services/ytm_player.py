@@ -2917,6 +2917,52 @@ def _search_mv_candidates_sync(primary_artist: str, clean_title: str) -> List[Di
     return candidates
 
 
+def _search_studio_song_counterpart_sync(
+    primary_artist: str,
+    clean_title: str,
+    exclude_video_id: str,
+) -> Optional[Dict[str, Any]]:
+    if not clean_title or not primary_artist or primary_artist.lower() == "unknown artist":
+        return None
+    try:
+        ytm = _get_ytm(require_auth=False)
+        results = ytm.search(f"{primary_artist} {clean_title}", filter="songs", limit=6) or []
+    except Exception:
+        return None
+
+    track_title_lower = clean_title.lower()
+    norm_p = _norm_mv_text(primary_artist).replace(" ", "")
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        cand_vid = item.get("videoId")
+        cand_title = item.get("title") or ""
+        if not cand_vid or cand_vid == exclude_video_id:
+            continue
+        if _has_disqualifying_mv_term(cand_title, track_title_lower):
+            continue
+        if not _mv_title_matches(clean_title, cand_title):
+            continue
+        cand_artists = [
+            a.get("name", "")
+            for a in (item.get("artists") or [])
+            if isinstance(a, dict) and a.get("name")
+        ]
+        if cand_artists:
+            artist_hit = any(
+                norm_p in _norm_mv_text(ca).replace(" ", "")
+                or _norm_mv_text(ca).replace(" ", "") in norm_p
+                for ca in cand_artists
+            )
+            if not artist_hit:
+                continue
+        dur_sec = item.get("duration_seconds")
+        if dur_sec is None and item.get("duration"):
+            dur_sec = _parse_duration_text(item.get("duration"))
+        return {"video_id": cand_vid, "duration_seconds": dur_sec}
+    return None
+
+
 async def resolve_official_music_video(
     video_id: str,
     title: Optional[str] = None,
@@ -2960,18 +3006,27 @@ async def resolve_official_music_video(
         primary_artist = artist_parts[0] if artist_parts else cleaned_artist
 
         async with httpx.AsyncClient(timeout=httpx.Timeout(4.0, connect=2.5), follow_redirects=True) as client:
-            # If the playing track itself is already an OMV video (e.g., played from Videos search), verify via oEmbed
+            # If the playing track itself is already an OMV video (e.g., played from Videos search or Takeout history),
+            # verify via oEmbed and also find a studio audio counterpart for song mode and lyric alignment.
             if base_mvt == "MUSIC_VIDEO_TYPE_OMV":
                 oe = await _fetch_youtube_oembed(client, video_id)
                 oe_title = oe.get("title") or eff_title
                 if not _has_disqualifying_mv_term(oe_title, track_title_lower):
+                    studio = await asyncio.to_thread(
+                        _search_studio_song_counterpart_sync,
+                        primary_artist,
+                        clean_title,
+                        video_id,
+                    )
                     res = PlayerMusicVideoResponse(
                         video_id=video_id,
                         available=True,
                         music_video_id=video_id,
+                        audio_video_id=studio["video_id"] if studio else None,
                         title=oe_title,
                         artist=oe.get("author_name") or eff_artist,
                         duration_seconds=eff_dur,
+                        audio_duration_seconds=studio.get("duration_seconds") if studio else None,
                     )
                     _lru_put(_MV_CACHE, video_id, (time.time(), res), MAX_STREAM_CACHE_ITEMS)
                     return res

@@ -734,17 +734,35 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const activeMusicVideoId =
     musicVideo?.available && musicVideo.music_video_id ? musicVideo.music_video_id : null;
 
+  const studioAudioVideoId = currentTrack
+    ? musicVideo?.video_id === currentTrack.video_id &&
+      musicVideo.available &&
+      musicVideo.audio_video_id
+      ? musicVideo.audio_video_id
+      : currentTrack.video_id
+    : null;
+
+  const studioAudioDurationSec = currentTrack
+    ? musicVideo?.video_id === currentTrack.video_id &&
+      musicVideo.available &&
+      musicVideo.audio_duration_seconds
+      ? musicVideo.audio_duration_seconds
+      : currentTrack.duration_seconds || durationRef.current || 0
+    : 0;
+
   const isSameRecordingVideo = useMemo(() => {
     if (!currentTrack || !activeMusicVideoId) return false;
-    const songDur = currentTrack.duration_seconds || durationRef.current || 0;
+    if (studioAudioVideoId && studioAudioVideoId === activeMusicVideoId) return true;
+    const songDur = studioAudioDurationSec;
     const mvDur = musicVideo?.duration_seconds || 0;
-    return songDur > 0 && mvDur > 0 && Math.abs(songDur - mvDur) <= 4;
-  }, [currentTrack, activeMusicVideoId, musicVideo?.duration_seconds]);
+    // Only treat as identical timing when durations match within 1s; even a 2-4s intro shifts lyrics noticeably.
+    return songDur > 0 && mvDur > 0 && Math.abs(songDur - mvDur) <= 1;
+  }, [currentTrack, activeMusicVideoId, studioAudioVideoId, studioAudioDurationSec, musicVideo?.duration_seconds]);
 
   const effectiveAudioVideoId = currentTrack
     ? playMode === "video" && activeMusicVideoId && !isSameRecordingVideo
       ? activeMusicVideoId
-      : currentTrack.video_id
+      : studioAudioVideoId || currentTrack.video_id
     : null;
 
   const syncRatingsFromTracks = useCallback(
@@ -1455,7 +1473,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   // Automatically detect the audio offset when video mode swaps to the music video's own audio.
   useEffect(() => {
-    const songId = currentTrack?.video_id;
+    const songId = studioAudioVideoId;
     if (!songId || playMode !== "video" || !activeMusicVideoId || isSameRecordingVideo) {
       setVideoLyricsOffsetMs(0);
       setVideoLyricsSegments([]);
@@ -1467,7 +1485,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     getMusicVideoOffset(
       songId,
       activeMusicVideoId,
-      currentTrack?.duration_seconds,
+      studioAudioDurationSec || undefined,
       musicVideo?.duration_seconds
     )
       .then((res) => {
@@ -1485,8 +1503,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
     };
   }, [
-    currentTrack?.video_id,
-    currentTrack?.duration_seconds,
+    studioAudioVideoId,
+    studioAudioDurationSec,
     musicVideo?.duration_seconds,
     playMode,
     activeMusicVideoId,
@@ -2332,16 +2350,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      if (currentTrack) {
-        const currentAudioId =
-          playMode === "video" && activeMusicVideoId ? activeMusicVideoId : currentTrack.video_id;
-        const nextAudioId =
-          mode === "video" && activeMusicVideoId ? activeMusicVideoId : currentTrack.video_id;
-        if (currentAudioId !== nextAudioId && !isSameRecordingVideo) {
-          pendingSeekRef.current = 0;
-          setProgressSafe(0);
-          setSeekNonce((n) => n + 1);
-        }
+      const currentAudioId = currentTrack
+        ? playMode === "video" && activeMusicVideoId && !isSameRecordingVideo
+          ? activeMusicVideoId
+          : studioAudioVideoId || currentTrack.video_id
+        : null;
+      const nextAudioId = currentTrack
+        ? mode === "video" && activeMusicVideoId && !isSameRecordingVideo
+          ? activeMusicVideoId
+          : studioAudioVideoId || currentTrack.video_id
+        : null;
+      const willSwapAudio = Boolean(currentAudioId && nextAudioId && currentAudioId !== nextAudioId);
+
+      if (willSwapAudio) {
+        pendingSeekRef.current = 0;
+        setProgressSafe(0);
+        setSeekNonce((n) => n + 1);
       }
 
       setVideoError(null);
@@ -2352,7 +2376,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setNowPlayingOpen(true);
       } else {
         pausedForVideoRef.current = false;
-        if (isPlaying && audioRef.current && audioRef.current.paused) {
+        if (!willSwapAudio && isPlaying && audioRef.current && audioRef.current.paused) {
           audioRef.current.play().catch(() => {});
         }
       }
@@ -2362,6 +2386,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       musicVideo,
       currentTrack,
       activeMusicVideoId,
+      studioAudioVideoId,
       isSameRecordingVideo,
       isPlaying,
       setNowPlayingOpen,

@@ -876,9 +876,11 @@ class PlayerMusicVideoResponse(BaseModel):
     video_id: str
     available: bool = False
     music_video_id: Optional[str] = None
+    audio_video_id: Optional[str] = None
     title: Optional[str] = None
     artist: Optional[str] = None
     duration_seconds: Optional[int] = None
+    audio_duration_seconds: Optional[int] = None
 
 
 class VideoAlignmentSegment(BaseModel):

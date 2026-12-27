@@ -930,9 +930,11 @@ export interface PlayerMusicVideoResponse {
   video_id: string;
   available: boolean;
   music_video_id?: string | null;
+  audio_video_id?: string | null;
   title?: string | null;
   artist?: string | null;
   duration_seconds?: number | null;
+  audio_duration_seconds?: number | null;
 }
 
 export interface VideoAlignmentSegment {
