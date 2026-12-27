@@ -1,17 +1,24 @@
 import asyncio
 import logging
 import math
+import os
 import subprocess
 import sys
+import tempfile
 import time
 from array import array
 from collections import OrderedDict
 from typing import Dict, List, Optional, Tuple
 
-from .lyrics_sync_worker import find_ffmpeg_bin
+import httpx
+
+from .lyrics_sync_service import _resolve_ffmpeg_bin
 from .ytm_player import resolve_stream_info
 
 logger = logging.getLogger("moosik.video_offset")
+
+_RANGE_CHUNK_BYTES = 2 * 1024 * 1024  # 2 MB bounded chunks bypass googlevideo open-ended pacing
+_MAX_AUDIO_BYTES = 24 * 1024 * 1024  # 24 MB safety cap per stream
 
 SAMPLE_RATE = 4000
 HOP_SAMPLES = 40  # 10 ms per frame at 4 kHz
@@ -52,35 +59,107 @@ def _format_ffmpeg_headers(headers: Optional[Dict[str, str]]) -> Optional[str]:
     return "\r\n".join(lines) + "\r\n"
 
 
-def _decode_pcm_segment(
+def _parse_total_size(content_range: Optional[str]) -> Optional[int]:
+    if not content_range or "/" not in content_range:
+        return None
+    total_s = content_range.rsplit("/", 1)[-1].strip()
+    if total_s == "*":
+        return None
+    try:
+        return int(total_s)
+    except ValueError:
+        return None
+
+
+def _download_chunked_audio_sync(
     url: str,
+    headers: Optional[Dict[str, str]],
+    timeout_sec: float = 15.0,
+) -> str:
+    """Download an audio stream via bounded 2 MB Range requests into a temp file.
+    Bypasses YouTube/googlevideo open-ended HTTP pacing that makes `ffmpeg -i <url>` time out.
+    """
+    base_headers: Dict[str, str] = {"Accept-Encoding": "identity"}
+    if headers:
+        for k, v in headers.items():
+            kl = k.lower()
+            if kl in ("accept-encoding", "range", "sec-fetch-mode", "accept", "accept-language"):
+                continue
+            if k and v is not None:
+                base_headers[k] = v
+
+    fd, tmp_path = tempfile.mkstemp(prefix="moosik_off_", suffix=".media")
+    try:
+        total_size: Optional[int] = None
+        pos = 0
+        with os.fdopen(fd, "wb") as out, httpx.Client(
+            timeout=httpx.Timeout(timeout_sec, connect=6.0),
+            follow_redirects=True,
+        ) as client:
+            while pos < _MAX_AUDIO_BYTES:
+                end = pos + _RANGE_CHUNK_BYTES - 1
+                if total_size is not None:
+                    end = min(end, total_size - 1)
+                req_headers = {"Accept-Encoding": "identity", "Range": f"bytes={pos}-{end}"}
+                resp = client.get(url, headers=req_headers)
+                if resp.status_code in (403, 410):
+                    fallback_headers = dict(base_headers)
+                    fallback_headers["Range"] = f"bytes={pos}-{end}"
+                    resp = client.get(url, headers=fallback_headers)
+                if resp.status_code not in (200, 206):
+                    raise RuntimeError(f"audio download failed: HTTP {resp.status_code}")
+
+                chunk = resp.content
+                if not chunk:
+                    break
+                out.write(chunk)
+                pos += len(chunk)
+
+                if resp.status_code == 200:
+                    break
+                if total_size is None:
+                    total_size = _parse_total_size(resp.headers.get("content-range"))
+                if total_size is not None and pos >= total_size:
+                    break
+                if len(chunk) < (end - (pos - len(chunk)) + 1):
+                    break
+        return tmp_path
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def _decode_pcm_segment(
+    source_path_or_url: str,
     headers: Optional[Dict[str, str]],
     start_sec: float,
     duration_sec: float,
-    timeout_sec: float = 25.0,
+    timeout_sec: float = 20.0,
 ) -> bytes:
-    ffmpeg_bin = find_ffmpeg_bin()
+    ffmpeg_bin = _resolve_ffmpeg_bin()
+    is_remote = source_path_or_url.startswith(("http://", "https://"))
     cmd: List[str] = [
         ffmpeg_bin,
         "-nostdin",
         "-hide_banner",
         "-loglevel",
         "error",
-        "-analyzeduration",
-        "0",
-        "-probesize",
-        "65536",
     ]
-    header_str = _format_ffmpeg_headers(headers)
-    if header_str:
-        cmd.extend(["-headers", header_str])
+    if is_remote:
+        cmd.extend(["-analyzeduration", "0", "-probesize", "65536"])
+        header_str = _format_ffmpeg_headers(headers)
+        if header_str:
+            cmd.extend(["-headers", header_str])
     if start_sec > 0:
         cmd.extend(["-ss", f"{start_sec:.3f}"])
     cmd.extend([
         "-t",
         f"{duration_sec:.3f}",
         "-i",
-        url,
+        source_path_or_url,
         "-vn",
         "-ac",
         "1",
@@ -535,8 +614,303 @@ def estimate_piecewise_alignment(
         weighted_conf += seg_conf * dur_ms
         total_dur_ms += dur_ms
 
+    # Drop low-confidence outlier segments (< 0.30) when a stronger segment already exists
+    # so noisy outros/fades don't create bogus backward jumps.
+    if len(segments) > 1 and any(float(s["confidence"]) >= 0.30 for s in segments):  # type: ignore[arg-type]
+        filtered: List[Dict[str, object]] = []
+        for seg in segments:
+            if float(seg["confidence"]) < 0.30 and filtered:  # type: ignore[arg-type]
+                prev = filtered[-1]
+                prev["song_end_ms"] = seg["song_end_ms"]
+                seg_max_mv = int(round((len_mv_f / FRAME_HZ) * 1000.0))
+                prev["mv_end_ms"] = min(seg_max_mv, int(seg["song_end_ms"]) + int(prev["offset_ms"]))  # type: ignore[arg-type]
+                continue
+            filtered.append(seg)
+        if filtered:
+            segments = filtered
+            weighted_conf = sum(
+                float(s["confidence"]) * max(1, int(s["song_end_ms"]) - int(s["song_start_ms"]))  # type: ignore[arg-type]
+                for s in segments
+            )
+            total_dur_ms = sum(
+                max(1, int(s["song_end_ms"]) - int(s["song_start_ms"]))  # type: ignore[arg-type]
+                for s in segments
+            )
+
     overall_conf = round(weighted_conf / max(1, total_dur_ms), 3)
     if overall_conf < 0.30:
+        return None, overall_conf, "unknown"
+
+    mode = _classify_mode(segments, duration_diff_sec)
+    return segments, overall_conf, mode
+
+
+def _decode_f32_pcm(path: str, sr: int, duration_sec: float, timeout_sec: float = 20.0) -> bytes:
+    ffmpeg_bin = _resolve_ffmpeg_bin()
+    cmd = [
+        ffmpeg_bin,
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-t",
+        f"{duration_sec:.3f}",
+        "-i",
+        path,
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        str(sr),
+        "-f",
+        "f32le",
+        "pipe:1",
+    ]
+    kwargs: Dict[str, object] = {
+        "capture_output": True,
+        "timeout": timeout_sec,
+    }
+    if sys.platform == "win32":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    proc = subprocess.run(cmd, **kwargs)
+    if proc.returncode != 0 and not proc.stdout:
+        stderr = (proc.stderr or b"").decode("utf-8", errors="ignore").strip()
+        raise RuntimeError(f"ffmpeg f32 decode failed: {stderr[:240]}")
+    return proc.stdout
+
+
+def _estimate_spectral_piecewise_alignment(
+    song_tmp: str,
+    mv_tmp: str,
+    song_duration_sec: Optional[float],
+    mv_duration_sec: Optional[float],
+) -> Optional[Tuple[Optional[List[Dict[str, object]]], float, str]]:
+    """
+    High-precision 32-band log-STFT piecewise alignment (requires numpy).
+    Immune to repeating drum loops and beat aliases because per-band mean subtraction
+    isolates unique vocal/melodic/lyric spectral fingerprints.
+    Returns None if numpy is unavailable so callers can fall back to the pure-Python aligner.
+    """
+    try:
+        import numpy as np
+    except ImportError:
+        return None
+
+    sr = 8000
+    n_fft = 512
+    hop = 400  # 50 ms per frame (20 Hz)
+    fps = sr // hop  # 20 Hz
+    n_bands = 32
+
+    s_dur = float(min(MAX_DECODE_SEC, song_duration_sec)) if (song_duration_sec and song_duration_sec > 0) else MAX_DECODE_SEC
+    m_dur = float(min(MAX_DECODE_SEC, mv_duration_sec)) if (mv_duration_sec and mv_duration_sec > 0) else MAX_DECODE_SEC
+
+    sx = np.frombuffer(_decode_f32_pcm(song_tmp, sr, s_dur), dtype=np.float32)
+    mx = np.frombuffer(_decode_f32_pcm(mv_tmp, sr, m_dur), dtype=np.float32)
+    if len(sx) < sr * 8 or len(mx) < sr * 8:
+        return None, 0.0, "unknown"
+
+    win = np.hanning(n_fft).astype(np.float32)
+    freqs = np.fft.rfftfreq(n_fft, 1.0 / sr)
+    edges = np.geomspace(60, 3900, n_bands + 1)
+    band_masks = [(freqs >= edges[b]) & (freqs < edges[b + 1]) for b in range(n_bands)]
+
+    def _log_spec(x):
+        n_frames = (len(x) - n_fft) // hop + 1
+        frames = np.lib.stride_tricks.as_strided(
+            x, shape=(n_frames, n_fft), strides=(x.strides[0] * hop, x.strides[0])
+        ) * win
+        mag = np.abs(np.fft.rfft(frames, axis=1))
+        bands = np.zeros((n_frames, n_bands), dtype=np.float32)
+        for b, mask in enumerate(band_masks):
+            if np.any(mask):
+                bands[:, b] = mag[:, mask].mean(axis=1)
+        feat = np.log1p(bands * 50.0)
+        feat -= feat.mean(axis=0, keepdims=True)
+        norms = np.linalg.norm(feat, axis=1, keepdims=True)
+        feat /= np.maximum(norms, 1e-6)
+        return feat
+
+    sf = _log_spec(sx)
+    mf = _log_spec(mx)
+    n_s = sf.shape[0]
+    n_m = mf.shape[0]
+
+    # Exact lag search bounds from duration difference
+    duration_diff_sec: Optional[float] = (n_m - n_s) / fps
+    if duration_diff_sec >= 0:
+        min_lag = int(math.floor(-DURATION_SLACK_SEC * fps))
+        max_lag = int(math.ceil((duration_diff_sec + DURATION_SLACK_SEC) * fps))
+    else:
+        min_lag = int(math.floor((duration_diff_sec - DURATION_SLACK_SEC) * fps))
+        max_lag = int(math.ceil(DURATION_SLACK_SEC * fps))
+
+    # Build diagonal similarity matrix D[lag_idx, s_frame] using vectorized dot products
+    lags = np.arange(min_lag, max_lag + 1, dtype=np.int32)
+    n_lags = len(lags)
+    chunk_len = 8 * fps  # 8 s chunks
+    stride = 4 * fps  # 4 s stride
+    if n_s < chunk_len or n_lags == 0:
+        return None, 0.0, "unknown"
+
+    chunk_starts = list(range(0, n_s - chunk_len + 1, stride))
+    if chunk_starts[-1] != n_s - chunk_len:
+        chunk_starts.append(n_s - chunk_len)
+    n_chunks = len(chunk_starts)
+
+    # Full cosine similarity matrix in float32 (~150 MB max for 10m tracks; typical 3-4m is ~40 MB)
+    # Wait: compute directly per lag diagonal via vectorized elementwise product to stay < 10 MB RAM!
+    emissions = np.full((n_chunks, n_lags), -0.2, dtype=np.float32)
+    for li, lag in enumerate(lags):
+        l = int(lag)
+        s_lo = max(0, -l)
+        s_hi = min(n_s, n_m - l)
+        if s_hi - s_lo < chunk_len // 2:
+            continue
+        diag = np.einsum("ij,ij->i", sf[s_lo:s_hi], mf[s_lo + l : s_hi + l])
+        csum = np.empty(len(diag) + 1, dtype=np.float32)
+        csum[0] = 0.0
+        np.cumsum(diag, out=csum[1:])
+        for ci, c_start in enumerate(chunk_starts):
+            a = c_start - s_lo
+            b = c_start + chunk_len - s_lo
+            if a >= 0 and b <= len(diag):
+                emissions[ci, li] = (csum[b] - csum[a]) / chunk_len
+
+    # Monotonic Viterbi DP: staying on the exact same 50ms lag is free; switching costs a jump penalty.
+    dp = np.full((n_chunks, n_lags), -1e9, dtype=np.float32)
+    backptr = np.zeros((n_chunks, n_lags), dtype=np.int32)
+    dp[0] = emissions[0]
+
+    jump_fwd = 0.90  # skit / pause inserted inside MV
+    jump_bwd = 1.30  # verse cut inside MV
+    small_drift = 0.15  # <= 0.25s rounding
+
+    for ci in range(1, n_chunks):
+        prev = dp[ci - 1]
+        best_global_idx = int(np.argmax(prev))
+        best_global_val = float(prev[best_global_idx])
+        best_global_lag = int(lags[best_global_idx])
+
+        # Default best transition: jump from global best
+        penalties = np.where(lags > best_global_lag, jump_fwd, jump_bwd).astype(np.float32)
+        cand = np.full(n_lags, best_global_val, dtype=np.float32) - penalties
+        src = np.full(n_lags, best_global_idx, dtype=np.int32)
+
+        # Stay at exact same lag (0 penalty)
+        stay = prev > cand
+        cand[stay] = prev[stay]
+        src[stay] = np.nonzero(stay)[0]
+
+        # Small local drift (<= 5 frames = 250 ms)
+        for d in range(-5, 6):
+            if d == 0:
+                continue
+            if d > 0:
+                shifted = prev[:-d] - small_drift
+                mask = shifted > cand[d:]
+                cand[d:][mask] = shifted[mask]
+                src[d:][mask] = np.nonzero(mask)[0]
+            else:
+                ad = -d
+                shifted = prev[ad:] - small_drift
+                mask = shifted > cand[:-ad]
+                cand[:-ad][mask] = shifted[mask]
+                src[:-ad][mask] = np.nonzero(mask)[0] + ad
+
+        dp[ci] = cand + emissions[ci]
+        backptr[ci] = src
+
+    cur = int(np.argmax(dp[n_chunks - 1]))
+    path_idx = [0] * n_chunks
+    for ci in range(n_chunks - 1, -1, -1):
+        path_idx[ci] = cur
+        cur = int(backptr[ci, cur])
+
+    # Group consecutive chunks with close lags (within 0.5 s = 10 frames)
+    raw_groups: List[Dict[str, object]] = []
+    for ci, c_start in enumerate(chunk_starts):
+        c_end = min(n_s, c_start + chunk_len)
+        li = path_idx[ci]
+        lag_v = int(lags[li])
+        em = float(emissions[ci, li])
+        if raw_groups:
+            prev_lags = sorted(raw_groups[-1]["lags"])  # type: ignore[arg-type]
+            prev_med = int(prev_lags[len(prev_lags) // 2])
+            if abs(lag_v - prev_med) <= 10:
+                grp = raw_groups[-1]
+                grp["s_end"] = c_end
+                grp["lags"].append(lag_v)  # type: ignore[attr-defined]
+                grp["ems"].append(em)  # type: ignore[attr-defined]
+                continue
+        raw_groups.append({"s_start": c_start, "s_end": c_end, "lags": [lag_v], "ems": [em]})
+
+    segments: List[Dict[str, object]] = []
+    mv_total_ms = int(round((n_m / fps) * 1000.0))
+    song_total_ms = int(round((n_s / fps) * 1000.0))
+
+    for idx, grp in enumerate(raw_groups):
+        ems: List[float] = grp["ems"]  # type: ignore[assignment]
+        mean_em = sum(ems) / max(1, len(ems))
+        # Ignore tiny weak groups (e.g. inside a skit where neither track aligns)
+        if mean_em < 0.35 and len(raw_groups) > 1:
+            continue
+        lags_sorted = sorted(grp["lags"])  # type: ignore[arg-type]
+        med_lag = int(lags_sorted[len(lags_sorted) // 2])
+        offset_ms = int(round((med_lag / fps) * 1000.0))
+        if abs(offset_ms) < 80:
+            offset_ms = 0
+
+        s_start_ms = int(round((int(grp["s_start"]) / fps) * 1000.0))  # type: ignore[arg-type]
+        s_end_ms = int(round((int(grp["s_end"]) / fps) * 1000.0))  # type: ignore[arg-type]
+        if segments and abs(offset_ms - int(segments[-1]["offset_ms"])) <= 250:  # type: ignore[arg-type]
+            prev = segments[-1]
+            prev["song_end_ms"] = s_end_ms
+            prev["mv_end_ms"] = min(mv_total_ms, s_end_ms + int(prev["offset_ms"]))  # type: ignore[arg-type]
+            prev["confidence"] = round(max(float(prev["confidence"]), mean_em), 3)  # type: ignore[arg-type]
+            continue
+
+        if segments:
+            prev = segments[-1]
+            prev_end = int(prev["song_end_ms"])  # type: ignore[arg-type]
+            if s_start_ms < prev_end:
+                mid = (s_start_ms + prev_end) // 2
+                prev["song_end_ms"] = mid
+                prev["mv_end_ms"] = min(mv_total_ms, mid + int(prev["offset_ms"]))  # type: ignore[arg-type]
+                s_start_ms = mid
+
+        mv_start_ms = max(0, s_start_ms + offset_ms)
+        mv_end_ms = min(mv_total_ms, max(mv_start_ms, s_end_ms + offset_ms))
+        segments.append(
+            {
+                "song_start_ms": s_start_ms,
+                "song_end_ms": s_end_ms,
+                "mv_start_ms": mv_start_ms,
+                "mv_end_ms": mv_end_ms,
+                "offset_ms": offset_ms,
+                "confidence": round(max(0.0, mean_em), 3),
+            }
+        )
+
+    if not segments:
+        return None, 0.0, "unknown"
+
+    # Clamp outer boundaries cleanly to full song length
+    segments[0]["song_start_ms"] = 0
+    segments[0]["mv_start_ms"] = max(0, int(segments[0]["offset_ms"]))  # type: ignore[arg-type]
+    segments[-1]["song_end_ms"] = song_total_ms
+    segments[-1]["mv_end_ms"] = min(mv_total_ms, song_total_ms + int(segments[-1]["offset_ms"]))  # type: ignore[arg-type]
+
+    weighted_conf = sum(
+        float(s["confidence"]) * max(1, int(s["song_end_ms"]) - int(s["song_start_ms"]))  # type: ignore[arg-type]
+        for s in segments
+    )
+    total_dur = sum(
+        max(1, int(s["song_end_ms"]) - int(s["song_start_ms"]))  # type: ignore[arg-type]
+        for s in segments
+    )
+    overall_conf = round(weighted_conf / max(1, total_dur), 3)
+    if overall_conf < 0.35:
         return None, overall_conf, "unknown"
 
     mode = _classify_mode(segments, duration_diff_sec)
@@ -551,23 +925,49 @@ def _compute_offset_sync(
     song_duration_sec: Optional[int] = None,
     mv_duration_sec: Optional[int] = None,
 ) -> Dict[str, object]:
+    from concurrent.futures import ThreadPoolExecutor
+
     song_read_dur = float(min(MAX_DECODE_SEC, song_duration_sec)) if (song_duration_sec and song_duration_sec > 0) else MAX_DECODE_SEC
     mv_read_dur = float(min(MAX_DECODE_SEC, mv_duration_sec)) if (mv_duration_sec and mv_duration_sec > 0) else MAX_DECODE_SEC
 
-    song_pcm = _decode_pcm_segment(song_url, song_headers, 0.0, song_read_dur)
-    mv_pcm = _decode_pcm_segment(mv_url, mv_headers, 0.0, mv_read_dur)
+    song_tmp: Optional[str] = None
+    mv_tmp: Optional[str] = None
+    try:
+        # Download both audio streams in parallel using bounded 2 MB Range chunks so
+        # googlevideo doesn't throttle them into a 25s timeout.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            song_fut = pool.submit(_download_chunked_audio_sync, song_url, song_headers)
+            mv_fut = pool.submit(_download_chunked_audio_sync, mv_url, mv_headers)
+            song_tmp = song_fut.result()
+            mv_tmp = mv_fut.result()
 
-    song_rms, song_onset = extract_envelopes(song_pcm)
-    mv_rms, mv_onset = extract_envelopes(mv_pcm)
-
-    segments, confidence, mode = estimate_piecewise_alignment(
-        song_rms=song_rms,
-        song_onset=song_onset,
-        mv_rms=mv_rms,
-        mv_onset=mv_onset,
-        song_duration_sec=float(song_duration_sec) if song_duration_sec else None,
-        mv_duration_sec=float(mv_duration_sec) if mv_duration_sec else None,
-    )
+        # Primary: 32-band log-STFT spectral piecewise alignment (immune to repeating drum loops)
+        spec_res = _estimate_spectral_piecewise_alignment(
+            song_tmp, mv_tmp, song_duration_sec, mv_duration_sec
+        )
+        if spec_res is not None:
+            segments, confidence, mode = spec_res
+        else:
+            # Fallback: pure-Python 1D RMS + onset alignment
+            song_pcm = _decode_pcm_segment(song_tmp, None, 0.0, song_read_dur)
+            mv_pcm = _decode_pcm_segment(mv_tmp, None, 0.0, mv_read_dur)
+            song_rms, song_onset = extract_envelopes(song_pcm)
+            mv_rms, mv_onset = extract_envelopes(mv_pcm)
+            segments, confidence, mode = estimate_piecewise_alignment(
+                song_rms=song_rms,
+                song_onset=song_onset,
+                mv_rms=mv_rms,
+                mv_onset=mv_onset,
+                song_duration_sec=float(song_duration_sec) if song_duration_sec else None,
+                mv_duration_sec=float(mv_duration_sec) if mv_duration_sec else None,
+            )
+    finally:
+        for tmp in (song_tmp, mv_tmp):
+            if tmp:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
 
     if not segments:
         return {
@@ -633,19 +1033,39 @@ async def compute_video_audio_offset_ms(
                 return payload
 
         try:
-            song_info, mv_info = await asyncio.gather(
-                resolve_stream_info(song_id),
-                resolve_stream_info(music_video_id),
-            )
-            result = await asyncio.to_thread(
-                _compute_offset_sync,
-                str(song_info["url"]),
-                song_info.get("headers"),
-                str(mv_info["url"]),
-                mv_info.get("headers"),
-                song_duration_sec,
-                mv_duration_sec,
-            )
+            last_exc: Optional[Exception] = None
+            result: Optional[Dict[str, object]] = None
+            for attempt in range(2):
+                try:
+                    song_info, mv_info = await asyncio.gather(
+                        resolve_stream_info(
+                            song_id,
+                            force_refresh=attempt > 0,
+                            exclude_fast=attempt > 0,
+                        ),
+                        resolve_stream_info(
+                            music_video_id,
+                            force_refresh=attempt > 0,
+                            exclude_fast=attempt > 0,
+                        ),
+                    )
+                    result = await asyncio.to_thread(
+                        _compute_offset_sync,
+                        str(song_info["url"]),
+                        song_info.get("headers"),
+                        str(mv_info["url"]),
+                        mv_info.get("headers"),
+                        song_duration_sec,
+                        mv_duration_sec,
+                    )
+                    break
+                except Exception as exc:
+                    last_exc = exc
+                    if attempt == 0 and "403" in str(exc):
+                        continue
+                    raise
+            if result is None:
+                raise last_exc or RuntimeError("Offset calculation failed")
             payload: Dict[str, object] = {
                 "song_id": song_id,
                 "music_video_id": music_video_id,
