@@ -7,6 +7,7 @@ import {
   ensureAudioAnalyser,
   sampleAudioBands,
 } from "@/lib/audioAnalyser";
+import { getVideoElementCrop } from "./CustomVideoPlayer";
 
 interface KawarpBackdropProps {
   artworkUrl?: string;
@@ -57,7 +58,9 @@ export const TINT_DARK: [number, number, number] = [0.03, 0.03, 0.05];
 // hook requestVideoFrameCallback and run texImage2D(UNPACK_FLIP_Y_WEBGL) on full 1080p frames.
 const VIDEO_PROXY_WIDTH = 64;
 const VIDEO_PROXY_HEIGHT = 36;
-const VIDEO_PROXY_INTERVAL_MS = 1000;
+const VIDEO_PROXY_INTERVAL_MS = 200;
+const VIDEO_TRANSITION_MS = 280;
+const ARTWORK_TRANSITION_MS = 950;
 
 function detectWebGLSupport(): boolean {
   if (typeof window === "undefined") return false;
@@ -169,7 +172,18 @@ export default function KawarpBackdrop({
       const instance = kawarpRef.current?.instance;
       if (!instance) return;
       try {
-        ctx.drawImage(videoElement, 0, 0, VIDEO_PROXY_WIDTH, VIDEO_PROXY_HEIGHT);
+        const crop = getVideoElementCrop(videoElement);
+        if (crop && (crop.top > 0 || crop.bottom > 0 || crop.left > 0 || crop.right > 0)) {
+          const vw = videoElement.videoWidth;
+          const vh = videoElement.videoHeight;
+          const sx = Math.round(vw * crop.left);
+          const sy = Math.round(vh * crop.top);
+          const sw = Math.max(1, Math.round(vw * (1 - crop.left - crop.right)));
+          const sh = Math.max(1, Math.round(vh * (1 - crop.top - crop.bottom)));
+          ctx.drawImage(videoElement, sx, sy, sw, sh, 0, 0, VIDEO_PROXY_WIDTH, VIDEO_PROXY_HEIGHT);
+        } else {
+          ctx.drawImage(videoElement, 0, 0, VIDEO_PROXY_WIDTH, VIDEO_PROXY_HEIGHT);
+        }
         instance.loadImageElement(proxy);
       } catch {
         // Ignore CORS-tainted or mid-seek frame errors
@@ -296,7 +310,7 @@ export default function KawarpBackdrop({
           warpIntensity={VISUALIZER_TUNING.backdropBaseWarp}
           blurPasses={6}
           animationSpeed={VISUALIZER_TUNING.backdropBaseSpeed}
-          transitionDuration={950}
+          transitionDuration={videoElement ? VIDEO_TRANSITION_MS : ARTWORK_TRANSITION_MS}
           saturation={VISUALIZER_TUNING.backdropBaseSaturation}
           tintColor={TINT_DARK}
           tintIntensity={0.08}
