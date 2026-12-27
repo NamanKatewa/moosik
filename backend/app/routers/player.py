@@ -1,10 +1,12 @@
 import asyncio
+import datetime
 import logging
 from typing import List, Optional
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..config import DEFAULT_TIMEZONE
@@ -31,6 +33,7 @@ from ..models import (
     PlayerShelfItem,
     PlayerTrackItem,
     PlayerWatchResponse,
+    TrackBeatCache,
     YTMPlaylistDetail,
 )
 from ..services.animated_artwork import get_animated_artwork_for_track
@@ -793,3 +796,76 @@ def player_like_track(req: PlayerLikeRequest):
     except Exception as e:
         logger.error(f"Failed to rate track {req.video_id}: {e}")
         raise HTTPException(status_code=400, detail=str(e))
+
+
+class TrackBeatAnalysisPayload(BaseModel):
+    bpm: float
+    confidence: float = 0.0
+    beatPeriodSec: float
+    beatOffsetSec: float = 0.0
+    downbeatOffsetSec: float = 0.0
+    introEntrySec: float = 0.0
+    outroStartSec: float = 0.0
+    rmsLoudness: float = 0.0
+    headVocalRatio: float = 0.0
+    durationSec: float = 0.0
+
+
+@router.get("/beat-analysis/{video_id}")
+def get_beat_analysis(video_id: str, db: Session = Depends(get_db)):
+    row = db.query(TrackBeatCache).filter(TrackBeatCache.video_id == video_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Beat analysis not cached.")
+    return {
+        "videoId": row.video_id,
+        "bpm": row.bpm,
+        "confidence": row.confidence,
+        "beatPeriodSec": row.beat_period_sec,
+        "beatOffsetSec": row.beat_offset_sec,
+        "downbeatOffsetSec": row.downbeat_offset_sec,
+        "introEntrySec": row.intro_entry_sec,
+        "outroStartSec": row.outro_start_sec,
+        "rmsLoudness": row.rms_loudness,
+        "headVocalRatio": row.head_vocal_ratio,
+        "durationSec": row.duration_sec,
+    }
+
+
+@router.put("/beat-analysis/{video_id}")
+def save_beat_analysis(
+    video_id: str,
+    payload: TrackBeatAnalysisPayload,
+    db: Session = Depends(get_db),
+):
+    if payload.bpm <= 0 or payload.beatPeriodSec <= 0:
+        raise HTTPException(status_code=400, detail="Invalid BPM or beat period.")
+    row = db.query(TrackBeatCache).filter(TrackBeatCache.video_id == video_id).first()
+    if row:
+        row.bpm = payload.bpm
+        row.confidence = payload.confidence
+        row.beat_period_sec = payload.beatPeriodSec
+        row.beat_offset_sec = payload.beatOffsetSec
+        row.downbeat_offset_sec = payload.downbeatOffsetSec
+        row.intro_entry_sec = payload.introEntrySec
+        row.outro_start_sec = payload.outroStartSec
+        row.rms_loudness = payload.rmsLoudness
+        row.head_vocal_ratio = payload.headVocalRatio
+        row.duration_sec = payload.durationSec
+        row.updated_at = datetime.datetime.utcnow()
+    else:
+        row = TrackBeatCache(
+            video_id=video_id,
+            bpm=payload.bpm,
+            confidence=payload.confidence,
+            beat_period_sec=payload.beatPeriodSec,
+            beat_offset_sec=payload.beatOffsetSec,
+            downbeat_offset_sec=payload.downbeatOffsetSec,
+            intro_entry_sec=payload.introEntrySec,
+            outro_start_sec=payload.outroStartSec,
+            rms_loudness=payload.rmsLoudness,
+            head_vocal_ratio=payload.headVocalRatio,
+            duration_sec=payload.durationSec,
+        )
+        db.add(row)
+    db.commit()
+    return {"saved": True, "videoId": video_id}

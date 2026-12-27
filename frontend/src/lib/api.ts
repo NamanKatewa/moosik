@@ -191,6 +191,47 @@ export async function getRuntimeInfo(): Promise<RuntimeInfo> {
   return fetchJson<RuntimeInfo>("/api/settings/runtime");
 }
 
+export interface StoredBeatAnalysis {
+  videoId: string;
+  bpm: number;
+  confidence: number;
+  beatPeriodSec: number;
+  beatOffsetSec: number;
+  downbeatOffsetSec: number;
+  introEntrySec: number;
+  outroStartSec: number;
+  rmsLoudness: number;
+  headVocalRatio: number;
+  durationSec: number;
+}
+
+export async function getStoredBeatAnalysis(
+  videoId: string,
+  signal?: AbortSignal
+): Promise<StoredBeatAnalysis | null> {
+  try {
+    const res = await fetch(`${API_BASE}/api/player/beat-analysis/${encodeURIComponent(videoId)}`, {
+      signal,
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as StoredBeatAnalysis;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveStoredBeatAnalysis(data: StoredBeatAnalysis): Promise<void> {
+  try {
+    await fetch(`${API_BASE}/api/player/beat-analysis/${encodeURIComponent(data.videoId)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+  } catch {
+    // Non-fatal background cache save.
+  }
+}
+
 export async function downloadDatabaseBackup(): Promise<void> {
   const res = await fetch(`${API_BASE}/api/settings/backup/export`);
   if (!res.ok) throw new Error("Could not export database backup.");

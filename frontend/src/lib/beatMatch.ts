@@ -1,3 +1,5 @@
+import { getStoredBeatAnalysis, saveStoredBeatAnalysis } from "@/lib/api";
+
 export type TransitionStyle = "3band-blend" | "filter-drop" | "echo-out" | "tape-drop";
 
 export interface TrackBeatAnalysis {
@@ -30,11 +32,14 @@ export interface TransitionPlan {
   label: string;
 }
 
-const MAX_CACHE_ENTRIES = 120;
+const MAX_CACHE_ENTRIES = 250;
 const analysisCache = new Map<string, TrackBeatAnalysis>();
 const inflightAnalysis = new Map<string, Promise<TrackBeatAnalysis | null>>();
 
 function setCachedBeatAnalysis(videoId: string, value: TrackBeatAnalysis): void {
+  if (analysisCache.has(videoId)) {
+    analysisCache.delete(videoId);
+  }
   if (analysisCache.size >= MAX_CACHE_ENTRIES) {
     const oldestKey = analysisCache.keys().next().value;
     if (oldestKey !== undefined) analysisCache.delete(oldestKey);
@@ -554,6 +559,13 @@ export async function analyzeTrackBeats(
   if (existing) return existing;
 
   const task = (async (): Promise<TrackBeatAnalysis | null> => {
+    // Check persistent SQLite DB cache before downloading & decoding audio
+    const stored = await getStoredBeatAnalysis(videoId, signal);
+    if (stored && stored.bpm > 0 && stored.beatPeriodSec > 0) {
+      setCachedBeatAnalysis(videoId, stored);
+      return stored;
+    }
+
     const buffer = await fetchAndDecodeAudio(videoId, streamUrl, signal);
     if (!buffer || signal?.aborted) return null;
 
@@ -595,6 +607,7 @@ export async function analyzeTrackBeats(
       durationSec,
     };
     setCachedBeatAnalysis(videoId, result);
+    void saveStoredBeatAnalysis(result);
     return result;
   })().finally(() => {
     inflightAnalysis.delete(videoId);

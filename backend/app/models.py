@@ -1,6 +1,6 @@
 import datetime
 from typing import Any, Dict, List, Optional
-from sqlalchemy import Boolean, Column, DateTime, Index, Integer, String, Text
+from sqlalchemy import Boolean, Column, DateTime, Float, Index, Integer, String, Text
 from pydantic import BaseModel, Field
 from .database import Base
 
@@ -139,6 +139,23 @@ class SyncedLyricsCache(Base):
     is_video = Column(Boolean, nullable=False, default=False)
     sync_type = Column(String(32), nullable=False, default="richsync")
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class TrackBeatCache(Base):
+    __tablename__ = "track_beat_cache"
+
+    video_id = Column(String(64), primary_key=True)
+    bpm = Column(Float, nullable=False)
+    confidence = Column(Float, nullable=False, default=0.0)
+    beat_period_sec = Column(Float, nullable=False)
+    beat_offset_sec = Column(Float, nullable=False, default=0.0)
+    downbeat_offset_sec = Column(Float, nullable=False, default=0.0)
+    intro_entry_sec = Column(Float, nullable=False, default=0.0)
+    outro_start_sec = Column(Float, nullable=False, default=0.0)
+    rms_loudness = Column(Float, nullable=False, default=0.0)
+    head_vocal_ratio = Column(Float, nullable=False, default=0.0)
+    duration_sec = Column(Float, nullable=False, default=0.0)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 
 
 # --- Pydantic DTOs for Existing Analytics ---

@@ -245,7 +245,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
             audioElement={showEmbedFallback ? null : audioElement}
             videoElement={visualizerVideoElement}
             artworkStageRef={
-              fullVisualizer && !showCustomVideo && !showEmbedFallback ? artworkStageRef : undefined
+              fullVisualizer && !showEmbedFallback ? artworkStageRef : undefined
             }
             backdropContainerRef={roomBackdropRef}
             active={true}

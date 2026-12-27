@@ -1056,7 +1056,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       autoMix &&
       isPlaying &&
       effectiveEngine === "stream" &&
-      playMode === "song" &&
       repeatMode !== "one" &&
       hasMixTarget &&
       mixStatus.phase === "ready" &&
@@ -1970,8 +1969,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
     setVideoError(message);
     setVideoBuffering(false);
-    // If this video's stream is unusable, hide the Video option for the current track.
-    setMusicVideo((prev) => (prev ? { ...prev, available: false } : prev));
+    // Fall back to song mode without wiping the Video option so the user can retry.
     setPlayModeState("song");
     if (pausedForVideoRef.current) {
       pausedForVideoRef.current = false;
@@ -2768,7 +2766,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       !isPlaying ||
       !currentTrack ||
       effectiveEngine !== "stream" ||
-      playMode !== "song" ||
       repeatMode === "one" ||
       queue.length === 0
     ) {
