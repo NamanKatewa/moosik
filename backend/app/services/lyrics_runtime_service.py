@@ -398,14 +398,13 @@ def _install_worker(mode: str) -> None:
             "faster-whisper",
             "soundfile",
             "numpy",
-            "imageio-ffmpeg",
         ]
         _run_step_with_progress(
             pkgs_cmd,
             env,
             "Audio ML packages install",
             stage="packages",
-            message="Installing Demucs, stable-ts, faster-whisper, and ffmpeg...",
+            message="Installing Demucs, stable-ts, and faster-whisper...",
             start_pct=68,
             end_pct=85,
             watch_dir=UV_CACHE_DIR,
