@@ -9,8 +9,8 @@ export interface VideoAlignmentSegment {
 
 /**
  * Map a music video playback timestamp (ms) to the corresponding studio song timestamp (ms).
- * During mid-song skits/pauses between segments, holds at the previous segment's end
- * so upcoming lyrics do not appear early.
+ * During mid-song skits/pauses between segments, returns -1 so lyrics clear instead of
+ * freezing the previous line on screen.
  */
 export function mapMvTimeToSongTime(
   mvMs: number,
@@ -34,7 +34,7 @@ export function mapMvTimeToSongTime(
     if (i + 1 < segments.length) {
       const next = segments[i + 1];
       if (mvMs > seg.mv_end_ms && mvMs < next.mv_start_ms) {
-        return seg.song_end_ms;
+        return -1;
       }
     }
   }
