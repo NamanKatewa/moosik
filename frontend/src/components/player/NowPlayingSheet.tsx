@@ -449,7 +449,7 @@ export default function NowPlayingSheet() {
         >
           {/* Top Bar: Visual Media Mode Switcher + 3-way Lyrics Toggle */}
           <div
-            className={`flex items-center justify-center flex-wrap gap-2 transition-[opacity,max-height,margin] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] overflow-hidden ${
+            className={`relative z-20 shrink-0 flex items-center justify-center flex-wrap gap-2 transition-[opacity,max-height,margin] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] overflow-hidden ${
               nowPlayingFullscreen ? "max-h-0 opacity-0 pointer-events-none m-0" : `max-h-24 ${mixChromeHidden}`
             }`}
           >
@@ -634,7 +634,7 @@ export default function NowPlayingSheet() {
           {/* Media Frame */}
           <div
             style={{ containerType: "size" }}
-            className="relative w-full flex-1 min-h-0 flex items-center justify-center"
+            className="relative z-0 w-full flex-1 min-h-0 flex items-center justify-center overflow-hidden"
           >
             {!showEmbedFallback && currentTrack && (
               <div
@@ -741,7 +741,7 @@ export default function NowPlayingSheet() {
           {/* Track Meta + Radio shortcut */}
           {currentTrack && (
             <div
-              className={`transition-[opacity,max-height,padding] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] overflow-hidden ${
+              className={`relative z-20 transition-[opacity,max-height,padding] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] overflow-hidden ${
                 nowPlayingFullscreen
                   ? "max-h-0 opacity-0 pointer-events-none py-0"
                   : `max-h-56 ${mixChromeHidden}`
