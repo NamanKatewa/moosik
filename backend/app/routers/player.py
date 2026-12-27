@@ -341,7 +341,7 @@ def player_artist_library_songs(
         _is_video_thumbnail_url,
         _split_individual_artists,
     )
-    from ..services.wrapped_enrichment import make_track_meta_key
+    from ..services.metadata_helpers import make_track_meta_key
 
     target_low = artist.strip().lower()
     if not target_low:

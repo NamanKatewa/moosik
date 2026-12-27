@@ -13,6 +13,7 @@ import {
   finishYtmDeviceToken,
   GenreSyncStatus,
   getGenreStatus,
+  getRuntimeInfo,
   getSettings,
   getYtmStatus,
   logoutYtm,
@@ -26,17 +27,33 @@ import {
 } from "@/lib/api";
 import { usePlayer } from "@/components/player/PlayerContext";
 import { formatNumber } from "@/lib/utils";
+import {
+  CopyButton,
+  SettingsSection,
+  SettingsSegmented,
+  SettingsSkeleton,
+  SettingsStatusNote,
+  settingsInputClass,
+  settingsPrimaryBtnClass,
+  settingsSecondaryBtnClass,
+} from "@/components/settings/SettingsPrimitives";
+
+const YTM_AUTH_MODES = [
+  { value: "sync" as const, label: "Sync from browser" },
+  { value: "headers" as const, label: "Browser headers" },
+  { value: "oauth" as const, label: "Google OAuth" },
+] as const;
 
 export default function ConnectionsPanel() {
   const { refreshSidebarLibrary } = usePlayer();
 
   const [loading, setLoading] = useState(true);
-  const [liveScrobble, setLiveScrobble] = useState(true);
-  const [savingScrobble, setSavingScrobble] = useState(false);
+  const [hasDesktopBridge, setHasDesktopBridge] = useState(false);
 
   // YTM Auth
   const [ytmStatus, setYtmStatus] = useState<YTMAuthStatus | null>(null);
   const [ytmAuthMode, setYtmAuthMode] = useState<"sync" | "headers" | "oauth">("sync");
+  const [showAltYtmMethods, setShowAltYtmMethods] = useState(false);
   const [syncBrowserChoice, setSyncBrowserChoice] = useState("auto");
   const [configuredSyncBrowser, setConfiguredSyncBrowser] = useState<string | null>(null);
   const [rawHeaders, setRawHeaders] = useState("");
@@ -51,6 +68,9 @@ export default function ConnectionsPanel() {
   // Spotify & YouTube API Keys
   const [spotifyClientId, setSpotifyClientId] = useState("");
   const [spotifyClientSecret, setSpotifyClientSecret] = useState("");
+  const [spotifyRedirectUri, setSpotifyRedirectUri] = useState(
+    "http://localhost:8000/api/auth/spotify/callback"
+  );
   const [savingSpotify, setSavingSpotify] = useState(false);
   const [savedSpotify, setSavedSpotify] = useState(false);
   const [showSpotifyHelp, setShowSpotifyHelp] = useState(false);
@@ -66,19 +86,23 @@ export default function ConnectionsPanel() {
 
   const loadAll = async (forceAuthRefresh: boolean = false) => {
     try {
-      const [settings, genre, ytm] = await Promise.all([
+      const [settings, genre, ytm, runtime] = await Promise.all([
         getSettings(),
         getGenreStatus(),
         getYtmStatus(forceAuthRefresh),
+        getRuntimeInfo().catch(() => null),
       ]);
 
       const map = new Map(settings.map((s) => [s.key, s.value]));
-      setLiveScrobble(map.get("live_scrobble_enabled") !== "false");
       setYtApiKey(map.get("youtube_api_key") || "");
       setSpotifyClientId(map.get("spotify_client_id") || "");
       setSpotifyClientSecret(map.get("spotify_client_secret") || "");
       setGoogleClientId(map.get("google_client_id") || "");
       setGoogleClientSecret(map.get("google_client_secret") || "");
+      if (runtime?.spotify_redirect_uri) {
+        setSpotifyRedirectUri(runtime.spotify_redirect_uri);
+      }
+
       const savedSync = map.get("ytm_sync_browser") || null;
       setConfiguredSyncBrowser(savedSync);
       if (savedSync) {
@@ -97,6 +121,9 @@ export default function ConnectionsPanel() {
   };
 
   useEffect(() => {
+    const isDesktop = Boolean(window.moosik);
+    setHasDesktopBridge(isDesktop);
+    setShowAltYtmMethods(!isDesktop);
     loadAll(true);
   }, []);
 
@@ -114,20 +141,6 @@ export default function ConnectionsPanel() {
     }, 2000);
     return () => window.clearInterval(id);
   }, [genreStatus?.is_syncing, syncingGenres]);
-
-  const handleToggleScrobble = async () => {
-    const next = !liveScrobble;
-    setLiveScrobble(next);
-    setSavingScrobble(true);
-    try {
-      await updateSetting("live_scrobble_enabled", next ? "true" : "false");
-    } catch (err) {
-      setLiveScrobble(!next);
-      console.error(err);
-    } finally {
-      setSavingScrobble(false);
-    }
-  };
 
   const handleSyncBrowser = async (overrideBrowser?: string) => {
     setSubmittingYtm(true);
@@ -152,7 +165,9 @@ export default function ConnectionsPanel() {
     setYtmMsg(null);
     try {
       const result = await window.moosik.connectYtm();
-      if (!result.success) throw new Error(result.message || "YouTube Music sign-in did not complete.");
+      if (!result.success) {
+        throw new Error(result.message || "YouTube Music sign-in did not complete.");
+      }
       setYtmMsg(result.message || "YouTube Music connected.");
       await loadAll(true);
       await refreshSidebarLibrary();
@@ -191,10 +206,7 @@ export default function ConnectionsPanel() {
     try {
       await updateSetting("google_client_id", googleClientId.trim());
       await updateSetting("google_client_secret", googleClientSecret.trim());
-      const code = await startYtmDeviceCode(
-        googleClientId.trim(),
-        googleClientSecret.trim()
-      );
+      const code = await startYtmDeviceCode(googleClientId.trim(), googleClientSecret.trim());
       setDeviceCode(code);
     } catch (err: any) {
       setYtmErr(err.message || "Failed to generate Google device code.");
@@ -247,7 +259,7 @@ export default function ConnectionsPanel() {
       await updateSetting("spotify_client_id", spotifyClientId.trim());
       await updateSetting("spotify_client_secret", spotifyClientSecret.trim());
       setSavedSpotify(true);
-      setTimeout(() => setSavedSpotify(false), 2500);
+      window.setTimeout(() => setSavedSpotify(false), 2500);
     } finally {
       setSavingSpotify(false);
     }
@@ -259,7 +271,7 @@ export default function ConnectionsPanel() {
     try {
       await updateSetting("youtube_api_key", ytApiKey.trim());
       setSavedYtKey(true);
-      setTimeout(() => setSavedYtKey(false), 2500);
+      window.setTimeout(() => setSavedYtKey(false), 2500);
     } finally {
       setSavingYtKey(false);
     }
@@ -280,461 +292,513 @@ export default function ConnectionsPanel() {
   };
 
   if (loading) {
-    return (
-      <div className="space-y-4 py-4">
-        {[1, 2, 3].map((i) => (
-          <div key={i} className="h-24 rounded-xl bg-[#0F0F0F] animate-pulse" />
-        ))}
-      </div>
-    );
+    return <SettingsSkeleton rows={4} />;
   }
 
+  const allGenresSynced = Boolean(
+    genreStatus &&
+      genreStatus.total_artists > 0 &&
+      genreStatus.pending_artists === 0 &&
+      (genreStatus.pending_tracks ?? 0) === 0
+  );
+
+  const artistPercent =
+    genreStatus && genreStatus.total_artists > 0
+      ? Math.round((genreStatus.cached_artists / genreStatus.total_artists) * 100)
+      : 0;
+  const trackPercent =
+    genreStatus && typeof genreStatus.total_tracks === "number" && genreStatus.total_tracks > 0
+      ? Math.round(((genreStatus.cached_tracks ?? 0) / genreStatus.total_tracks) * 100)
+      : 0;
+
   return (
-    <div className="max-w-3xl divide-y divide-white/10">
-      {/* Live Playback Scrobbling */}
-      <section className="py-6 first:pt-2 flex items-center justify-between gap-6">
-        <div>
-          <h2 className="text-base font-medium text-white">Live playback scrobbling</h2>
-          <p className="mt-1 text-xs text-[#AAAAAA]">
-            Record tracks played for at least 30 seconds in moosik directly into your local stats and Wrapped history.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          role="switch"
-          aria-checked={liveScrobble}
-          disabled={savingScrobble}
-          onClick={handleToggleScrobble}
-          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-            liveScrobble ? "bg-white" : "bg-[#272727]"
-          }`}
-        >
-          <span
-            className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
-              liveScrobble ? "translate-x-6 bg-[#030303]" : "translate-x-1 bg-[#AAAAAA]"
-            }`}
-          />
-        </button>
-      </section>
-
+    <div className="max-w-3xl divide-y divide-white/[0.08]">
       {/* YouTube Music Account */}
-      <section className="py-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-medium text-white">YouTube Music account</h2>
-            <p className="mt-1 text-xs text-[#AAAAAA]">
-              Optional for playback. Connect to access your personal library playlists, Liked Music, and playlist editing.
-            </p>
-          </div>
-
-          {ytmStatus?.is_authenticated && (
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="text-xs text-[#F1F1F1]">
-                Connected as {ytmStatus.account_name} ({ytmStatus.auth_type}
-                {ytmStatus.auth_type === "browser" && configuredSyncBrowser
-                  ? `, auto-sync: ${configuredSyncBrowser.split(":")[0]}`
-                  : ""}
-                )
-              </span>
-              {ytmStatus.auth_type === "browser" && (
-                <button
-                  onClick={() => handleSyncBrowser(configuredSyncBrowser || syncBrowserChoice)}
-                  disabled={submittingYtm}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-1.5 text-xs text-[#AAAAAA] hover:text-white hover:border-white/30 disabled:opacity-40 transition-colors"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${submittingYtm ? "animate-spin" : ""}`} />
-                  Sync now
-                </button>
-              )}
-              <button
-                onClick={handleLogoutYtm}
-                disabled={submittingYtm}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-1.5 text-xs text-[#AAAAAA] hover:text-white hover:border-white/30 transition-colors"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                Disconnect
-              </button>
-            </div>
+      <SettingsSection
+        title="YouTube Music account"
+        description="Optional for playback. Connect to access your personal playlists, Liked Music, and playlist editing."
+        action={
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+              ytmStatus?.is_authenticated
+                ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
+                : "border-white/10 bg-white/[0.04] text-[#A3A3A3]"
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                ytmStatus?.is_authenticated ? "bg-emerald-400" : "bg-[#737373]"
+              }`}
+            />
+            {ytmStatus?.is_authenticated ? "Connected" : "Not connected"}
+          </span>
+        }
+      >
+        <div className="space-y-4">
+          {ytmMsg && (
+            <SettingsStatusNote tone="success" onDismiss={() => setYtmMsg(null)}>
+              {ytmMsg}
+            </SettingsStatusNote>
           )}
-        </div>
+          {(ytmErr || (!ytmStatus?.is_authenticated && ytmStatus?.error)) && (
+            <SettingsStatusNote tone="error" onDismiss={() => setYtmErr(null)}>
+              {ytmErr || ytmStatus?.error}
+            </SettingsStatusNote>
+          )}
 
-        {ytmMsg && <p className="text-xs text-emerald-400">{ytmMsg}</p>}
-        {(ytmErr || (!ytmStatus?.is_authenticated && ytmStatus?.error)) && (
-          <p className="text-xs text-rose-400">
-            {ytmErr || ytmStatus?.error}
-          </p>
-        )}
-
-        {!ytmStatus?.is_authenticated && (
-          <div className="space-y-4 pt-1">
-            {window.moosik && (
-              <div className="rounded-xl border border-white/10 bg-[#0F0F0F] p-4">
-                <p className="text-sm font-medium text-white">Sign in inside moosik</p>
-                <p className="mt-1 text-xs text-[#AAAAAA]">A private sign-in window will open. Your session stays in this device’s app data.</p>
-                <button onClick={handleDesktopYtm} disabled={submittingYtm} className="mt-3 rounded-full bg-white px-4 py-2 text-xs font-semibold text-black disabled:opacity-50">
-                  {submittingYtm ? "Waiting for sign-in…" : "Connect YouTube Music"}
-                </button>
-              </div>
-            )}
-            <div className="inline-flex rounded-lg bg-[#0F0F0F] border border-white/10 p-1">
-              <button
-                onClick={() => setYtmAuthMode("sync")}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  ytmAuthMode === "sync"
-                    ? "bg-[#212121] text-white"
-                    : "text-[#AAAAAA] hover:text-white"
-                }`}
-              >
-                Sync from browser
-              </button>
-              <button
-                onClick={() => setYtmAuthMode("headers")}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  ytmAuthMode === "headers"
-                    ? "bg-[#212121] text-white"
-                    : "text-[#AAAAAA] hover:text-white"
-                }`}
-              >
-                Browser headers
-              </button>
-              <button
-                onClick={() => setYtmAuthMode("oauth")}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  ytmAuthMode === "oauth"
-                    ? "bg-[#212121] text-white"
-                    : "text-[#AAAAAA] hover:text-white"
-                }`}
-              >
-                Google OAuth
-              </button>
-            </div>
-
-            {ytmAuthMode === "sync" ? (
-              <div className="space-y-3">
-                <p className="text-xs text-[#AAAAAA]">
-                  Reads signed-in music.youtube.com cookies from your local browser and refreshes automatically whenever they rotate. Zen and Firefox work while open; Chrome and Edge may lock cookie decryption on Windows.
+          {ytmStatus?.is_authenticated ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#0F0F0F] px-4 py-3.5">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-white truncate">
+                  {ytmStatus.account_name}
                 </p>
-
-                <div className="flex flex-wrap items-center gap-3">
-                  <select
-                    aria-label="Browser to sync cookies from"
-                    value={syncBrowserChoice}
-                    onChange={(e) => setSyncBrowserChoice(e.target.value)}
-                    className="rounded-lg border border-white/10 bg-[#0F0F0F] px-3 py-2 text-xs text-white focus:border-white/30 focus:outline-none"
-                  >
-                    <option value="auto">Auto-detect (Zen / Firefox / Chromium)</option>
-                    <option value="zen">Zen Browser</option>
-                    <option value="firefox">Firefox</option>
-                    <option value="edge">Microsoft Edge</option>
-                    <option value="chrome">Google Chrome</option>
-                    <option value="brave">Brave</option>
-                  </select>
-
-                  <button
-                    onClick={() => handleSyncBrowser()}
-                    disabled={submittingYtm}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#030303] hover:bg-white/90 disabled:opacity-40 transition-colors"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${submittingYtm ? "animate-spin" : ""}`} />
-                    {submittingYtm ? "Syncing..." : "Sync from browser"}
-                  </button>
-                </div>
+                <p className="mt-0.5 text-xs text-[#A3A3A3]">
+                  Signed in via {ytmStatus.auth_type}
+                  {ytmStatus.auth_type === "browser" && configuredSyncBrowser
+                    ? `, syncing from ${configuredSyncBrowser.split(":")[0]}`
+                    : ""}
+                </p>
               </div>
-            ) : ytmAuthMode === "headers" ? (
-              <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {ytmStatus.auth_type === "browser" && (
+                  <button
+                    type="button"
+                    onClick={() => handleSyncBrowser(configuredSyncBrowser || syncBrowserChoice)}
+                    disabled={submittingYtm}
+                    className={settingsSecondaryBtnClass}
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${submittingYtm ? "animate-spin" : ""}`}
+                    />
+                    Sync now
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => setShowHeaderHelp((v) => !v)}
-                  className="inline-flex items-center gap-1.5 text-xs text-[#AAAAAA] hover:text-white transition-colors"
+                  onClick={handleLogoutYtm}
+                  disabled={submittingYtm}
+                  className={settingsSecondaryBtnClass}
                 >
-                  {showHeaderHelp ? (
+                  <LogOut className="h-3.5 w-3.5" />
+                  Disconnect
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {hasDesktopBridge && (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-white/10 bg-[#0F0F0F] p-4">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-white">Sign in inside moosik</p>
+                    <p className="mt-0.5 text-xs leading-relaxed text-[#A3A3A3]">
+                      Opens a private sign-in window. Your session stays inside this device&apos;s app data.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleDesktopYtm}
+                    disabled={submittingYtm}
+                    className={`${settingsPrimaryBtnClass} shrink-0`}
+                  >
+                    {submittingYtm ? "Waiting for sign-in..." : "Connect YouTube Music"}
+                  </button>
+                </div>
+              )}
+
+              {hasDesktopBridge && (
+                <button
+                  type="button"
+                  onClick={() => setShowAltYtmMethods((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-xs text-[#A3A3A3] hover:text-white transition-colors"
+                >
+                  {showAltYtmMethods ? (
                     <ChevronUp className="h-3.5 w-3.5" />
                   ) : (
                     <ChevronDown className="h-3.5 w-3.5" />
                   )}
-                  How to copy request headers from music.youtube.com
+                  Other sign-in methods
                 </button>
+              )}
 
-                {showHeaderHelp && (
-                  <ol className="list-decimal pl-5 space-y-1 text-xs text-[#AAAAAA] bg-[#0F0F0F] border border-white/10 rounded-lg p-3.5">
-                    <li>Open music.youtube.com signed in, then open DevTools Network tab (F12).</li>
-                    <li>Filter for <code className="text-white">browse</code> and click Library or Home.</li>
-                    <li>Right-click a browse request, select Copy, then Copy request headers.</li>
-                    <li>Paste the copied headers below and connect.</li>
-                  </ol>
-                )}
+              {showAltYtmMethods && (
+                <div className="space-y-4 pt-1">
+                  <SettingsSegmented
+                    options={YTM_AUTH_MODES}
+                    value={ytmAuthMode}
+                    onChange={setYtmAuthMode}
+                    ariaLabel="YouTube Music sign-in method"
+                  />
 
-                <textarea
-                  rows={4}
-                  value={rawHeaders}
-                  onChange={(e) => setRawHeaders(e.target.value)}
-                  placeholder="Paste request headers from music.youtube.com..."
-                  className="w-full rounded-lg border border-white/10 bg-[#0F0F0F] p-3 text-xs text-white font-mono placeholder-[#717171] focus:border-white/30 focus:outline-none"
-                />
+                  {ytmAuthMode === "sync" && (
+                    <div className="space-y-3">
+                      <p className="text-xs leading-relaxed text-[#A3A3A3]">
+                        Reads signed-in music.youtube.com cookies from your browser and refreshes them when they rotate. Zen and Firefox work while open. Chrome and Edge may lock cookie decryption on Windows.
+                      </p>
 
-                <button
-                  onClick={handleSaveHeaders}
-                  disabled={submittingYtm || !rawHeaders.trim()}
-                  className="rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#030303] hover:bg-white/90 disabled:opacity-40 transition-colors"
-                >
-                  {submittingYtm ? "Connecting..." : "Connect YouTube Music"}
-                </button>
-              </div>
-            ) : !deviceCode ? (
-              <div className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs text-[#AAAAAA] mb-1">Google Client ID</label>
-                    <input
-                      type="text"
-                      value={googleClientId}
-                      onChange={(e) => setGoogleClientId(e.target.value)}
-                      placeholder="xxxxx.apps.googleusercontent.com"
-                      className="w-full rounded-lg border border-white/10 bg-[#0F0F0F] px-3 py-2 text-xs text-white font-mono placeholder-[#717171] focus:border-white/30 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs text-[#AAAAAA] mb-1">Google Client Secret</label>
-                    <input
-                      type="password"
-                      value={googleClientSecret}
-                      onChange={(e) => setGoogleClientSecret(e.target.value)}
-                      placeholder="GOCSPX-..."
-                      className="w-full rounded-lg border border-white/10 bg-[#0F0F0F] px-3 py-2 text-xs text-white font-mono placeholder-[#717171] focus:border-white/30 focus:outline-none"
-                    />
-                  </div>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <select
+                          aria-label="Browser to sync cookies from"
+                          value={syncBrowserChoice}
+                          onChange={(e) => setSyncBrowserChoice(e.target.value)}
+                          className="rounded-lg border border-white/12 bg-[#0F0F0F] px-3 py-2 text-xs text-white focus:border-white/40 focus:outline-none focus:ring-2 focus:ring-white/10"
+                        >
+                          <option value="auto">Auto-detect (Zen / Firefox / Chromium)</option>
+                          <option value="zen">Zen Browser</option>
+                          <option value="firefox">Firefox</option>
+                          <option value="edge">Microsoft Edge</option>
+                          <option value="chrome">Google Chrome</option>
+                          <option value="brave">Brave</option>
+                        </select>
+
+                        <button
+                          type="button"
+                          onClick={() => handleSyncBrowser()}
+                          disabled={submittingYtm}
+                          className={settingsPrimaryBtnClass}
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${submittingYtm ? "animate-spin" : ""}`}
+                          />
+                          {submittingYtm ? "Syncing..." : "Sync from browser"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {ytmAuthMode === "headers" && (
+                    <div className="space-y-3">
+                      <button
+                        type="button"
+                        onClick={() => setShowHeaderHelp((v) => !v)}
+                        className="inline-flex items-center gap-1.5 text-xs text-[#A3A3A3] hover:text-white transition-colors"
+                      >
+                        {showHeaderHelp ? (
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )}
+                        How to copy request headers from music.youtube.com
+                      </button>
+
+                      {showHeaderHelp && (
+                        <ol className="list-decimal pl-5 space-y-1 text-xs leading-relaxed text-[#A3A3A3] bg-[#0F0F0F] border border-white/10 rounded-xl p-3.5">
+                          <li>Open music.youtube.com signed in, then open DevTools Network tab (F12).</li>
+                          <li>Filter for <code className="font-mono text-white">browse</code> and click Library or Home.</li>
+                          <li>Right-click a browse request, select Copy, then Copy request headers.</li>
+                          <li>Paste the copied headers below and connect.</li>
+                        </ol>
+                      )}
+
+                      <textarea
+                        rows={4}
+                        aria-label="YouTube Music request headers"
+                        value={rawHeaders}
+                        onChange={(e) => setRawHeaders(e.target.value)}
+                        placeholder="Paste request headers from music.youtube.com..."
+                        className={`${settingsInputClass} font-mono`}
+                      />
+
+                      <button
+                        type="button"
+                        onClick={handleSaveHeaders}
+                        disabled={submittingYtm || !rawHeaders.trim()}
+                        className={settingsPrimaryBtnClass}
+                      >
+                        {submittingYtm ? "Connecting..." : "Connect YouTube Music"}
+                      </button>
+                    </div>
+                  )}
+
+                  {ytmAuthMode === "oauth" &&
+                    (!deviceCode ? (
+                      <div className="space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label
+                              htmlFor="google-client-id"
+                              className="block text-xs text-[#A3A3A3] mb-1.5"
+                            >
+                              Google Client ID
+                            </label>
+                            <input
+                              id="google-client-id"
+                              type="text"
+                              value={googleClientId}
+                              onChange={(e) => setGoogleClientId(e.target.value)}
+                              placeholder="xxxxx.apps.googleusercontent.com"
+                              className={`${settingsInputClass} font-mono`}
+                            />
+                          </div>
+                          <div>
+                            <label
+                              htmlFor="google-client-secret"
+                              className="block text-xs text-[#A3A3A3] mb-1.5"
+                            >
+                              Google Client Secret
+                            </label>
+                            <input
+                              id="google-client-secret"
+                              type="password"
+                              value={googleClientSecret}
+                              onChange={(e) => setGoogleClientSecret(e.target.value)}
+                              placeholder="GOCSPX-..."
+                              className={`${settingsInputClass} font-mono`}
+                            />
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={handleStartOAuth}
+                          disabled={submittingYtm}
+                          className={settingsPrimaryBtnClass}
+                        >
+                          {submittingYtm ? "Generating..." : "Get device code"}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="rounded-xl border border-white/10 bg-[#0F0F0F] p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <p className="text-xs text-[#A3A3A3]">Enter this code on Google</p>
+                            <p className="mt-0.5 text-2xl font-mono font-semibold tracking-widest text-white">
+                              {deviceCode.user_code}
+                            </p>
+                          </div>
+                          <a
+                            href={`${deviceCode.verification_url}?user_code=${deviceCode.user_code}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className={settingsSecondaryBtnClass}
+                          >
+                            Open Google page
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleFinishOAuth}
+                          disabled={submittingYtm}
+                          className={settingsPrimaryBtnClass}
+                        >
+                          {submittingYtm ? "Checking..." : "Confirm authorization"}
+                        </button>
+                      </div>
+                    ))}
                 </div>
-
-                <button
-                  onClick={handleStartOAuth}
-                  disabled={submittingYtm}
-                  className="rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#030303] hover:bg-white/90 disabled:opacity-40 transition-colors"
-                >
-                  {submittingYtm ? "Generating..." : "Get device code"}
-                </button>
-              </div>
-            ) : (
-              <div className="rounded-xl border border-white/10 bg-[#0F0F0F] p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="text-xs text-[#AAAAAA]">Enter this code on Google</p>
-                    <p className="mt-0.5 text-2xl font-mono font-semibold tracking-widest text-white">
-                      {deviceCode.user_code}
-                    </p>
-                  </div>
-                  <a
-                    href={`${deviceCode.verification_url}?user_code=${deviceCode.user_code}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-full border border-white/15 px-3.5 py-1.5 text-xs text-white hover:bg-white/10 transition-colors"
-                  >
-                    Open Google page
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-                </div>
-                <button
-                  onClick={handleFinishOAuth}
-                  disabled={submittingYtm}
-                  className="rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#030303] hover:bg-white/90 disabled:opacity-40 transition-colors"
-                >
-                  {submittingYtm ? "Checking..." : "Confirm authorization"}
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-      </section>
+              )}
+            </div>
+          )}
+        </div>
+      </SettingsSection>
 
       {/* Spotify OAuth Keys */}
-      <section className="py-6 space-y-4">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h2 className="text-base font-medium text-white">Spotify Developer OAuth</h2>
-            <p className="mt-1 text-xs text-[#AAAAAA]">
-              Used to import private Liked Songs and personal playlists in Spotify Sync.
-            </p>
-          </div>
+      <SettingsSection
+        title="Spotify Developer OAuth"
+        description="Optional. Add your own Spotify app credentials to import private Liked Songs and saved playlists in Spotify sync."
+        action={
           <a
             href="https://developer.spotify.com/dashboard"
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 text-xs text-[#AAAAAA] hover:text-white shrink-0"
+            className="inline-flex items-center gap-1 text-xs text-[#A3A3A3] hover:text-white transition-colors"
           >
             Dashboard
             <ExternalLink className="h-3.5 w-3.5" />
           </a>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs text-[#AAAAAA] mb-1">Client ID</label>
-            <input
-              type="text"
-              value={spotifyClientId}
-              onChange={(e) => setSpotifyClientId(e.target.value)}
-              placeholder="Spotify Client ID"
-              className="w-full rounded-lg border border-white/10 bg-[#0F0F0F] px-3 py-2 text-xs text-white font-mono placeholder-[#717171] focus:border-white/30 focus:outline-none"
-            />
+        }
+      >
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="spotify-client-id"
+                className="block text-xs text-[#A3A3A3] mb-1.5"
+              >
+                Client ID
+              </label>
+              <input
+                id="spotify-client-id"
+                type="text"
+                value={spotifyClientId}
+                onChange={(e) => setSpotifyClientId(e.target.value)}
+                placeholder="Spotify Client ID"
+                className={`${settingsInputClass} font-mono`}
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="spotify-client-secret"
+                className="block text-xs text-[#A3A3A3] mb-1.5"
+              >
+                Client Secret
+              </label>
+              <input
+                id="spotify-client-secret"
+                type="password"
+                value={spotifyClientSecret}
+                onChange={(e) => setSpotifyClientSecret(e.target.value)}
+                placeholder="Spotify Client Secret"
+                className={`${settingsInputClass} font-mono`}
+              />
+            </div>
           </div>
-          <div>
-            <label className="block text-xs text-[#AAAAAA] mb-1">Client Secret</label>
-            <input
-              type="password"
-              value={spotifyClientSecret}
-              onChange={(e) => setSpotifyClientSecret(e.target.value)}
-              placeholder="Spotify Client Secret"
-              className="w-full rounded-lg border border-white/10 bg-[#0F0F0F] px-3 py-2 text-xs text-white font-mono placeholder-[#717171] focus:border-white/30 focus:outline-none"
-            />
-          </div>
-        </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => setShowSpotifyHelp((v) => !v)}
-            className="inline-flex items-center gap-1 text-xs text-[#717171] hover:text-[#AAAAAA]"
-          >
-            {showSpotifyHelp ? "Hide redirect URI" : "Show redirect URI"}
-          </button>
-
-          <div className="flex items-center gap-3">
-            {savedSpotify && (
-              <span className="inline-flex items-center gap-1 text-xs text-emerald-400">
-                <Check className="h-3.5 w-3.5" /> Saved
-              </span>
-            )}
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <button
-              onClick={handleSaveSpotify}
-              disabled={savingSpotify}
-              className="rounded-full bg-[#212121] hover:bg-[#303030] border border-white/10 px-4 py-1.5 text-xs font-medium text-white disabled:opacity-50 transition-colors"
+              type="button"
+              onClick={() => setShowSpotifyHelp((v) => !v)}
+              className="inline-flex items-center gap-1 text-xs text-[#A3A3A3] hover:text-white transition-colors"
             >
-              {savingSpotify ? "Saving..." : "Save Spotify keys"}
+              {showSpotifyHelp ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+              {showSpotifyHelp ? "Hide redirect URI" : "Show redirect URI"}
             </button>
-          </div>
-        </div>
 
-        {showSpotifyHelp && (
-          <p className="text-xs text-[#AAAAAA] font-mono bg-[#0F0F0F] border border-white/10 rounded-lg px-3 py-2">
-            Redirect URI: http://localhost:8000/api/auth/spotify/callback
-          </p>
-        )}
-      </section>
+            <div className="flex items-center gap-3">
+              {savedSpotify && (
+                <span className="inline-flex items-center gap-1 text-xs text-emerald-400">
+                  <Check className="h-3.5 w-3.5" />
+                  Saved
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={handleSaveSpotify}
+                disabled={savingSpotify}
+                className={settingsSecondaryBtnClass}
+              >
+                {savingSpotify ? "Saving..." : "Save Spotify keys"}
+              </button>
+            </div>
+          </div>
+
+          {showSpotifyHelp && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#0F0F0F] px-3.5 py-2.5">
+              <p className="text-xs text-[#D4D4D4] font-mono break-all">
+                {spotifyRedirectUri}
+              </p>
+              <CopyButton value={spotifyRedirectUri} label="Copy URI" />
+            </div>
+          )}
+        </div>
+      </SettingsSection>
 
       {/* YouTube Data API Key */}
-      <section className="py-6 space-y-3">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h2 className="text-base font-medium text-white">YouTube Data API key</h2>
-            <p className="mt-1 text-xs text-[#AAAAAA]">
-              Resolves exact track durations when importing Google Takeout watch history.
-            </p>
-          </div>
+      <SettingsSection
+        title="YouTube Data API key"
+        description="Resolves exact track durations when importing Google Takeout watch history."
+        action={
           <a
             href="https://console.cloud.google.com/apis/credentials"
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 text-xs text-[#AAAAAA] hover:text-white shrink-0"
+            className="inline-flex items-center gap-1 text-xs text-[#A3A3A3] hover:text-white transition-colors"
           >
             Google Cloud
             <ExternalLink className="h-3.5 w-3.5" />
           </a>
-        </div>
-
+        }
+      >
         <div className="flex flex-col sm:flex-row gap-3">
           <input
             type="password"
+            aria-label="YouTube Data API key"
             value={ytApiKey}
             onChange={(e) => setYtApiKey(e.target.value)}
             placeholder="AIzaSy..."
-            className="flex-1 rounded-lg border border-white/10 bg-[#0F0F0F] px-3 py-2 text-xs text-white font-mono placeholder-[#717171] focus:border-white/30 focus:outline-none"
+            className={`${settingsInputClass} font-mono flex-1`}
           />
           <button
+            type="button"
             onClick={handleSaveYtKey}
             disabled={savingYtKey}
-            className="rounded-full bg-[#212121] hover:bg-[#303030] border border-white/10 px-4 py-2 text-xs font-medium text-white disabled:opacity-50 transition-colors shrink-0"
+            className={`${settingsSecondaryBtnClass} shrink-0`}
           >
             {savingYtKey ? "Saving..." : savedYtKey ? "Saved" : "Save API key"}
           </button>
         </div>
-      </section>
+      </SettingsSection>
 
       {/* Artist + Track Genre Enrichment */}
-      <section className="py-6 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="text-base font-medium text-white">Genre enrichment</h2>
-            <p className="mt-1 text-xs text-[#AAAAAA]">
-              Enriches both artists and individual songs via iTunes and MusicBrainz, and auto-syncs new plays.
-            </p>
-          </div>
-
+      <SettingsSection
+        title="Genre enrichment"
+        description="Tags artists and individual songs via iTunes and MusicBrainz, and keeps new plays updated automatically."
+        action={
           <button
+            type="button"
             onClick={handleGenreSync}
-            disabled={
-              syncingGenres ||
-              Boolean(genreStatus?.is_syncing) ||
-              Boolean(
-                genreStatus &&
-                  genreStatus.total_artists > 0 &&
-                  genreStatus.pending_artists === 0 &&
-                  (genreStatus.pending_tracks ?? 0) === 0
-              )
-            }
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#212121] hover:bg-[#303030] border border-white/10 px-4 py-1.5 text-xs font-medium text-white disabled:opacity-50 disabled:hover:bg-[#212121] disabled:cursor-not-allowed transition-colors"
+            disabled={syncingGenres || Boolean(genreStatus?.is_syncing) || allGenresSynced}
+            className={settingsSecondaryBtnClass}
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${syncingGenres || genreStatus?.is_syncing ? "animate-spin" : ""}`} />
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${
+                syncingGenres || genreStatus?.is_syncing ? "animate-spin" : ""
+              }`}
+            />
             {genreStatus?.is_syncing
               ? "Syncing..."
-              : genreStatus &&
-                genreStatus.total_artists > 0 &&
-                genreStatus.pending_artists === 0 &&
-                (genreStatus.pending_tracks ?? 0) === 0
+              : allGenresSynced
               ? "All synced"
               : "Sync all genres"}
           </button>
-        </div>
-
-        {genreStatus && (
-          <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs pt-1">
-            <div>
-              <span className="text-[#717171]">Artists </span>
-              <span className="font-mono text-white tabular-nums">
-                {formatNumber(genreStatus.cached_artists)} / {formatNumber(genreStatus.total_artists)}
-              </span>
-              {genreStatus.pending_artists > 0 && (
-                <span className="font-mono text-[#717171] ml-1.5">
-                  ({formatNumber(genreStatus.pending_artists)} pending)
-                </span>
-              )}
-            </div>
-            {typeof genreStatus.total_tracks === "number" && (
-              <div>
-                <span className="text-[#717171]">Songs </span>
-                <span className="font-mono text-white tabular-nums">
-                  {formatNumber(genreStatus.cached_tracks ?? 0)} / {formatNumber(genreStatus.total_tracks)}
-                </span>
-                {(genreStatus.pending_tracks ?? 0) > 0 && (
-                  <span className="font-mono text-[#717171] ml-1.5">
-                    ({formatNumber(genreStatus.pending_tracks ?? 0)} pending)
+        }
+      >
+        <div className="space-y-3">
+          {genreStatus && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="rounded-xl border border-white/10 bg-[#0F0F0F] p-3.5 space-y-2">
+                <div className="flex items-baseline justify-between gap-2 text-xs">
+                  <span className="text-[#A3A3A3]">Artists</span>
+                  <span className="font-mono text-white tabular-nums">
+                    {formatNumber(genreStatus.cached_artists)} /{" "}
+                    {formatNumber(genreStatus.total_artists)}
                   </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full rounded-full bg-white transition-all duration-300"
+                    style={{ width: `${Math.min(100, artistPercent)}%` }}
+                  />
+                </div>
+                {genreStatus.pending_artists > 0 && (
+                  <p className="text-[11px] text-[#737373] tabular-nums">
+                    {formatNumber(genreStatus.pending_artists)} pending
+                  </p>
                 )}
               </div>
-            )}
-          </div>
-        )}
 
-        {genreMsg && <p className="text-xs text-[#AAAAAA]">{genreMsg}</p>}
-      </section>
+              {typeof genreStatus.total_tracks === "number" && (
+                <div className="rounded-xl border border-white/10 bg-[#0F0F0F] p-3.5 space-y-2">
+                  <div className="flex items-baseline justify-between gap-2 text-xs">
+                    <span className="text-[#A3A3A3]">Songs</span>
+                    <span className="font-mono text-white tabular-nums">
+                      {formatNumber(genreStatus.cached_tracks ?? 0)} /{" "}
+                      {formatNumber(genreStatus.total_tracks)}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className="h-full rounded-full bg-white transition-all duration-300"
+                      style={{ width: `${Math.min(100, trackPercent)}%` }}
+                    />
+                  </div>
+                  {(genreStatus.pending_tracks ?? 0) > 0 && (
+                    <p className="text-[11px] text-[#737373] tabular-nums">
+                      {formatNumber(genreStatus.pending_tracks ?? 0)} pending
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
-      {/* Local Storage */}
-      <section className="py-6 space-y-2">
-        <h2 className="text-base font-medium text-white">Local database and AI CLI</h2>
-        <div className="space-y-1 text-xs text-[#AAAAAA] font-mono">
-          <p>SQLite: D:\tools\moosik\backend\moosik.db</p>
-          <p>AI companion: C:\Users\naman\AppData\Local\agy\bin\agy.exe</p>
+          {genreMsg && <SettingsStatusNote onDismiss={() => setGenreMsg(null)}>{genreMsg}</SettingsStatusNote>}
         </div>
-      </section>
+      </SettingsSection>
     </div>
   );
 }

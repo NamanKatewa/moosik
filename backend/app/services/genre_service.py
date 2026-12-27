@@ -49,7 +49,7 @@ def _parse_genres_json(raw: Optional[str]) -> List[str]:
 
 def get_all_genre_maps(db: Session) -> Tuple[Dict[str, List[str]], Dict[str, str]]:
     """Return (artist_genre_map, track_genre_map) with canonicalized genre names."""
-    from .wrapped import normalize_genre
+    from .metadata_helpers import normalize_genre
 
     artist_map: Dict[str, List[str]] = {}
     for artist_name, raw_genres in db.query(ArtistGenre.artist_name, ArtistGenre.genres).all():
@@ -477,11 +477,9 @@ async def sync_genres_worker(
                 # Invalidate caches so new genres show up immediately
                 try:
                     from .stats import invalidate_stats_cache
-                    from .wrapped import invalidate_wrapped_cache
                     from .playground import invalidate_playground_cache
 
                     invalidate_stats_cache()
-                    invalidate_wrapped_cache()
                     invalidate_playground_cache()
                 except Exception:
                     pass

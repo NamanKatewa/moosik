@@ -20,7 +20,6 @@ from ..services.lyrics_runtime_service import (
 from ..services.genre_service import get_genre_sync_status, sync_genres_worker
 from ..services.spotify_api import SpotifyService
 from ..services.stats import invalidate_stats_cache
-from ..services.wrapped import invalidate_wrapped_cache
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -187,7 +186,6 @@ async def import_database_backup(file: UploadFile = File(...)):
                 init_db()
             raise
         invalidate_stats_cache()
-        invalidate_wrapped_cache()
 
         return {
             "success": True,
