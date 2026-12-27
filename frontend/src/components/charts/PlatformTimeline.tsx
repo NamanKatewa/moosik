@@ -8,95 +8,154 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
+  ReferenceDot,
 } from "recharts";
 import { TrendItem } from "@/lib/api";
-import { formatDuration } from "@/lib/utils";
+import { formatDuration, formatNumber } from "@/lib/utils";
 
 interface PlatformTimelineProps {
   trends: TrendItem[];
   loading: boolean;
+  timeframe?: string;
 }
 
-export default function PlatformTimeline({ trends, loading }: PlatformTimelineProps) {
+const MONTH_FULL = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+const MONTH_SHORT = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+function formatPeriodLabel(period: string, short: boolean = false): string {
+  const ym = /^(\d{4})-(\d{2})$/.exec(period.trim());
+  if (ym) {
+    const year = ym[1];
+    const idx = Number(ym[2]) - 1;
+    if (idx >= 0 && idx < 12) {
+      return short ? `${MONTH_SHORT[idx]} '${year.slice(2)}` : `${MONTH_FULL[idx]} ${year}`;
+    }
+  }
+  const ymd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(period.trim());
+  if (ymd) {
+    const idx = Number(ymd[2]) - 1;
+    const day = Number(ymd[3]);
+    if (idx >= 0 && idx < 12) {
+      return short ? `${MONTH_SHORT[idx]} ${day}` : `${MONTH_FULL[idx]} ${day}, ${ymd[1]}`;
+    }
+  }
+  return period;
+}
+
+export default function PlatformTimeline({
+  trends,
+  loading,
+  timeframe = "all",
+}: PlatformTimelineProps) {
   if (loading) {
-    return (
-      <div className="h-72 rounded-2xl border border-chassis bg-surface p-6 animate-pulse" />
-    );
+    return <div className="h-64 rounded-xl bg-white/[0.04] animate-pulse" />;
   }
 
   if (!trends.length) {
     return (
-      <div className="flex h-72 items-center justify-center rounded-2xl border border-chassis bg-surface p-6 text-xs text-slate-500 font-mono">
-        No monthly timeline history available.
+      <div className="flex h-64 items-center justify-center text-xs text-[#737373]">
+        No listening history available yet.
       </div>
     );
   }
 
+  const isFourWeeks = timeframe === "4w";
+  const showPeakCallout = !isFourWeeks && trends.length >= 2;
+
+  const peakMonth = trends.reduce(
+    (best, cur) => (cur.total_hours > best.total_hours ? cur : best),
+    trends[0]
+  );
+
   return (
-    <div className="rounded-2xl border border-chassis bg-surface p-6 shadow-sm">
-      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between mb-4">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-white tracking-tight">Timeline Trends</h2>
-          <p className="text-xs text-slate-400">Monthly listening hours split across platforms</p>
+          <h2 className="text-base font-semibold text-white tracking-tight">Over time</h2>
+          <p className="text-xs text-[#A3A3A3]">
+            {isFourWeeks ? "Recent listening hours" : "Monthly listening hours"}
+          </p>
         </div>
 
-        <div className="flex items-center gap-4 text-xs font-mono">
-          <span className="flex items-center gap-1.5 text-slate-300">
-            <span className="h-2 w-2 rounded-full bg-spotify" /> Spotify
-          </span>
-          <span className="flex items-center gap-1.5 text-slate-300">
-            <span className="h-2 w-2 rounded-full bg-youtube" /> YouTube Music
-          </span>
-        </div>
+        {showPeakCallout && peakMonth && (
+          <p className="text-xs text-[#A3A3A3]">
+            Peak: <span className="text-white">{formatPeriodLabel(peakMonth.period, false)}</span>{" "}
+            <span className="text-white/70 tabular-nums">
+              ({formatDuration(peakMonth.total_hours)})
+            </span>
+          </p>
+        )}
       </div>
 
-      <div className="h-56 w-full">
+      <div className="h-64 w-full">
         <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={trends} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
+          <AreaChart data={trends} margin={{ top: 16, right: 12, left: -24, bottom: 0 }}>
             <defs>
-              <linearGradient id="spGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#1DB954" stopOpacity={0.35} />
-                <stop offset="95%" stopColor="#1DB954" stopOpacity={0} />
-              </linearGradient>
-              <linearGradient id="ytGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#FF1E44" stopOpacity={0.35} />
-                <stop offset="95%" stopColor="#FF1E44" stopOpacity={0} />
+              <linearGradient id="totalListeningGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#FFFFFF" stopOpacity={0.3} />
+                <stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
               </linearGradient>
             </defs>
-            <CartesianGrid strokeDasharray="2 2" stroke="#1F2330" vertical={false} />
+            <CartesianGrid strokeDasharray="2 4" stroke="rgba(255,255,255,0.08)" vertical={false} />
             <XAxis
               dataKey="period"
-              stroke="#64748B"
+              stroke="#737373"
               fontSize={10}
-              fontFamily="var(--font-mono)"
               tickLine={false}
+              axisLine={false}
+              tickFormatter={(v) => formatPeriodLabel(String(v), true)}
             />
             <YAxis
-              stroke="#64748B"
+              stroke="#737373"
               fontSize={10}
-              fontFamily="var(--font-mono)"
               tickLine={false}
               axisLine={false}
               tickFormatter={(v) => `${v}h`}
             />
             <Tooltip
+              cursor={{ stroke: "rgba(255,255,255,0.22)", strokeWidth: 1 }}
               content={({ active, payload }) => {
                 if (active && payload && payload.length) {
                   const d = payload[0].payload as TrendItem;
+                  const totalPlays = (d.spotify_plays || 0) + (d.youtube_plays || 0);
                   return (
-                    <div className="rounded-lg border border-chassis bg-surface-elevated p-3 shadow-xl font-mono text-xs">
-                      <p className="font-bold text-white">{d.period}</p>
-                      <p className="text-slate-300 mt-1 font-semibold">
-                        Total: {formatDuration(d.total_hours)}
+                    <div className="rounded-lg border border-white/15 bg-[#121212]/95 backdrop-blur-md px-3 py-2.5 shadow-2xl text-xs">
+                      <p className="font-semibold text-white">
+                        {formatPeriodLabel(d.period, false)}
                       </p>
-                      <div className="mt-2 space-y-1 text-[11px]">
-                        <p className="text-spotify">
-                          Spotify: {formatDuration(d.spotify_hours)} ({d.spotify_plays} plays)
-                        </p>
-                        <p className="text-youtube">
-                          YouTube: {formatDuration(d.youtube_hours)} ({d.youtube_plays} plays)
-                        </p>
-                      </div>
+                      <p className="mt-1 text-[#F1F1F1] tabular-nums">
+                        {formatDuration(d.total_hours)}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-[#A3A3A3] tabular-nums">
+                        {formatNumber(totalPlays)} plays
+                      </p>
                     </div>
                   );
                 }
@@ -105,20 +164,22 @@ export default function PlatformTimeline({ trends, loading }: PlatformTimelinePr
             />
             <Area
               type="monotone"
-              dataKey="spotify_hours"
-              stroke="#1DB954"
-              strokeWidth={2}
+              dataKey="total_hours"
+              stroke="#FFFFFF"
+              strokeWidth={1.75}
               fillOpacity={1}
-              fill="url(#spGrad)"
+              fill="url(#totalListeningGrad)"
             />
-            <Area
-              type="monotone"
-              dataKey="youtube_hours"
-              stroke="#FF1E44"
-              strokeWidth={2}
-              fillOpacity={1}
-              fill="url(#ytGrad)"
-            />
+            {showPeakCallout && peakMonth && (
+              <ReferenceDot
+                x={peakMonth.period}
+                y={peakMonth.total_hours}
+                r={4}
+                fill="#FFFFFF"
+                stroke="#030303"
+                strokeWidth={2}
+              />
+            )}
           </AreaChart>
         </ResponsiveContainer>
       </div>

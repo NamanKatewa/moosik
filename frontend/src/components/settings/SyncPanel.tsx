@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  CheckCircle2,
   ExternalLink,
   ListMusic,
   ListPlus,
@@ -25,6 +24,12 @@ import {
   type SpotifyPlaylistItem,
   type TransferJobResponse,
 } from "@/lib/api";
+import {
+  SettingsSegmented,
+  SettingsStatusNote,
+  settingsInputClass,
+  settingsPrimaryBtnClass,
+} from "@/components/settings/SettingsPrimitives";
 import { usePlayer } from "@/components/player/PlayerContext";
 
 export default function SyncPanel() {
@@ -158,34 +163,28 @@ export default function SyncPanel() {
         </p>
       </div>
 
-      {errorMsg && <p className="text-xs text-rose-400">{errorMsg}</p>}
+      {errorMsg && (
+        <SettingsStatusNote tone="error" onDismiss={() => setErrorMsg(null)}>
+          {errorMsg}
+        </SettingsStatusNote>
+      )}
       {successMsg && (
-        <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-          <span>{successMsg}</span>
-        </div>
+        <SettingsStatusNote tone="success" onDismiss={() => setSuccessMsg(null)}>
+          {successMsg}
+        </SettingsStatusNote>
       )}
 
       {/* Sub-tabs */}
-      <div className="inline-flex rounded-lg border border-white/10 bg-[#0F0F0F] p-1">
-        {[
-          { id: "history" as const, label: "History presets" },
-          { id: "link" as const, label: "Spotify URL" },
-          { id: "account" as const, label: "Spotify account" },
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
-            className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors ${
-              activeTab === tab.id
-                ? "bg-white text-[#030303]"
-                : "text-[#AAAAAA] hover:text-white"
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      <SettingsSegmented
+        ariaLabel="Spotify sync source"
+        value={activeTab}
+        onChange={setActiveTab}
+        options={[
+          { value: "history" as const, label: "History presets" },
+          { value: "link" as const, label: "Spotify URL" },
+          { value: "account" as const, label: "Spotify account" },
+        ]}
+      />
 
       {/* History Presets */}
       {activeTab === "history" && (
@@ -232,15 +231,17 @@ export default function SyncPanel() {
           <div className="flex flex-col sm:flex-row gap-3">
             <input
               type="text"
+              aria-label="Spotify playlist URL"
               value={playlistUrl}
               onChange={(e) => setPlaylistUrl(e.target.value)}
               placeholder="https://open.spotify.com/playlist/..."
-              className="flex-1 rounded-lg border border-white/10 bg-[#0F0F0F] px-3 py-2 text-xs text-white font-mono placeholder-[#717171] focus:border-white/30 focus:outline-none"
+              className={`${settingsInputClass} font-mono flex-1`}
             />
             <button
+              type="button"
               onClick={handleParseUrl}
               disabled={parsingUrl || !playlistUrl.trim()}
-              className="inline-flex items-center justify-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#030303] hover:bg-white/90 disabled:opacity-40 transition-colors shrink-0"
+              className={`${settingsPrimaryBtnClass} shrink-0`}
             >
               {parsingUrl ? (
                 <RefreshCw className="h-3.5 w-3.5 animate-spin" />

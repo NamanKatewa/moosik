@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 from .database import init_db
-from .routers import auth, ingest, player, playground, playlists, settings, stats, studio, transfer, wrapped
+from .routers import auth, ingest, player, playground, playlists, settings, stats, studio, transfer
 from .routers.player import close_player_http_client
 from .services.animated_artwork import close_animated_artwork_client
 from .services.artwork_cache import close_artwork_client
@@ -62,7 +62,6 @@ app.include_router(auth.router)
 app.include_router(playlists.router)
 app.include_router(studio.router)
 app.include_router(transfer.router)
-app.include_router(wrapped.router)
 app.include_router(player.router)
 app.include_router(playground.router)
 

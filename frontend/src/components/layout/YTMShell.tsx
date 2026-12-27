@@ -6,6 +6,7 @@ import Image from "next/image";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
+  BarChart3,
   Bookmark,
   Compass,
   Copy,
@@ -252,15 +253,15 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
             isBuffering={isBuffering}
             opacity={
               fullVisualizer
-                ? roomMood === "amber"
+                ? roomMood === "dim"
                   ? 0.26
                   : 0.95
-                : roomMood === "amber"
+                : roomMood === "dim"
                 ? 0.22
                 : 0.5
             }
           />
-          {roomMood === "amber" && (
+          {roomMood === "dim" && (
             <DimRoomOverlay
               artworkUrl={getArtworkSrc(currentTrack.artwork_url, { size: 128 })}
               videoElement={visualizerVideoElement}
@@ -450,6 +451,19 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
               {railExpanded && <span className={sidebarItemLabelClass()}>Liked Music</span>}
             </Link>
           )}
+
+          <Link
+            href="/stats"
+            onClick={() => {
+              setNowPlayingOpen(false);
+              setMobileMenuOpen(false);
+            }}
+            className={sidebarItemClass(isNavActive("/stats"))}
+            title="Stats"
+          >
+            <BarChart3 className="h-5 w-5 shrink-0" />
+            {railExpanded && <span className={sidebarItemLabelClass()}>Stats</span>}
+          </Link>
 
           <div className="my-3 border-t border-white/10" />
         </div>

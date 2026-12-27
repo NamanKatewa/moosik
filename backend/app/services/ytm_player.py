@@ -46,8 +46,7 @@ from ..models import (
 )
 from ..normalizer.cleaner import clean_artist_name, clean_track_title, generate_stream_id
 from .stats import invalidate_stats_cache
-from .wrapped import invalidate_wrapped_cache
-from .wrapped_enrichment import make_track_meta_key
+from .metadata_helpers import make_track_meta_key
 from .ytm_client import YTMService, optimize_thumb_url
 
 logger = logging.getLogger("moosik.ytm_player")
@@ -3204,6 +3203,5 @@ def record_live_play(
     db.add(row)
     db.commit()
     invalidate_stats_cache()
-    invalidate_wrapped_cache()
     invalidate_quick_picks_cache()
     return True, f"Logged '{track_clean}' to moosik.db"

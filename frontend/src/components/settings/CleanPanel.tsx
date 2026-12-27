@@ -30,6 +30,10 @@ import {
   type YTMPlaylistDetail,
   type YTMPlaylistSummary,
 } from "@/lib/api";
+import {
+  SettingsStatusNote,
+  settingsPrimaryBtnClass,
+} from "@/components/settings/SettingsPrimitives";
 import { usePlayer } from "@/components/player/PlayerContext";
 
 interface CleanPanelProps {
@@ -205,7 +209,7 @@ export default function CleanPanel({ initialPlaylistId }: CleanPanelProps) {
         </p>
         <Link
           href="/settings?tab=connections"
-          className="inline-flex rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#030303] hover:bg-white/90 transition-colors"
+          className={settingsPrimaryBtnClass}
         >
           Open Connections
         </Link>
@@ -256,12 +260,15 @@ export default function CleanPanel({ initialPlaylistId }: CleanPanelProps) {
           )}
         </div>
 
-        {errorMsg && <p className="text-xs text-rose-400">{errorMsg}</p>}
+        {errorMsg && (
+          <SettingsStatusNote tone="error" onDismiss={() => setErrorMsg(null)}>
+            {errorMsg}
+          </SettingsStatusNote>
+        )}
         {statusMsg && (
-          <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-            <span>{statusMsg}</span>
-          </div>
+          <SettingsStatusNote tone="success" onDismiss={() => setStatusMsg(null)}>
+            {statusMsg}
+          </SettingsStatusNote>
         )}
 
         {analyzing ? (

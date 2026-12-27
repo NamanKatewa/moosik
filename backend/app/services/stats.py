@@ -274,6 +274,7 @@ def get_top_tracks(
             func.sum(Stream.duration_ms).label("total_ms"),
             func.sum(case((Stream.platform == "spotify", 1), else_=0)).label("sp_plays"),
             func.sum(case((Stream.platform == "youtube_music", 1), else_=0)).label("yt_plays"),
+            func.max(Stream.video_id).label("video_id"),
         )
         .group_by(Stream.track_clean, Stream.artist_clean)
         .order_by(func.sum(Stream.duration_ms).desc())
@@ -281,9 +282,24 @@ def get_top_tracks(
         .all()
     )
 
+    from .metadata_helpers import make_track_meta_key
+
+    meta_keys = [make_track_meta_key(r[1], r[0]) for r in rows]
+    meta_by_key: Dict[str, TrackMetadata] = {}
+    if meta_keys:
+        meta_rows = (
+            db.query(TrackMetadata)
+            .filter(TrackMetadata.id.in_(meta_keys))
+            .all()
+        )
+        meta_by_key = {m.id: m for m in meta_rows}
+
     items = []
     for r in rows:
         ms = r.total_ms or 0
+        meta = meta_by_key.get(make_track_meta_key(r[1], r[0]))
+        resolved_video_id = r.video_id or (meta.ytm_video_id if meta else None)
+        resolved_artwork = meta.artwork_url if meta and meta.artwork_url else None
         items.append(
             TopTrackItem(
                 track=r[0],
@@ -294,6 +310,8 @@ def get_top_tracks(
                 total_hours=round(ms / 3600000.0, 1),
                 spotify_plays=r.sp_plays or 0,
                 youtube_plays=r.yt_plays or 0,
+                video_id=resolved_video_id,
+                artwork_url=resolved_artwork,
             )
         )
     _STATS_CACHE[cache_key] = items

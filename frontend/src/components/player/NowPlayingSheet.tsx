@@ -577,7 +577,7 @@ export default function NowPlayingSheet() {
             {(
               [
                 { id: "room", label: "Room" },
-                { id: "amber", label: "Dim" },
+                { id: "dim", label: "Dim" },
               ] as const
             ).map((m) => (
               <button

@@ -26,8 +26,7 @@ from ..normalizer.cleaner import clean_artist_name, clean_track_title
 from .genre_service import get_all_genre_maps, resolve_genres_for_track
 from .musicbrainz import fetch_artist_relationships_from_mb
 from .stats import get_timezone_modifier
-from .wrapped import normalize_genre
-from .wrapped_enrichment import make_track_meta_key
+from .metadata_helpers import make_track_meta_key, normalize_genre
 from .ytm_player import _get_ytm, _normalize_track
 
 logger = logging.getLogger("moosik.playground")

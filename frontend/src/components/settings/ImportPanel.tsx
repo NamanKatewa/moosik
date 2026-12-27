@@ -3,7 +3,6 @@
 import { useState } from "react";
 import Link from "next/link";
 import {
-  AlertCircle,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -11,6 +10,10 @@ import {
   FileCheck,
   UploadCloud,
 } from "lucide-react";
+import {
+  SettingsStatusNote,
+  settingsPrimaryBtnClass,
+} from "@/components/settings/SettingsPrimitives";
 import { IngestResponse, uploadExports } from "@/lib/api";
 import { formatNumber } from "@/lib/utils";
 
@@ -88,7 +91,7 @@ export default function ImportPanel() {
           Supports endsong_*.json, Streaming_History_*.json, watch-history.json, or ZIP archives
         </p>
 
-        <label className="mt-5 cursor-pointer rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#030303] hover:bg-white/90 transition-colors">
+        <label className={`mt-5 cursor-pointer ${settingsPrimaryBtnClass}`}>
           Choose files
           <input
             type="file"
@@ -143,9 +146,10 @@ export default function ImportPanel() {
           </div>
 
           <button
+            type="button"
             onClick={handleUpload}
             disabled={uploading}
-            className="w-full rounded-full bg-white py-2.5 text-xs font-semibold text-[#030303] hover:bg-white/90 disabled:opacity-40 transition-colors"
+            className={`w-full py-2.5 ${settingsPrimaryBtnClass}`}
           >
             {uploading ? "Importing..." : "Import files"}
           </button>
@@ -153,10 +157,9 @@ export default function ImportPanel() {
       )}
 
       {error && (
-        <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-300">
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <p>{error}</p>
-        </div>
+        <SettingsStatusNote tone="error" onDismiss={() => setError(null)}>
+          {error}
+        </SettingsStatusNote>
       )}
 
       {result && (
@@ -195,8 +198,8 @@ export default function ImportPanel() {
           </div>
 
           <Link
-            href="/settings?tab=stats"
-            className="inline-flex rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-[#030303] hover:bg-white/90 transition-colors"
+            href="/stats"
+            className={settingsPrimaryBtnClass}
           >
             View listening stats
           </Link>
