@@ -641,7 +641,12 @@ export default function NowPlayingSheet() {
                 ref={artworkStageRef}
                 style={{
                   willChange: "transform",
-                  ...(showCustomVideo
+                  ...(mixPhase && mixDuoPair
+                    ? {
+                        width: "min(100cqw, 100cqh)",
+                        height: "min(100cqw, 100cqh)",
+                      }
+                    : showCustomVideo
                     ? {
                         width: `min(100cqw, calc(100cqh * ${customVideoAspect ?? 16 / 9}))`,
                         height: `min(100cqh, calc(100cqw / ${customVideoAspect ?? 16 / 9}))`,
@@ -711,15 +716,15 @@ export default function NowPlayingSheet() {
                 )}
 
                 <div
-                  aria-hidden={!showCustomVideo}
+                  aria-hidden={!showCustomVideo || Boolean(mixPhase && mixDuoPair)}
                   className={`absolute inset-0 rounded-lg overflow-hidden transition-opacity duration-700 ease-[cubic-bezier(0.32,0.72,0,1)] ${
-                    showCustomVideo && customVideoReady
+                    showCustomVideo && customVideoReady && !(mixPhase && mixDuoPair)
                       ? "opacity-100 pointer-events-auto"
                       : "opacity-0 pointer-events-none"
                   }`}
                 >
                   <CustomVideoPlayer
-                    isVisible={showCustomVideo}
+                    isVisible={showCustomVideo && !(mixPhase && mixDuoPair)}
                     onAspectChange={setCustomVideoAspect}
                   />
                 </div>
