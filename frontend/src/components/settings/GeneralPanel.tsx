@@ -4,7 +4,14 @@ import { useEffect, useState } from "react";
 import { getSettings, updateSetting } from "@/lib/api";
 import { usePlayer, type VideoQuality } from "@/components/player/PlayerContext";
 import { type DspPreset } from "@/lib/audioAnalyser";
-import { useRoomMood, type RoomMood } from "@/lib/roomMood";
+import { ROOM_MOOD_OPTIONS as ALL_ROOM_MOODS, useRoomMood, type RoomMood } from "@/lib/roomMood";
+import {
+  formatShortcutKey,
+  normalizeShortcutKey,
+  SHORTCUT_META,
+  type ShortcutAction,
+  useShortcuts,
+} from "@/lib/shortcuts";
 import {
   SettingsRow,
   SettingsSection,
@@ -16,10 +23,10 @@ import {
 
 type LyricsViewStyle = "poster" | "word" | "line" | "hide";
 
-const ROOM_MOOD_OPTIONS = [
-  { value: "room" as RoomMood, label: "Room" },
-  { value: "dim" as RoomMood, label: "Dim" },
-] as const;
+const ROOM_MOOD_OPTIONS = ALL_ROOM_MOODS.map((o) => ({
+  value: o.id as RoomMood,
+  label: o.label,
+}));
 
 const LYRICS_STYLE_OPTIONS = [
   { value: "poster" as LyricsViewStyle, label: "Poster" },
@@ -56,6 +63,8 @@ function readLyricsStyle(): LyricsViewStyle {
 export default function GeneralPanel() {
   const { dspPreset, setDspPreset, videoQuality, setVideoQuality } = usePlayer();
   const [roomMood, setRoomMood] = useRoomMood();
+  const { shortcuts, setShortcut, resetShortcuts } = useShortcuts();
+  const [recordingAction, setRecordingAction] = useState<ShortcutAction | null>(null);
 
   const [lyricsStyle, setLyricsStyle] = useState<LyricsViewStyle>(readLyricsStyle);
   const [liveScrobble, setLiveScrobble] = useState(true);
@@ -133,6 +142,25 @@ export default function GeneralPanel() {
     }
   };
 
+  useEffect(() => {
+    if (!recordingAction || typeof window === "undefined") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        setRecordingAction(null);
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const valid = normalizeShortcutKey(e.key);
+      if (!valid) return;
+      setShortcut(recordingAction, valid);
+      setRecordingAction(null);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [recordingAction, setShortcut]);
+
   if (loading) {
     return <SettingsSkeleton rows={3} />;
   }
@@ -153,14 +181,14 @@ export default function GeneralPanel() {
       >
         <div className="divide-y divide-white/[0.06]">
           <SettingsRow
-            label="Room visual mood"
-            description="Room follows your album artwork. Dim shifts the backdrop into a warmer, softer lamp glow."
+            label="Visualizer mode"
+            description="Choose the background visualizer for Now Playing and the matching seekbar style."
           >
             <SettingsSegmented
               options={ROOM_MOOD_OPTIONS}
               value={roomMood}
               onChange={setRoomMood}
-              ariaLabel="Room visual mood"
+              ariaLabel="Visualizer mode"
             />
           </SettingsRow>
 
@@ -218,6 +246,48 @@ export default function GeneralPanel() {
               label="Live playback scrobbling"
             />
           </SettingsRow>
+        </div>
+      </SettingsSection>
+
+      <SettingsSection
+        title="Now Playing shortcuts"
+        description="Press a key while Now Playing is open to cycle modes without hovering. Hold Shift to go back."
+      >
+        <div className="divide-y divide-white/[0.06]">
+          {SHORTCUT_META.map((item) => {
+            const isRecording = recordingAction === item.id;
+            return (
+              <SettingsRow
+                key={item.id}
+                label={item.label}
+                description={item.description}
+              >
+                <button
+                  type="button"
+                  onClick={() => setRecordingAction(isRecording ? null : item.id)}
+                  className={`min-w-[84px] rounded-md border px-3 py-1.5 text-xs font-medium tabular-nums transition-colors ${
+                    isRecording
+                      ? "border-white bg-white text-[#030303]"
+                      : "border-white/15 bg-white/[0.06] text-white hover:bg-white/[0.12]"
+                  }`}
+                >
+                  {isRecording ? "Press key..." : formatShortcutKey(shortcuts[item.id])}
+                </button>
+              </SettingsRow>
+            );
+          })}
+          <div className="pt-3 flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                setRecordingAction(null);
+                resetShortcuts();
+              }}
+              className="text-xs font-medium text-white/60 hover:text-white transition-colors"
+            >
+              Reset defaults
+            </button>
+          </div>
         </div>
       </SettingsSection>
 

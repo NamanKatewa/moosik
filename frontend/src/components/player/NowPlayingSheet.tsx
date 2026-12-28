@@ -6,6 +6,7 @@ import { BookmarkPlus, Disc3, ListMusic, ListPlus, Loader2, Minimize2, Music2, P
 import { getArtworkSrc, PlayerShelfItem } from "@/lib/api";
 import type { DspPreset } from "@/lib/audioAnalyser";
 import { getNextRoomMood, ROOM_MOOD_OPTIONS, useRoomMood } from "@/lib/roomMood";
+import { useShortcuts } from "@/lib/shortcuts";
 import BetterLyricsView from "./BetterLyricsView";
 import CustomVideoPlayer from "./CustomVideoPlayer";
 import { usePlayer, type MixArtworkPair } from "./PlayerContext";
@@ -122,6 +123,7 @@ export default function NowPlayingSheet() {
 
   const [drawerTab, setDrawerTab] = useState<"upnext" | "related" | null>(null);
   const [roomMood, setRoomMood] = useRoomMood();
+  const { shortcuts } = useShortcuts();
   const [mixtapeModalOpen, setMixtapeModalOpen] = useState(false);
 
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -235,30 +237,6 @@ export default function NowPlayingSheet() {
     }
   }, [sheetOpen]);
 
-  // Press "V" while Now Playing is open to cycle through visualizers quickly
-  useEffect(() => {
-    if (!sheetOpen || typeof window === "undefined") return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.isContentEditable ||
-          target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT")
-      ) {
-        return;
-      }
-      if (e.key === "v" || e.key === "V") {
-        e.preventDefault();
-        setRoomMood(getNextRoomMood(roomMood, e.shiftKey ? -1 : 1));
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [sheetOpen, roomMood, setRoomMood]);
-
   const showEmbedFallback = effectiveEngine === "embed";
   const appleUrl =
     animatedArtwork?.apple_video_url ||
@@ -306,6 +284,90 @@ export default function NowPlayingSheet() {
   if (hasMusicVideo) visualOptions.push({ id: "video", label: "Video" });
 
   const visualOptionsKey = visualOptions.map((o) => o.id).join(",");
+
+  // Customizable keyboard shortcuts while Now Playing is open (hold Shift to cycle backward)
+  useEffect(() => {
+    if (!sheetOpen || typeof window === "undefined") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.isContentEditable ||
+          target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT")
+      ) {
+        return;
+      }
+      const pressed = e.key.toLowerCase();
+      const delta: 1 | -1 = e.shiftKey ? -1 : 1;
+
+      if (pressed === shortcuts.visualizerMode) {
+        e.preventDefault();
+        setRoomMood(getNextRoomMood(roomMood, delta));
+        return;
+      }
+
+      if (pressed === shortcuts.playingMode) {
+        if (visualOptions.length <= 1) return;
+        e.preventDefault();
+        const idx = visualOptions.findIndex((o) => o.id === activeVisualMode);
+        const base = idx === -1 ? 0 : idx;
+        const nextOpt = visualOptions[(base + delta + visualOptions.length) % visualOptions.length];
+        if (nextOpt.id === "video") {
+          setPlayMode("video");
+        } else {
+          setArtworkChoice(nextOpt.id);
+          if (playMode !== "song") {
+            setPlayMode("song");
+          }
+        }
+        return;
+      }
+
+      if (pressed === shortcuts.lyricsMode) {
+        if (!lyrics || !(lyrics.has_timestamps || lyrics.lyrics)) return;
+        e.preventDefault();
+        const hasWord = Boolean(lyrics.sync_type === "richsync" || lyrics.has_word_sync);
+        const modes: Array<"poster" | "word" | "line" | "hide"> = hasWord
+          ? ["poster", "word", "line", "hide"]
+          : ["poster", "line", "hide"];
+        const current =
+          lyricsViewStyle === "word" && !hasWord ? "line" : lyricsViewStyle;
+        const idx = modes.indexOf(current);
+        const base = idx === -1 ? 0 : idx;
+        setGlobalLyricsViewStyle(modes[(base + delta + modes.length) % modes.length]);
+        return;
+      }
+
+      if (pressed === shortcuts.audioMode && !showEmbedFallback) {
+        e.preventDefault();
+        const dspOrder: DspPreset[] = ["clean", "slowed", "wall", "vinyl"];
+        const idx = dspOrder.indexOf(dspPreset);
+        const base = idx === -1 ? 0 : idx;
+        setDspPreset(dspOrder[(base + delta + dspOrder.length) % dspOrder.length]);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    sheetOpen,
+    shortcuts,
+    roomMood,
+    setRoomMood,
+    visualOptions,
+    activeVisualMode,
+    playMode,
+    setPlayMode,
+    setArtworkChoice,
+    lyrics,
+    lyricsViewStyle,
+    setGlobalLyricsViewStyle,
+    showEmbedFallback,
+    dspPreset,
+    setDspPreset,
+  ]);
 
   useLayoutEffect(() => {
     if (showEmbedFallback || visualOptions.length <= 1) {
@@ -592,11 +654,10 @@ export default function NowPlayingSheet() {
             );
           })()}
 
-          {/* Room / Visualizer Switcher */}
+          {/* Visualizer Mode Switcher */}
           <div
             role="tablist"
             aria-label="Visualizer mode"
-            title="Cycle visualizer with V (Shift+V for previous)"
             className="inline-flex items-center gap-0.5 rounded-full bg-[#121216]/75 border border-white/10 p-1 text-xs font-medium"
           >
             {ROOM_MOOD_OPTIONS.map((m) => (
@@ -605,7 +666,6 @@ export default function NowPlayingSheet() {
                 type="button"
                 role="tab"
                 aria-selected={roomMood === m.id}
-                title={`${m.description} (V to cycle)`}
                 onClick={() => setRoomMood(m.id)}
                 className={`px-2.5 py-1 rounded-full transition-colors duration-200 ${
                   roomMood === m.id
