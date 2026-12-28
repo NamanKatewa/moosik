@@ -32,8 +32,9 @@ import type { DesktopUpdateInfo } from "@/types/electron";
 import LyricsSyncSetupModal from "@/components/layout/LyricsSyncSetupModal";
 import KawarpBackdrop from "@/components/player/KawarpBackdrop";
 import DimRoomOverlay from "@/components/player/DimRoomOverlay";
+import ParallelVisualizer from "@/components/player/ParallelVisualizer";
 import { getArtworkSrc, getBrowsePlaylist, PlayerTrackItem } from "@/lib/api";
-import { useRoomMood } from "@/lib/roomMood";
+import { isParallelVisualizer, useRoomMood } from "@/lib/roomMood";
 
 const PlaylistModals = dynamic(() => import("@/components/ytm/PlaylistModals"));
 
@@ -255,9 +256,17 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
               fullVisualizer
                 ? roomMood === "dim"
                   ? 0.26
+                  : roomMood === "swarm"
+                  ? 0.44
+                  : roomMood === "ink"
+                  ? 0.92
                   : 0.95
                 : roomMood === "dim"
                 ? 0.22
+                : roomMood === "swarm"
+                ? 0.3
+                : roomMood === "ink"
+                ? 0.62
                 : 0.5
             }
           />
@@ -269,6 +278,19 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
               audioElement={showEmbedFallback ? null : audioElement}
               isPlaying={isPlaying}
               active={true}
+              leftOffsetPx={fullVisualizer ? 0 : bgLeftOffsetPx}
+            />
+          )}
+          {isParallelVisualizer(roomMood) && (
+            <ParallelVisualizer
+              variant={roomMood}
+              artworkUrl={getArtworkSrc(currentTrack.artwork_url, { size: 128 })}
+              videoElement={visualizerVideoElement}
+              getRoomCanvas={getRoomCanvas}
+              audioElement={showEmbedFallback ? null : audioElement}
+              isPlaying={isPlaying}
+              active={true}
+              fullVisualizer={fullVisualizer}
               leftOffsetPx={fullVisualizer ? 0 : bgLeftOffsetPx}
             />
           )}

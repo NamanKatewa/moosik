@@ -5,7 +5,7 @@ import Link from "next/link";
 import { BookmarkPlus, Disc3, ListMusic, ListPlus, Loader2, Minimize2, Music2, Play, Radio, Trash2, X } from "lucide-react";
 import { getArtworkSrc, PlayerShelfItem } from "@/lib/api";
 import type { DspPreset } from "@/lib/audioAnalyser";
-import { useRoomMood } from "@/lib/roomMood";
+import { getNextRoomMood, ROOM_MOOD_OPTIONS, useRoomMood } from "@/lib/roomMood";
 import BetterLyricsView from "./BetterLyricsView";
 import CustomVideoPlayer from "./CustomVideoPlayer";
 import { usePlayer, type MixArtworkPair } from "./PlayerContext";
@@ -234,6 +234,30 @@ export default function NowPlayingSheet() {
       setDrawerTab(null);
     }
   }, [sheetOpen]);
+
+  // Press "V" while Now Playing is open to cycle through visualizers quickly
+  useEffect(() => {
+    if (!sheetOpen || typeof window === "undefined") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.isContentEditable ||
+          target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT")
+      ) {
+        return;
+      }
+      if (e.key === "v" || e.key === "V") {
+        e.preventDefault();
+        setRoomMood(getNextRoomMood(roomMood, e.shiftKey ? -1 : 1));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [sheetOpen, roomMood, setRoomMood]);
 
   const showEmbedFallback = effectiveEngine === "embed";
   const appleUrl =
@@ -568,23 +592,20 @@ export default function NowPlayingSheet() {
             );
           })()}
 
-          {/* Room Visual Mode */}
+          {/* Room / Visualizer Switcher */}
           <div
             role="tablist"
-            aria-label="Room visual mood"
+            aria-label="Visualizer mode"
+            title="Cycle visualizer with V (Shift+V for previous)"
             className="inline-flex items-center gap-0.5 rounded-full bg-[#121216]/75 border border-white/10 p-1 text-xs font-medium"
           >
-            {(
-              [
-                { id: "room", label: "Room" },
-                { id: "dim", label: "Dim" },
-              ] as const
-            ).map((m) => (
+            {ROOM_MOOD_OPTIONS.map((m) => (
               <button
                 key={m.id}
                 type="button"
                 role="tab"
                 aria-selected={roomMood === m.id}
+                title={`${m.description} (V to cycle)`}
                 onClick={() => setRoomMood(m.id)}
                 className={`px-2.5 py-1 rounded-full transition-colors duration-200 ${
                   roomMood === m.id
