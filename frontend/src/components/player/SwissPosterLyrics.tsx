@@ -211,10 +211,10 @@ export default function SwissPosterLyrics({
 }: SwissPosterLyricsProps) {
   const [stamps, setStamps] = useState<StampedPhrase[]>([]);
   const [activeWordIndex, setActiveWordIndex] = useState(-1);
-  const [wordFill, setWordFill] = useState(0);
   const [colors, setColors] = useState<[Rgb, Rgb]>([DEFAULT_PRIMARY_RGB, DEFAULT_SECONDARY_RGB]);
 
   const activeStampElRef = useRef<HTMLDivElement | null>(null);
+  const lastWordFillPctRef = useRef<number>(-1);
   const bandsRef = useRef(createAudioBandsScratch());
   const samplerCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastLineIdxRef = useRef<number>(-1);
@@ -301,7 +301,10 @@ export default function SwissPosterLyrics({
     activeSlotSetRef.current = [];
     setStamps([]);
     setActiveWordIndex(-1);
-    setWordFill(0);
+    lastWordFillPctRef.current = -1;
+    if (activeStampElRef.current) {
+      activeStampElRef.current.style.setProperty("--poster-word-fill", "0%");
+    }
   }, [track.video_id]);
 
   // Artwork color fallback (also re-runs when videoElement clears back to Cover mode)
@@ -405,7 +408,13 @@ export default function SwissPosterLyrics({
                 if (!parts[j].text.trim()) continue;
                 const start = parts[j].start_ms ?? 0;
                 const rawPartEnd = parts[j].end_ms;
-                const nextTimed = parts.slice(j + 1).find((part) => part.text.trim() && Number.isFinite(part.start_ms))?.start_ms;
+                let nextTimed: number | undefined;
+                for (let k = j + 1; k < parts.length; k++) {
+                  if (parts[k].text.trim() && Number.isFinite(parts[k].start_ms)) {
+                    nextTimed = parts[k].start_ms;
+                    break;
+                  }
+                }
                 const end =
                   Number.isFinite(rawPartEnd) && rawPartEnd > start
                     ? Number(rawPartEnd)
@@ -417,7 +426,11 @@ export default function SwissPosterLyrics({
                   wProgress = Math.max(0, Math.min(1, (ms - start) / Math.max(120, end - start)));
                 } else break;
               }
-              setWordFill(wProgress);
+              const fillPct = Math.round(wProgress * 1000) / 10;
+              if (fillPct !== lastWordFillPctRef.current) {
+                lastWordFillPctRef.current = fillPct;
+                activeStampElRef.current?.style.setProperty("--poster-word-fill", `${fillPct}%`);
+              }
               if (wIdx !== lastWordIdxRef.current) {
                 lastWordIdxRef.current = wIdx;
                 setActiveWordIndex(wIdx);
@@ -429,7 +442,11 @@ export default function SwissPosterLyrics({
               }
               const lineDuration = Math.max(300, lineObj.endMs - lineObj.startMs);
               const lineFill = Math.max(0, Math.min(1, (ms - lineObj.startMs) / lineDuration));
-              setWordFill(lineFill);
+              const fillPct = Math.round(lineFill * 1000) / 10;
+              if (fillPct !== lastWordFillPctRef.current) {
+                lastWordFillPctRef.current = fillPct;
+                activeStampElRef.current?.style.setProperty("--poster-word-fill", `${fillPct}%`);
+              }
             }
           }
         } else {
@@ -554,7 +571,7 @@ export default function SwissPosterLyrics({
                   style={{
                     color: pIdx < activeWordIndex ? accentColor : pIdx === activeWordIndex ? "transparent" : "rgba(255,255,255,0.45)",
                     backgroundImage: pIdx === activeWordIndex
-                      ? `linear-gradient(90deg, ${accentColor} 0%, ${accentColor} ${wordFill * 100}%, #FFFFFF ${wordFill * 100}%, #FFFFFF 100%)`
+                      ? `linear-gradient(90deg, ${accentColor} 0%, ${accentColor} var(--poster-word-fill, 0%), #FFFFFF var(--poster-word-fill, 0%), #FFFFFF 100%)`
                       : `linear-gradient(90deg, ${accentColor} 0%, ${accentColor} 100%)`,
                     backgroundRepeat: "no-repeat",
                     backgroundSize: `${pIdx === activeWordIndex || pIdx < activeWordIndex ? 100 : 0}% 100%`,
@@ -578,7 +595,7 @@ export default function SwissPosterLyrics({
                 className="poster-word-fill"
                 style={{
                   color: "transparent",
-                  backgroundImage: `linear-gradient(90deg, ${accentColor} 0%, ${accentColor} ${wordFill * 100}%, #FFFFFF ${wordFill * 100}%, #FFFFFF 100%)`,
+                  backgroundImage: `linear-gradient(90deg, ${accentColor} 0%, ${accentColor} var(--poster-word-fill, 0%), #FFFFFF var(--poster-word-fill, 0%), #FFFFFF 100%)`,
                   backgroundRepeat: "no-repeat",
                   backgroundSize: "100% 100%",
                   WebkitBackgroundClip: "text",
