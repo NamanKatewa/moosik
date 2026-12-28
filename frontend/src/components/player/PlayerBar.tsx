@@ -24,7 +24,9 @@ import {
   ensureAudioAnalyser,
   sampleAudioBands,
   sampleSpectrumBars,
+  sampleWaveform,
 } from "@/lib/audioAnalyser";
+import { useRoomMood, type RoomMood } from "@/lib/roomMood";
 import { usePlayer, usePlayerProgress } from "./PlayerContext";
 import TrackArtwork from "./TrackArtwork";
 
@@ -214,7 +216,8 @@ function PlayerSeekBar({
   fullscreen?: boolean;
 }) {
   const { progress, duration } = usePlayerProgress();
-  const { audioElement, isPlaying, currentTrack, visualizerVideoElement } = usePlayer();
+  const { audioElement, isPlaying, currentTrack, visualizerVideoElement, autoMix, mixStatus } = usePlayer();
+  const [roomMood] = useRoomMood();
   const pct = duration > 0 ? Math.min(100, (progress / duration) * 100) : 0;
   const artworkSrc = currentTrack?.artwork_url
     ? getArtworkSrc(currentTrack.artwork_url, { size: 64 }) ?? null
@@ -222,24 +225,49 @@ function PlayerSeekBar({
   const palette = useVisualizerPalette(artworkSrc, visualizerVideoElement, Boolean(currentTrack));
   const accent = palette[0] ?? DEFAULT_ACCENT;
 
+  const [hoverPct, setHoverPct] = useState<number | null>(null);
+  const [dragging, setDragging] = useState(false);
+
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fillRef = useRef<HTMLDivElement>(null);
+  const trackHitRef = useRef<HTMLDivElement>(null);
   const bandsRef = useRef(createAudioBandsScratch());
-  const spectrumBarsRef = useRef(new Float32Array(28));
+  const spectrumBarsRef = useRef(new Float32Array(32));
+  const waveRef = useRef(new Float32Array(96));
   const fullscreenRef = useRef(fullscreen);
   const rafRef = useRef<number>(0);
-  const smoothRef = useRef({ vocal: 0, energy: 0 });
+  const smoothRef = useRef({ vocal: 0, energy: 0, beat: 0, bass: 0, fs: fullscreen ? 1 : 0 });
   const pctRef = useRef(pct);
+  const durationRef = useRef(duration);
+  const hoverPctRef = useRef<number | null>(null);
+  const draggingRef = useRef(false);
   const isPlayingRef = useRef(isPlaying);
   const audioElementRef = useRef(audioElement);
   const paletteRef = useRef(palette);
-  const displayPaletteRef = useRef<Rgb[]>(palette);
+  const autoMixRef = useRef(autoMix);
+  const mixPhaseRef = useRef(mixStatus.phase);
+  const mixStartSecRef = useRef<number | null>(mixStatus.mixStartSec ?? null);
+  const roomMoodRef = useRef<RoomMood>(roomMood);
+  const displayPaletteRef = useRef<Rgb[]>(palette.map((c) => ({ ...c })));
+  const waveXScratchRef = useRef(new Float32Array(256));
+  const waveYScratchRef = useRef(new Float32Array(256));
+  const echoYScratchRef = useRef(new Float32Array(256));
 
   pctRef.current = pct;
+  durationRef.current = duration;
+  hoverPctRef.current = hoverPct;
+  draggingRef.current = dragging;
   isPlayingRef.current = isPlaying;
   audioElementRef.current = audioElement;
   paletteRef.current = palette;
   fullscreenRef.current = fullscreen;
+  autoMixRef.current = autoMix;
+  mixPhaseRef.current = mixStatus.phase;
+  roomMoodRef.current = roomMood;
+  mixStartSecRef.current =
+    typeof mixStatus.mixStartSec === "number" && Number.isFinite(mixStatus.mixStartSec)
+      ? mixStatus.mixStartSec
+      : null;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -249,8 +277,11 @@ function PlayerSeekBar({
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
+    let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    let tabVisible = typeof document === "undefined" ? true : !document.hidden;
+
     const resize = () => {
-      const dpr = window.devicePixelRatio || 1;
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const rect = canvas.getBoundingClientRect();
       const nextW = Math.max(1, Math.floor(rect.width * dpr));
       const nextH = Math.max(1, Math.floor(rect.height * dpr));
@@ -260,36 +291,50 @@ function PlayerSeekBar({
       }
     };
 
+    const onVisibility = () => {
+      tabVisible = !document.hidden;
+    };
+
     resize();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
     ro?.observe(canvas);
     window.addEventListener("resize", resize);
+    document.addEventListener("visibilitychange", onVisibility);
 
     const ctx = canvas.getContext("2d");
     if (!ctx) {
       return () => {
         ro?.disconnect();
         window.removeEventListener("resize", resize);
+        document.removeEventListener("visibilitychange", onVisibility);
       };
     }
 
     const draw = (now: number) => {
-      resize();
+      if (!tabVisible) {
+        rafRef.current = requestAnimationFrame(draw);
+        return;
+      }
+
       const w = canvas.width;
       const h = canvas.height;
       ctx.clearRect(0, 0, w, h);
 
-      const dpr = window.devicePixelRatio || 1;
       const playing = isPlayingRef.current;
       const audio = audioElementRef.current;
-      const progressX = (pctRef.current / 100) * w;
+      const isFs = fullscreenRef.current;
+      const curPct = pctRef.current;
+      const progressX = (curPct / 100) * w;
+      const hoverVal = hoverPctRef.current;
+      const hoverX = hoverVal !== null ? (hoverVal / 100) * w : null;
+      const dur = durationRef.current;
 
-      // Sample audio bands for color energy and per-bar spectrum heights.
       let vocal = 0;
       let energy = 0;
       let bass = 0;
       let beat = 0;
       const specBars = spectrumBarsRef.current;
+      const wave = waveRef.current;
       if (playing && !reduceMotion) {
         if (audio) ensureAudioAnalyser(audio);
         const bands = sampleAudioBands(audio, playing, now, bandsRef.current);
@@ -299,94 +344,369 @@ function PlayerSeekBar({
         bass = bands.live ? bands.bass : bands.bass * 0.35;
         beat = bands.live ? bands.beat : bands.beat * 0.35;
         sampleSpectrumBars(audio, playing, now, specBars);
+        sampleWaveform(audio, playing, now, wave);
       } else {
         sampleSpectrumBars(audio, false, now, specBars);
+        sampleWaveform(audio, false, now, wave);
       }
 
-      // Smooth the motion so it feels crisp, not jittery.
-      const smoothing = playing ? 0.18 : 0.12;
-      smoothRef.current.vocal += (vocal - smoothRef.current.vocal) * smoothing;
-      smoothRef.current.energy += (energy - smoothRef.current.energy) * smoothing;
-      const sv = smoothRef.current.vocal;
-      const se = smoothRef.current.energy;
+      // Smooth motion in place (zero canvas reallocation during fullscreen transition)
+      const s = smoothRef.current;
+      const smoothing = playing ? 0.2 : 0.12;
+      s.vocal += (vocal - s.vocal) * smoothing;
+      s.energy += (energy - s.energy) * smoothing;
+      s.bass += (bass - s.bass) * (bass > s.bass ? 0.42 : 0.18);
+      s.beat = beat > s.beat ? beat : s.beat * 0.82;
+      s.fs += ((isFs ? 1 : 0) - s.fs) * 0.16;
+      const fs = Math.max(0, Math.min(1, s.fs));
+      const sv = s.vocal;
+      const se = s.energy;
+      const sb = s.bass;
+      const sBeat = s.beat;
 
+      // Mutate smoothed palette colors in place
       const targetPal = paletteRef.current.length > 0 ? paletteRef.current : [DEFAULT_ACCENT];
-      // Smooth palette transitions (video/artwork samples can change) to avoid color jumps.
       const display = displayPaletteRef.current;
-      const maxLen = Math.max(display.length, targetPal.length);
-      const nextDisplay: Rgb[] = [];
-      for (let i = 0; i < maxLen; i++) {
-        const from = display[i] ?? display[display.length - 1] ?? DEFAULT_ACCENT;
-        const to = targetPal[i % targetPal.length] ?? DEFAULT_ACCENT;
-        nextDisplay.push(mixRgb(from, to, 0.035));
+      const palLen = Math.max(2, targetPal.length);
+      while (display.length < palLen) {
+        const src = targetPal[display.length % targetPal.length] ?? DEFAULT_ACCENT;
+        display.push({ r: src.r, g: src.g, b: src.b });
       }
-      displayPaletteRef.current = nextDisplay.slice(0, Math.max(2, targetPal.length));
+      if (display.length > palLen) display.length = palLen;
+      for (let i = 0; i < palLen; i++) {
+        const to = targetPal[i % targetPal.length] ?? DEFAULT_ACCENT;
+        display[i].r += (to.r - display[i].r) * 0.04;
+        display[i].g += (to.g - display[i].g) * 0.04;
+        display[i].b += (to.b - display[i].b) * 0.04;
+      }
 
-      const pal = displayPaletteRef.current;
-      // Dynamic color: drift through artwork palette over time (and a bit with energy).
-      const tColor = (now * 0.00016 + se * 0.28) % pal.length;
-      const i0 = Math.floor(tColor) % pal.length;
-      const i1 = (i0 + 1) % pal.length;
+      const tColor = (now * 0.00016 + se * 0.28) % display.length;
+      const i0 = Math.floor(tColor) % display.length;
+      const i1 = (i0 + 1) % display.length;
       const frac = tColor - Math.floor(tColor);
       const eased = frac * frac * (3 - 2 * frac);
-      const accent = mixRgb(pal[i0], pal[i1], eased);
-      const accentSoft = mixWithWhite(accent, 0.35);
-      const accentGlow = mixWithWhite(accent, 0.62);
+      const mood = roomMoodRef.current;
+      const isDim = mood === "dim";
+      const isSwarm = mood === "swarm";
+      const isInk = mood === "ink";
 
-      // Draw spectrum bars directly with real bass/kick envelope and zero extra smoothing lag.
-      if (progressX > 4 * dpr && (playing || sv > 0.01)) {
-        const isFs = fullscreenRef.current;
-        const barW = 3 * dpr;
-        const gap = 2 * dpr;
-        const step = barW + gap;
-        const baseY = h - 1 * dpr;
-        const maxBarH = Math.max(8 * dpr, h - 1 * dpr);
-        const minBarH = 2 * dpr;
-        const radius = (isFs ? 2 : 1.5) * dpr;
-        const barCount = Math.floor(progressX / step);
-        const nBins = specBars.length;
-        const period = Math.max(1, (nBins - 1) * 2);
-        // Combine real low-end energy and detected beat hits so kicks visibly slam the bars.
-        const bassKick = bass * 0.55 + beat * 0.45;
-        const playheadBiasBoost = isFs ? 0.28 : 0.14;
+      // Every mode always rides the live drifting artwork/video palette (never static colors)
+      const curAccent = mixRgb(display[i0], display[i1], eased);
+      const accentSoft = mixWithWhite(curAccent, isDim ? 0.24 : 0.34);
+      const accentGlow = mixWithWhite(curAccent, isDim ? 0.48 : 0.68);
 
-        if (barCount > 0) {
-          const grad = ctx.createLinearGradient(0, 0, progressX, 0);
-          grad.addColorStop(0, toRgba(accent, 0.4));
-          grad.addColorStop(0.35, toRgba(accentSoft, 0.58 + sv * 0.18));
-          grad.addColorStop(0.75, toRgba(accentSoft, 0.76 + sv * 0.18));
-          grad.addColorStop(1, toRgba(accentGlow, 0.95));
+      // Smooth layered live wave inside a constant 104px canvas (zero bar clutter, silky morph)
+      const baseY = h - (72 * (1 - fs) + 1) * dpr;
+      const maxWaveH = (isDim ? 12 + 30 * fs : 24 + 68 * fs) * dpr;
+      const bassKick = sb * 0.55 + sBeat * 0.45;
+      const activeWave = playing || sv > 0.01;
+      const t = now * 0.0018;
 
-          ctx.save();
-          ctx.fillStyle = grad;
-          for (let i = 0; i < barCount; i++) {
-            const x = i * step;
-            const tPos = barCount > 1 ? i / (barCount - 1) : 1;
-            const pos = i % period;
-            const binIdx = pos < nBins ? pos : period - pos;
-            const binNorm = binIdx / Math.max(1, nBins - 1);
-            // Counter audioAnalyser's treble tilt so low-end bins punch harder than high hiss.
-            const binWeight = 1.28 - binNorm * 0.52;
-            const raw = (specBars[binIdx] || 0) * binWeight;
-            // Contrast curve lets quiet parts actually drop low while peaks slam up full height.
-            const shaped = raw > 0 ? Math.pow(Math.min(1.25, raw), isFs ? 1.38 : 1.22) : 0;
-            // Weight kick pulse stronger near the playhead and in rhythmic low-bin clusters.
-            const clusterPulse = 0.55 + 0.45 * (1 - binNorm);
-            const posPulse = 0.72 + playheadBiasBoost * tPos;
-            const kickLift = bassKick * (isFs ? 0.68 : 0.42) * clusterPulse * posPulse;
-            const ratio = Math.min(1, shaped * (isFs ? 0.92 : 0.85) + kickLift);
-            const barH = Math.max(minBarH, ratio * maxBarH);
-            const y = baseY - barH;
-            ctx.beginPath();
-            ctx.roundRect(x, y, barW, barH, [radius, radius, 0, 0]);
-            ctx.fill();
-          }
-          ctx.restore();
+      // Subtle track structure ticks (25% / 50% / 75%) on tracks > 45s
+      if (dur > 45) {
+        ctx.fillStyle = "rgba(255,255,255,0.12)";
+        const tickH = (4 + 4 * fs) * dpr;
+        for (const fracTick of [0.25, 0.5, 0.75]) {
+          const tx = Math.round(w * fracTick);
+          ctx.fillRect(tx, baseY - tickH, Math.max(1, dpr), tickH);
         }
       }
 
+      // Real analyzed auto-mix transition tick (only shown once beat analysis reports mixStartSec)
+      const mixStartSec = mixStartSecRef.current;
+      if (autoMixRef.current && dur > 18 && mixStartSec !== null && mixStartSec > 0 && mixStartSec < dur) {
+        const mx = Math.round((mixStartSec / dur) * w);
+        const isHot = mixPhaseRef.current === "mixing" || mixPhaseRef.current === "ready";
+        ctx.fillStyle = isHot ? toRgba(accentGlow, 0.9) : "rgba(255,255,255,0.34)";
+        const tickH = (10 + 10 * fs) * dpr;
+        ctx.fillRect(mx - dpr * 0.75, baseY - tickH, Math.max(1.5, 1.5 * dpr), tickH);
+        if (isHot) {
+          ctx.beginPath();
+          ctx.arc(mx, baseY - tickH, (2 + 0.5 * fs) * dpr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Compute wave points ONCE per frame into reusable Float32Arrays (no duplicate trig passes)
+      const samples = Math.min(180, Math.max(80, Math.floor(w / (8 * dpr))));
+      const waveLen = wave.length;
+      const specLen = specBars.length;
+      const xs = waveXScratchRef.current;
+      const ys = waveYScratchRef.current;
+      const eys = echoYScratchRef.current;
+
+      for (let i = 0; i <= samples; i++) {
+        const xFrac = i / samples;
+        const x = xFrac * w;
+        xs[i] = x;
+
+        const wIdxF = Math.abs(Math.sin(xFrac * Math.PI * 2.5)) * (waveLen - 1);
+        const w0 = wIdxF | 0;
+        const wFrac = wIdxF - w0;
+        const liveW = wave[w0] * (1 - wFrac) + wave[Math.min(waveLen - 1, w0 + 1)] * wFrac;
+
+        const sIdxF = Math.abs(Math.sin(xFrac * Math.PI * 1.5)) * (specLen - 1);
+        const s0 = sIdxF | 0;
+        const sFrac = sIdxF - s0;
+        const liveS = specBars[s0] * (1 - sFrac) + specBars[Math.min(specLen - 1, s0 + 1)] * sFrac;
+
+        if (x <= progressX) {
+          if (isDim) {
+            // Dim: gentle, slow tungsten breathing line instead of reactive jumps
+            const slowBreath = 0.5 + 0.5 * Math.sin(xFrac * 8 - now * 0.00055);
+            const calmAmp = 0.08 + 0.1 * slowBreath + se * 0.08;
+            ys[i] = baseY - calmAmp * maxWaveH;
+            eys[i] = ys[i];
+          } else {
+            const playFrac = progressX > 1 ? x / progressX : 1;
+            const taper = 1 - fs * 0.44 * (1 - Math.pow(playFrac, 0.65));
+            const swell = 0.5 + 0.5 * Math.sin(xFrac * 18 - t * 2.1);
+            const swellEcho = 0.5 + 0.5 * Math.sin(xFrac * 18 - t * 2.1 + 1.35);
+            const harmonic = 0.5 + 0.5 * Math.cos(xFrac * 34 + t * 1.4);
+            const baseAmp =
+              (Math.abs(liveW) * 0.52 + liveS * 0.48) * (0.62 + swell * 0.38) +
+              bassKick * (0.28 + 0.24 * fs) * harmonic * (0.65 + 0.35 * playFrac);
+            const norm = activeWave ? Math.min(1, Math.max(0.04, baseAmp * taper)) : 0.04;
+            const echoNorm = activeWave
+              ? Math.min(1, Math.max(0.03, baseAmp * taper * (0.66 + 0.22 * swellEcho)))
+              : 0.03;
+            ys[i] = baseY - norm * maxWaveH;
+            eys[i] = baseY - echoNorm * maxWaveH;
+          }
+        } else {
+          const aheadT = (x - progressX) / Math.max(1, w - progressX);
+          if (isDim) {
+            ys[i] = baseY - 0.05 * maxWaveH;
+          } else {
+            const calm = 0.5 + 0.5 * Math.sin(xFrac * 22 - t * 0.9);
+            const ripple = (0.09 + 0.05 * calm) * (1 - aheadT * 0.35);
+            ys[i] = baseY - ripple * maxWaveH;
+          }
+          eys[i] = ys[i];
+        }
+      }
+
+      const traceSlice = (yArr: Float32Array, startX: number, endX: number): boolean => {
+        if (endX <= startX + 0.5) return false;
+        ctx.beginPath();
+        let started = false;
+        for (let i = 0; i <= samples; i++) {
+          const x = xs[i];
+          if (x < startX || x > endX) continue;
+          if (!started) {
+            ctx.moveTo(x, yArr[i]);
+            started = true;
+          } else {
+            ctx.lineTo(x, yArr[i]);
+          }
+        }
+        return started;
+      };
+
+      // 1) Played visualizer-matched seekbar style (clipped cleanly to progressX)
+      if (progressX > 1 * dpr) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, progressX, h);
+        ctx.clip();
+
+        if (isSwarm) {
+          // Swarm: dotted particle wave ribbon along the seek line (matches the 3D particle swarm)
+          const dotStep = Math.max(1, Math.round(samples / (progressX > 400 ? 110 : 72)));
+          for (let i = 0; i <= samples; i += dotStep) {
+            const x = xs[i];
+            if (x > progressX) break;
+            const y = ys[i];
+            const ey = eys[i];
+            const playFrac = progressX > 1 ? x / progressX : 1;
+            const ampNorm = Math.max(0, Math.min(1, (baseY - y) / Math.max(1, maxWaveH)));
+            const rCore = (1.1 + ampNorm * (1.8 + 1.1 * fs) + sBeat * 0.7) * dpr;
+            const rEcho = (0.85 + ampNorm * 1.1) * dpr;
+
+            // Echo mist dot (live artwork color)
+            ctx.fillStyle = toRgba(curAccent, 0.28 + 0.22 * playFrac);
+            ctx.beginPath();
+            ctx.arc(x, ey, rEcho, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Main bright bead dot (live artwork color shifting to glow on peaks)
+            ctx.fillStyle =
+              ampNorm > 0.45
+                ? toRgba(accentGlow, 0.82 + 0.16 * playFrac)
+                : toRgba(accentSoft, 0.56 + 0.36 * playFrac);
+            ctx.beginPath();
+            ctx.arc(x, y, rCore, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (isInk) {
+          // Ink: dark obsidian liquid silhouette with crisp bright rim highlight
+          if (traceSlice(ys, 0, w)) {
+            ctx.lineTo(xs[samples], baseY);
+            ctx.lineTo(0, baseY);
+            ctx.closePath();
+            const inkFill = ctx.createLinearGradient(0, baseY - maxWaveH, 0, baseY);
+            inkFill.addColorStop(0, "rgba(10,10,14,0.88)");
+            inkFill.addColorStop(0.6, "rgba(10,10,14,0.58)");
+            inkFill.addColorStop(1, "rgba(10,10,14,0.18)");
+            ctx.fillStyle = inkFill;
+            ctx.fill();
+          }
+          if (traceSlice(eys, 0, w)) {
+            ctx.strokeStyle = toRgba(curAccent, 0.4 + 0.18 * fs);
+            ctx.lineWidth = (1.2 + 0.4 * fs) * dpr;
+            ctx.lineJoin = "round";
+            ctx.stroke();
+          }
+          if (traceSlice(ys, 0, w)) {
+            const rimStroke = ctx.createLinearGradient(0, 0, Math.max(1, progressX), 0);
+            rimStroke.addColorStop(0, toRgba(curAccent, 0.45));
+            rimStroke.addColorStop(0.55, toRgba(accentSoft, 0.82));
+            rimStroke.addColorStop(1, toRgba(accentGlow, 0.98));
+            ctx.strokeStyle = rimStroke;
+            ctx.lineWidth = (1.5 + 0.5 * fs) * dpr;
+            ctx.lineJoin = "round";
+            ctx.stroke();
+          }
+        } else {
+          // Room (layered artwork wave) & Dim (minimal warm tungsten wave)
+          if (!isDim && traceSlice(eys, 0, w)) {
+            ctx.lineTo(xs[samples], baseY);
+            ctx.lineTo(0, baseY);
+            ctx.closePath();
+            const echoFill = ctx.createLinearGradient(0, baseY - maxWaveH, 0, baseY);
+            echoFill.addColorStop(0, toRgba(curAccent, 0.2 + 0.08 * fs));
+            echoFill.addColorStop(1, toRgba(curAccent, 0.02));
+            ctx.fillStyle = echoFill;
+            ctx.fill();
+          }
+
+          if (traceSlice(ys, 0, w)) {
+            ctx.lineTo(xs[samples], baseY);
+            ctx.lineTo(0, baseY);
+            ctx.closePath();
+            const mainFill = ctx.createLinearGradient(0, baseY - maxWaveH, 0, baseY);
+            mainFill.addColorStop(0, toRgba(accentSoft, isDim ? 0.22 + sv * 0.08 : 0.42 + sv * 0.14));
+            mainFill.addColorStop(0.55, toRgba(curAccent, isDim ? 0.1 : 0.2));
+            mainFill.addColorStop(1, toRgba(curAccent, 0.02));
+            ctx.fillStyle = mainFill;
+            ctx.fill();
+          }
+
+          if (traceSlice(ys, 0, w)) {
+            const crestStroke = ctx.createLinearGradient(0, 0, Math.max(1, progressX), 0);
+            crestStroke.addColorStop(0, toRgba(curAccent, isDim ? 0.35 : 0.45));
+            crestStroke.addColorStop(0.55, toRgba(accentSoft, isDim ? 0.65 : 0.8));
+            crestStroke.addColorStop(1, toRgba(accentGlow, 0.98));
+            ctx.strokeStyle = crestStroke;
+            ctx.lineWidth = (isDim ? 1.25 : 1.6 + 0.4 * fs) * dpr;
+            ctx.lineJoin = "round";
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+
+      // 2) Upcoming calm path ahead of playhead (matched per mode)
+      if (progressX < w - 1) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(progressX, 0, w - progressX, h);
+        ctx.clip();
+
+        if (isSwarm) {
+          const dotStep = Math.max(1, Math.round(samples / 90));
+          ctx.fillStyle = toRgba(accentSoft, 0.24);
+          for (let i = 0; i <= samples; i += dotStep) {
+            const x = xs[i];
+            if (x < progressX) continue;
+            ctx.beginPath();
+            ctx.arc(x, ys[i], 1.15 * dpr, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else {
+          if (traceSlice(ys, Math.max(0, progressX - 16 * dpr), w)) {
+            ctx.lineTo(w, baseY);
+            ctx.lineTo(Math.max(0, progressX - 16 * dpr), baseY);
+            ctx.closePath();
+            const upFill = ctx.createLinearGradient(0, baseY - maxWaveH * 0.25, 0, baseY);
+            upFill.addColorStop(0, toRgba(curAccent, isDim ? 0.08 : 0.1));
+            upFill.addColorStop(1, toRgba(curAccent, 0.01));
+            ctx.fillStyle = upFill;
+            ctx.fill();
+          }
+          if (traceSlice(ys, Math.max(0, progressX - 16 * dpr), w)) {
+            ctx.strokeStyle = toRgba(accentSoft, isInk ? 0.26 : isDim ? 0.22 : 0.2);
+            ctx.lineWidth = 1.0 * dpr;
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+
+      // 3) Hover-scrub highlight between playhead and cursor
+      if (hoverX !== null && Math.abs(hoverX - progressX) > 2 * dpr) {
+        const hStart = Math.min(progressX, hoverX);
+        const hEnd = Math.max(progressX, hoverX);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(hStart, 0, hEnd - hStart, h);
+        ctx.clip();
+        if (traceSlice(ys, Math.max(0, hStart - 16 * dpr), Math.min(w, hEnd + 16 * dpr))) {
+          ctx.lineTo(Math.min(w, hEnd + 16 * dpr), baseY);
+          ctx.lineTo(Math.max(0, hStart - 16 * dpr), baseY);
+          ctx.closePath();
+          const hFill = ctx.createLinearGradient(0, baseY - maxWaveH * 0.4, 0, baseY);
+          hFill.addColorStop(0, toRgba(accentSoft, draggingRef.current ? 0.44 : 0.26));
+          hFill.addColorStop(1, toRgba(curAccent, 0.04));
+          ctx.fillStyle = hFill;
+          ctx.fill();
+        }
+        if (traceSlice(ys, Math.max(0, hStart - 16 * dpr), Math.min(w, hEnd + 16 * dpr))) {
+          ctx.strokeStyle = toRgba(accentGlow, draggingRef.current ? 0.85 : 0.55);
+          ctx.lineWidth = 1.35 * dpr;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 4) Hover hairline guide
+      if (hoverX !== null) {
+        ctx.fillStyle = "rgba(255,255,255,0.55)";
+        ctx.fillRect(Math.round(hoverX), Math.max(0, baseY - maxWaveH), Math.max(1, dpr), maxWaveH);
+      }
+
+      // 5) Baseline seek track & active fill drawn right at baseY so dot/line/wave stay 100% locked
+      const trackH = 2 * dpr;
+      ctx.fillStyle = "rgba(255,255,255,0.18)";
+      ctx.fillRect(0, baseY - trackH * 0.5, w, trackH);
+      if (progressX > 0) {
+        ctx.fillStyle = toRgba(curAccent, 0.95);
+        ctx.fillRect(0, baseY - trackH * 0.5, progressX, trackH);
+      }
+
+      // 6) Kick-reactive playhead dot + symmetric halo (calm & steady in Dim mode)
+      if (progressX > 1 * dpr) {
+        const beatMul = isDim ? 0.08 : 0.45;
+        const bassMul = isDim ? 0.04 : 0.14;
+        const flareR = (isDim ? 7 + 6 * fs : 9 + 11 * fs) * dpr * (1 + sBeat * beatMul + sb * bassMul);
+        const halo = ctx.createRadialGradient(progressX, baseY, 0, progressX, baseY, flareR);
+        halo.addColorStop(0, toRgba(accentGlow, isDim ? 0.36 + 0.1 * fs : 0.5 + 0.18 * fs + sBeat * 0.22));
+        halo.addColorStop(0.45, toRgba(curAccent, isDim ? 0.12 : 0.16 + 0.08 * fs));
+        halo.addColorStop(1, toRgba(curAccent, 0));
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(progressX, baseY, flareR, 0, Math.PI * 2);
+        ctx.fill();
+
+        const dotR = (2.5 + 0.75 * fs) * dpr * (1 + sBeat * (isDim ? 0.04 : 0.2));
+        ctx.fillStyle = toRgba(accentGlow, isDim ? 0.9 : 1);
+        ctx.beginPath();
+        ctx.arc(progressX, baseY, dotR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
       if (fillRef.current) {
-        fillRef.current.style.backgroundColor = `rgb(${accent.r}, ${accent.g}, ${accent.b})`;
+        fillRef.current.style.backgroundColor = `rgb(${Math.round(curAccent.r)}, ${Math.round(curAccent.g)}, ${Math.round(curAccent.b)})`;
       }
 
       rafRef.current = requestAnimationFrame(draw);
@@ -397,37 +717,72 @@ function PlayerSeekBar({
       cancelAnimationFrame(rafRef.current);
       ro?.disconnect();
       window.removeEventListener("resize", resize);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
+
+  const updateHoverFromClientX = (clientX: number) => {
+    const el = trackHitRef.current;
+    if (!el || duration <= 0) return;
+    const rect = el.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    setHoverPct(ratio * 100);
+  };
+
+  const hoverSec = hoverPct !== null && duration > 0 ? (hoverPct / 100) * duration : null;
+  const clampedLabelPct = hoverPct !== null ? Math.max(3, Math.min(97, hoverPct)) : 50;
 
   return (
     <div
       className="pointer-events-none fixed inset-x-0 bottom-0 z-[52]"
       onClick={(e) => e.stopPropagation()}
     >
-      {/* Mini spectrum bars canvas: top edge stays pinned at 98px from bottom; base expands down to 0 as PlayerBar slides out */}
+      {/* Constant-height spectrum bars canvas: zero backing-store reallocations during fullscreen morph */}
       <canvas
         ref={canvasRef}
         aria-hidden="true"
-        className={`pointer-events-none fixed inset-x-0 w-full transition-[bottom,height] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${
-          fullscreen ? "bottom-0 h-[98px]" : "bottom-[72px] h-[26px]"
-        }`}
+        className="pointer-events-none fixed inset-x-0 bottom-0 h-[104px] w-full"
       />
 
+      {/* Floating hover timestamp pill */}
+      {hoverSec !== null && (
+        <div
+          aria-hidden="true"
+          style={{ left: `${clampedLabelPct}%` }}
+          className={`pointer-events-none fixed -translate-x-1/2 rounded-full border border-white/15 bg-[#0A0B10]/85 px-2 py-0.5 text-[11px] font-medium tabular-nums text-white shadow-lg backdrop-blur-md transition-[bottom] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+            fullscreen ? "bottom-[86px]" : "bottom-[104px]"
+          }`}
+        >
+          {formatSec(hoverSec)}
+        </div>
+      )}
+
       <div
-        className={`pointer-events-auto group fixed inset-x-0 h-[6px] cursor-pointer flex items-center transition-[bottom] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${
-          fullscreen ? "bottom-0" : "bottom-[69px]"
+        ref={trackHitRef}
+        onPointerMove={(e) => updateHoverFromClientX(e.clientX)}
+        onPointerEnter={(e) => updateHoverFromClientX(e.clientX)}
+        onPointerLeave={() => {
+          setHoverPct(null);
+          setDragging(false);
+        }}
+        onPointerDown={(e) => {
+          setDragging(true);
+          updateHoverFromClientX(e.clientX);
+        }}
+        onPointerUp={() => setDragging(false)}
+        className={`pointer-events-auto group fixed inset-x-0 h-[12px] cursor-pointer flex items-center transition-[bottom] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+          fullscreen ? "bottom-[-4px]" : "bottom-[66px]"
         }`}
       >
         <div
           className={`w-full h-[2px] group-hover:h-[4px] transition-all relative overflow-visible ${
-            translucent ? "bg-white/25" : "bg-white/15"
+            translucent ? "bg-white/0" : "bg-white/0"
           }`}
         >
           <div
             ref={fillRef}
             style={{ width: `${pct}%`, backgroundColor: `rgb(${accent.r}, ${accent.g}, ${accent.b})` }}
-            className="h-full relative"
+            className="h-full relative opacity-0 group-hover:opacity-100 transition-opacity"
           />
         </div>
         <input

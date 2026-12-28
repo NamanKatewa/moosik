@@ -96,6 +96,7 @@ export interface MixStatusInfo {
   beatMatched: boolean;
   label: string;
   preparing?: boolean;
+  mixStartSec?: number | null;
 }
 
 /** The two tracks being blended while a mix transition is running. */
@@ -2877,6 +2878,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         nextBpm: bpmB,
         beatMatched: previewPlan.beatMatched,
         label: previewPlan.label,
+        mixStartSec: Number.isFinite(previewPlan.triggerSec) ? previewPlan.triggerSec : null,
       });
     };
 
@@ -2988,6 +2990,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           nextBpm: analysisB?.bpm ?? null,
           beatMatched,
           label,
+          mixStartSec: Number.isFinite(plan.triggerSec) ? plan.triggerSec : null,
         });
 
         const startMs = performance.now();
