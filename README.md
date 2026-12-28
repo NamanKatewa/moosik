@@ -31,7 +31,8 @@
 
 ## Features
 
-- **Now Playing & Visualizer.** Fullscreen Now Playing mode, audio-reactive album-colored backdrops, live seekbar spectrum bars, animated canvas, and 1080p music videos.
+- **Now Playing & Visualizer.** Fullscreen Now Playing mode with four audio-reactive visualizer modes (`Room`, `Dim`, `Swarm`, `Ink`) layered over live album/video color, mode-matched live wave seekbars with real mix-start markers, animated canvas, and 1080p music videos.
+- **Customizable Shortcuts.** Switch modes inside Now Playing without reaching for the mouse using `C` (Playing), `L` (Lyrics), `V` (Visualizer), and `E` (Audio), or hold `Shift` to cycle backward. Rebind any key in **Settings -> General**.
 - **Karaoke & Poster Lyrics.** Word-by-word synced lyrics plus a full-screen Poster mode with dynamic fonts. Optional on-device auto-syncing (Demucs + Whisper) for tracks that lack syllable timing.
 - **Auto Beat-Match Mix & Audio Effects.** On-device BPM detection and beat-aligned dual-deck crossfading with bass-swap EQ, loudness compensation, tempo matching, and live Web Audio DSP presets including vinyl texture.
 - **Mini Widget (PiP).** Close-to-tray floating player with an album-colored reactive visualizer and hover controls.
