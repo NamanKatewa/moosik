@@ -402,16 +402,6 @@ function PlayerSeekBar({
       const activeWave = playing || sv > 0.01;
       const t = now * 0.0018;
 
-      // Subtle track structure ticks (25% / 50% / 75%) on tracks > 45s
-      if (dur > 45) {
-        ctx.fillStyle = "rgba(255,255,255,0.12)";
-        const tickH = (4 + 4 * fs) * dpr;
-        for (const fracTick of [0.25, 0.5, 0.75]) {
-          const tx = Math.round(w * fracTick);
-          ctx.fillRect(tx, baseY - tickH, Math.max(1, dpr), tickH);
-        }
-      }
-
       // Real analyzed auto-mix transition tick (only shown once beat analysis reports mixStartSec)
       const mixStartSec = mixStartSecRef.current;
       if (autoMixRef.current && dur > 18 && mixStartSec !== null && mixStartSec > 0 && mixStartSec < dur) {
@@ -511,7 +501,7 @@ function PlayerSeekBar({
         ctx.clip();
 
         if (isSwarm) {
-          // Swarm: dotted particle wave ribbon along the seek line (matches the 3D particle swarm)
+          // Swarm: dotted particle wave ribbon along the seek line
           const dotStep = Math.max(1, Math.round(samples / (progressX > 400 ? 110 : 72)));
           for (let i = 0; i <= samples; i += dotStep) {
             const x = xs[i];
@@ -523,13 +513,11 @@ function PlayerSeekBar({
             const rCore = (1.1 + ampNorm * (1.8 + 1.1 * fs) + sBeat * 0.7) * dpr;
             const rEcho = (0.85 + ampNorm * 1.1) * dpr;
 
-            // Echo mist dot (live artwork color)
             ctx.fillStyle = toRgba(curAccent, 0.28 + 0.22 * playFrac);
             ctx.beginPath();
             ctx.arc(x, ey, rEcho, 0, Math.PI * 2);
             ctx.fill();
 
-            // Main bright bead dot (live artwork color shifting to glow on peaks)
             ctx.fillStyle =
               ampNorm > 0.45
                 ? toRgba(accentGlow, 0.82 + 0.16 * playFrac)

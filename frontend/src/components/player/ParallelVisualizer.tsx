@@ -117,7 +117,7 @@ void main() {
 }
 `;
 
-// Transparent GPU particle ribbon overlay for Swarm (zero full-screen fragment shader cost)
+// Transparent GPU particle ribbon overlay for Swarm (samples Kawarp's live room canvas for exact cover/video colors)
 const PARTICLE_VERT_SRC = `
 attribute vec4 a_seed; // x=u, y=v, z=spread, w=phase
 attribute vec2 a_meta; // x=size, y=layer (0=core, 1=mist, 2=wing ambient)
@@ -134,10 +134,27 @@ uniform float u_full;
 uniform float u_centerX;
 uniform float u_leftFrac;
 uniform float u_isSwarm;
+uniform float u_hasMedia;
 uniform sampler2D u_audioTex;
+uniform sampler2D u_mediaTex;
 
+varying vec3 v_color;
 varying float v_alpha;
-varying float v_bright;
+
+vec3 sampleDotColor(vec2 screenUv) {
+  if (u_hasMedia < 0.5) return vec3(0.92, 0.94, 1.0);
+  vec2 c = clamp(vec2(screenUv.x, 1.0 - screenUv.y), 0.04, 0.96);
+  vec3 col = texture2D(u_mediaTex, c).rgb;
+  float avg = (col.r + col.g + col.b) / 3.0;
+  col = avg + (col - avg) * 1.45;
+  float mx = max(col.r, max(col.g, col.b));
+  if (mx < 0.85 && mx > 0.015) {
+    col *= 0.85 / mx;
+  } else if (mx <= 0.015) {
+    col = vec3(0.84, 0.88, 0.96);
+  }
+  return clamp(col, 0.0, 1.0);
+}
 
 void main() {
   float u = a_seed.x;
@@ -156,8 +173,8 @@ void main() {
     float px = u_leftFrac + fract(u / 6.2831853 + t * (0.04 + mod(phase * 10.0, 3.0) * 0.015)) * (1.0 - u_leftFrac);
     float py = fract(v / 6.2831853 - t * (0.05 + mod(phase * 17.0, 5.0) * 0.01) + sin(t * 2.0 + phase) * 0.04);
     float twinkle = 0.5 + 0.5 * sin(u_time * 2.8 + phase * 3.0);
+    v_color = mix(sampleDotColor(vec2(px, py)), vec3(1.0), 0.25);
     v_alpha = clamp((0.18 + u_energy * 0.18 + u_beat * 0.22) * twinkle * fullScale, 0.0, 0.65);
-    v_bright = 0.85;
     gl_Position = vec4(px * 2.0 - 1.0, py * 2.0 - 1.0, 0.0, 1.0);
     gl_PointSize = max(1.5, baseSize * (1.7 + u_high * 0.8 + u_beat * 0.9) * u_dpr);
     return;
@@ -169,8 +186,8 @@ void main() {
     float px = u_leftFrac + fract(u / 6.2831853 + t * 0.012) * (1.0 - u_leftFrac);
     float py = fract(v / 6.2831853 + sin(t * 0.4 + phase) * 0.06 + 1.0);
     float twinkle = 0.5 + 0.5 * sin(u_time * 2.2 + phase * 5.0);
+    v_color = mix(sampleDotColor(vec2(px, py)), vec3(1.0), 0.18);
     v_alpha = clamp((0.18 + u_high * 0.18 + u_beat * 0.2) * twinkle * fullScale, 0.0, 0.62);
-    v_bright = 0.72;
     gl_Position = vec4(px * 2.0 - 1.0, py * 2.0 - 1.0, 0.0, 1.0);
     gl_PointSize = max(1.5, baseSize * (1.6 + u_beat * 0.8) * u_dpr);
     return;
@@ -218,28 +235,31 @@ void main() {
 
   float ndcX = (u_centerX * 2.0 - 1.0) + (x1 * scale) / aspect * 1.75;
   float ndcY = (y2 * scale) * 1.75;
+  vec2 screenUv = vec2(ndcX * 0.5 + 0.5, ndcY * 0.5 + 0.5);
 
   float depthAlpha = clamp(0.86 - z2 / max(0.6, radiusX * 2.0), 0.16, 1.0);
   v_alpha = clamp(
     depthAlpha * (layer > 0.5
-      ? 0.24 + u_energy * 0.18 + u_beat * 0.16
-      : 0.46 + sv * 0.3 + u_beat * 0.22) * fullScale,
+      ? 0.28 + u_energy * 0.18 + u_beat * 0.16
+      : 0.52 + sv * 0.3 + u_beat * 0.22) * fullScale,
     0.0,
-    0.9
+    0.92
   );
-  v_bright = layer < 0.5 ? (0.86 + sv * 0.14) : 0.68;
+  vec3 dotCol = sampleDotColor(screenUv);
+  v_color = (layer < 0.5 && (sv > 0.45 || u_beat > 0.38))
+    ? mix(dotCol, vec3(1.0), 0.32)
+    : mix(dotCol, vec3(1.0), layer < 0.5 ? 0.12 : 0.04);
 
   gl_Position = vec4(ndcX, ndcY, 0.0, 1.0);
   float sizeBoost = layer < 0.5 ? (1.0 + sv * 0.65 + u_beat * 0.55) : (0.9 + u_high * 0.35);
-  gl_PointSize = max(1.5, baseSize * scale * sizeBoost * 2.2 * u_dpr);
+  gl_PointSize = max(1.5, baseSize * scale * sizeBoost * 2.25 * u_dpr);
 }
 `;
 
-// Crisp soft white-light dots let Kawarp's exact full-palette colors shine cleanly underneath
 const PARTICLE_FRAG_SRC = `
 precision mediump float;
+varying vec3 v_color;
 varying float v_alpha;
-varying float v_bright;
 
 void main() {
   vec2 c = gl_PointCoord - vec2(0.5);
@@ -247,8 +267,7 @@ void main() {
   if (r2 > 0.25) discard;
   float glow = exp(-r2 * 13.0);
   float core = smoothstep(0.14, 0.0, r2) * 0.55;
-  float a = v_alpha * (glow + core);
-  gl_FragColor = vec4(vec3(v_bright), a);
+  gl_FragColor = vec4(v_color, v_alpha * (glow + core));
 }
 `;
 
@@ -316,11 +335,15 @@ function buildParticleData(count: number): Float32Array {
 const SWARM_COUNT = 3200;
 const INK_DOT_COUNT = 90;
 const AUDIO_TEX_WIDTH = 48;
+const MEDIA_TEX_SIZE = 32;
+const MEDIA_SAMPLE_INTERVAL_MS = 280;
 const INK_RENDER_SCALE = 0.5;
 const SWARM_RENDER_SCALE = 0.85;
 
 export default function ParallelVisualizer({
   variant,
+  artworkUrl,
+  getRoomCanvas,
   audioElement,
   isPlaying,
   active,
@@ -328,6 +351,9 @@ export default function ParallelVisualizer({
   leftOffsetPx = 0,
 }: ParallelVisualizerProps) {
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const mediaCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const artworkImgRef = useRef<HTMLImageElement | null>(null);
+  const hasMediaRef = useRef(false);
   const bandsRef = useRef(createAudioBandsScratch());
   const spectrumRef = useRef(new Float32Array(AUDIO_TEX_WIDTH));
   const audioTexDataRef = useRef(new Uint8Array(AUDIO_TEX_WIDTH));
@@ -362,6 +388,24 @@ export default function ParallelVisualizer({
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
+
+  useEffect(() => {
+    if (!artworkUrl) {
+      artworkImgRef.current = null;
+      hasMediaRef.current = false;
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      if (!cancelled) artworkImgRef.current = img;
+    };
+    img.src = artworkUrl;
+    return () => {
+      cancelled = true;
+    };
+  }, [artworkUrl]);
 
   useEffect(() => {
     if (!active || !tabVisible) return;
@@ -423,6 +467,52 @@ export default function ParallelVisualizer({
       audioTexDataRef.current
     );
 
+    // Tiny 32x32 RGBA texture sampled at ~3.5 fps from Kawarp's live canvas (no mipmaps, zero stall)
+    const mediaTex = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, mediaTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA,
+      1,
+      1,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      new Uint8Array([220, 226, 240, 255])
+    );
+
+    if (!mediaCanvasRef.current) {
+      const mc = document.createElement("canvas");
+      mc.width = MEDIA_TEX_SIZE;
+      mc.height = MEDIA_TEX_SIZE;
+      mediaCanvasRef.current = mc;
+    }
+    const mediaCtx = mediaCanvasRef.current.getContext("2d");
+
+    const uploadMedia = (src: HTMLCanvasElement | HTMLImageElement): boolean => {
+      if (!mediaCtx || !mediaCanvasRef.current) return false;
+      try {
+        mediaCtx.clearRect(0, 0, MEDIA_TEX_SIZE, MEDIA_TEX_SIZE);
+        mediaCtx.drawImage(src, 0, 0, MEDIA_TEX_SIZE, MEDIA_TEX_SIZE);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, mediaTex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, mediaCanvasRef.current);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    if (artworkImgRef.current) {
+      hasMediaRef.current = uploadMedia(artworkImgRef.current);
+    }
+
     const inkProgram = linkProgram(gl, VERT_SRC, BG_FRAG_SRC);
     const inkLocs = inkProgram
       ? {
@@ -457,7 +547,9 @@ export default function ParallelVisualizer({
           uCenterX: gl.getUniformLocation(pProgram, "u_centerX"),
           uLeftFrac: gl.getUniformLocation(pProgram, "u_leftFrac"),
           uIsSwarm: gl.getUniformLocation(pProgram, "u_isSwarm"),
+          uHasMedia: gl.getUniformLocation(pProgram, "u_hasMedia"),
           uAudioTex: gl.getUniformLocation(pProgram, "u_audioTex"),
+          uMediaTex: gl.getUniformLocation(pProgram, "u_mediaTex"),
         }
       : null;
 
@@ -488,6 +580,7 @@ export default function ParallelVisualizer({
 
     let simTime = 0;
     let lastNow = performance.now();
+    let lastMediaSampleMs = 0;
     let smoothBass = 0;
     let smoothMid = 0;
     let smoothHigh = 0;
@@ -508,6 +601,17 @@ export default function ParallelVisualizer({
 
       const playingNow = isPlayingRef.current && !reducedMotion;
       const bands = sampleAudioBands(audioElement, playingNow, now, bandsRef.current);
+
+      // Refresh the tiny 32x32 dot-color field from Kawarp's live canvas every ~280ms
+      if (now - lastMediaSampleMs > MEDIA_SAMPLE_INTERVAL_MS) {
+        lastMediaSampleMs = now;
+        const roomCanvas = getRoomCanvas?.() ?? null;
+        if (roomCanvas && roomCanvas.width > 0 && roomCanvas.height > 0) {
+          hasMediaRef.current = uploadMedia(roomCanvas);
+        } else if (!hasMediaRef.current && artworkImgRef.current) {
+          hasMediaRef.current = uploadMedia(artworkImgRef.current);
+        }
+      }
 
       if (activeKey === "swarm") {
         const spec = spectrumRef.current;
@@ -604,6 +708,8 @@ export default function ParallelVisualizer({
         }
         const isSwarm = activeKey === "swarm";
         gl.uniform1i(pLocs.uAudioTex, 0);
+        gl.uniform1i(pLocs.uMediaTex, 1);
+        gl.uniform1f(pLocs.uHasMedia, hasMediaRef.current ? 1.0 : 0.0);
         gl.uniform2f(pLocs.uRes, glCanvas.width, glCanvas.height);
         gl.uniform1f(pLocs.uDpr, dpr * effectiveScale);
         gl.uniform1f(pLocs.uTime, simTime);
@@ -633,8 +739,9 @@ export default function ParallelVisualizer({
       if (quadBuf) gl.deleteBuffer(quadBuf);
       if (particleBuf) gl.deleteBuffer(particleBuf);
       if (audioTex) gl.deleteTexture(audioTex);
+      if (mediaTex) gl.deleteTexture(mediaTex);
     };
-  }, [active, tabVisible, reducedMotion, audioElement]);
+  }, [active, tabVisible, reducedMotion, audioElement, getRoomCanvas]);
 
   return (
     <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
