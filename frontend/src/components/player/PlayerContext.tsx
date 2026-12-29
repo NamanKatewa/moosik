@@ -49,6 +49,7 @@ import {
 import {
   analyzeTrackBeats,
   chooseTransitionPlan,
+  getCachedBeatAnalysis,
   getTempoMatchRatio,
   TrackBeatAnalysis,
 } from "@/lib/beatMatch";
@@ -2843,37 +2844,67 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (!nextTrackItem) return;
 
     const abortCtrl = new AbortController();
-    let analysisA: TrackBeatAnalysis | null = null;
-    let analysisB: TrackBeatAnalysis | null = null;
+    const cachedA = getCachedBeatAnalysis(currentTrack.video_id);
+    const cachedB = getCachedBeatAnalysis(nextTrackItem.video_id);
+    let analysisA: TrackBeatAnalysis | null = cachedA;
+    let analysisB: TrackBeatAnalysis | null = cachedB;
     let preloadedStandby = false;
     let triggered = false;
     forceMixNowRef.current = false;
 
-    setMixStatus({
-      phase: "analyzing",
-      currentBpm: null,
-      nextBpm: null,
-      beatMatched: false,
-      label: "Analyzing beats…",
-    });
+    let analysisStartTimer: number | null = null;
+    if (cachedA && cachedB) {
+      const previewPlan = chooseTransitionPlan(
+        cachedA,
+        cachedB,
+        durationRef.current || cachedA.durationSec || 180
+      );
+      setMixStatus((prev) =>
+        prev.phase === "ready" &&
+        prev.currentBpm === cachedA.bpm &&
+        prev.nextBpm === cachedB.bpm &&
+        prev.beatMatched === previewPlan.beatMatched
+          ? prev
+          : {
+              phase: "ready",
+              currentBpm: cachedA.bpm,
+              nextBpm: cachedB.bpm,
+              beatMatched: previewPlan.beatMatched,
+              label: previewPlan.label,
+              mixStartSec: Number.isFinite(previewPlan.triggerSec) ? previewPlan.triggerSec : null,
+            }
+      );
+    } else {
+      setMixStatus({
+        phase: "analyzing",
+        currentBpm: cachedA?.bpm ?? null,
+        nextBpm: cachedB?.bpm ?? null,
+        beatMatched: false,
+        label: "Analyzing beats…",
+      });
+    }
 
     const runAnalysis = async () => {
-      let a: TrackBeatAnalysis | null = null;
-      let b: TrackBeatAnalysis | null = null;
+      let a: TrackBeatAnalysis | null = cachedA;
+      let b: TrackBeatAnalysis | null = cachedB;
       try {
         [a, b] = await Promise.all([
-          analyzeTrackBeats(
-            currentTrack.video_id,
-            getPlayerStreamUrl(currentTrack.video_id),
-            currentTrack.duration_seconds ?? undefined,
-            abortCtrl.signal
-          ),
-          analyzeTrackBeats(
-            nextTrackItem.video_id,
-            getPlayerStreamUrl(nextTrackItem.video_id),
-            nextTrackItem.duration_seconds ?? undefined,
-            abortCtrl.signal
-          ),
+          cachedA
+            ? Promise.resolve(cachedA)
+            : analyzeTrackBeats(
+                currentTrack.video_id,
+                getPlayerStreamUrl(currentTrack.video_id),
+                currentTrack.duration_seconds ?? undefined,
+                abortCtrl.signal
+              ),
+          cachedB
+            ? Promise.resolve(cachedB)
+            : analyzeTrackBeats(
+                nextTrackItem.video_id,
+                getPlayerStreamUrl(nextTrackItem.video_id),
+                nextTrackItem.duration_seconds ?? undefined,
+                abortCtrl.signal
+              ),
         ]);
       } catch {
         // Fall back to a standard crossfade plan if analysis fails instead of sticking in "analyzing".
@@ -2896,11 +2927,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       });
     };
 
-    const analysisStartTimer = window.setTimeout(() => {
-      if (!abortCtrl.signal.aborted) {
-        void runAnalysis();
-      }
-    }, 1000);
+    if (!cachedA || !cachedB) {
+      analysisStartTimer = window.setTimeout(() => {
+        if (!abortCtrl.signal.aborted) {
+          void runAnalysis();
+        }
+      }, 1000);
+    }
 
     const pollId = window.setInterval(() => {
       if (abortCtrl.signal.aborted || triggered || mixTransitionRef.current.active) return;
@@ -3171,7 +3204,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     return () => {
       abortCtrl.abort();
-      clearTimeout(analysisStartTimer);
+      if (analysisStartTimer !== null) clearTimeout(analysisStartTimer);
       clearInterval(pollId);
       forceMixNowRef.current = false;
       if (preloadedStandby && !mixTransitionRef.current.active) {
