@@ -197,27 +197,27 @@ void main() {
   float sv = texture2D(u_audioTex, vec2(binNorm, 0.5)).r;
 
   float availFrac = max(0.2, 1.0 - u_leftFrac);
-  float radiusX = max(0.36 * availFrac * aspect, 0.44) * (1.0 + u_bass * 0.06 + u_beat * 0.09);
-  float radiusZ = 0.38 * (1.0 + u_bass * 0.06 + u_beat * 0.07);
-  float tubeBase = (0.046 + u_bass * 0.032 + u_beat * 0.04);
+  float radiusX = min(0.56, max(0.32 * availFrac * aspect, 0.38)) * (1.0 + u_bass * 0.05 + u_beat * 0.07);
+  float radiusZ = 0.32 * (1.0 + u_bass * 0.05 + u_beat * 0.06);
+  float tubeBase = (0.032 + u_bass * 0.02 + u_beat * 0.026);
 
-  float twist = u * 2.0 + t * 1.35;
-  float waveA = sin(u * 3.0 - t * 1.2) * (0.14 + u_mid * 0.2 + sv * 0.24);
-  float waveB = cos(u * 5.0 + t * 1.9) * (0.06 + u_high * 0.14 + u_beat * 0.1);
+  float twist = u * 2.0 + t * 1.25;
+  float waveA = sin(u * 3.0 - t * 1.1) * (0.09 + u_mid * 0.13 + sv * 0.14);
+  float waveB = cos(u * 5.0 + t * 1.7) * (0.035 + u_high * 0.08 + u_beat * 0.06);
   float rMult = 1.0 + waveA + waveB;
 
   float vAngle = v + twist;
   float disperse = layer > 0.5
-    ? tubeBase * (0.95 + spread * (0.55 + u_beat * 0.65 + u_energy * 0.42))
-    : tubeBase * (0.48 + sv * 0.84 + spread * 0.48);
+    ? tubeBase * (0.72 + spread * (0.42 + u_beat * 0.45 + u_energy * 0.3))
+    : tubeBase * (0.34 + sv * 0.52 + spread * 0.28);
 
   float x = (radiusX * rMult + cos(vAngle) * disperse) * cos(u);
   float z = (radiusZ * rMult + cos(vAngle) * disperse) * sin(u);
-  float y = sin(vAngle) * disperse * (0.95 + u_high * 0.42)
-          + sin(u * 2.0 + t * 1.15) * (0.14 + u_bass * 0.12 + u_beat * 0.08);
+  float y = sin(vAngle) * disperse * (0.9 + u_high * 0.35)
+          + sin(u * 2.0 + t * 1.05) * (0.11 + u_bass * 0.09 + u_beat * 0.06);
 
-  float rotX = 0.46 + sin(t * 0.48) * 0.18;
-  float rotY = t * 0.32 + cos(t * 0.3) * 0.14;
+  float rotX = 0.56 + sin(t * 0.48) * 0.12;
+  float rotY = t * 0.3 + cos(t * 0.3) * 0.1;
 
   float cosY = cos(rotY);
   float sinY = sin(rotY);
@@ -229,21 +229,23 @@ void main() {
   float y2 = y * cosX - z1 * sinX;
   float z2 = y * sinX + z1 * cosX;
 
-  float fov = max(1.6, radiusX * 2.4);
+  float fov = max(1.6, radiusX * 2.5);
   float depth = max(0.35, fov + z2);
   float scale = fov / depth;
 
-  float ndcX = (u_centerX * 2.0 - 1.0) + (x1 * scale) / aspect * 1.75;
-  float ndcY = (y2 * scale) * 1.75;
+  float ndcX = (u_centerX * 2.0 - 1.0) + (x1 * scale) / aspect * 1.48;
+  float ndcY = (y2 * scale) * 1.48;
   vec2 screenUv = vec2(ndcX * 0.5 + 0.5, ndcY * 0.5 + 0.5);
 
-  float depthAlpha = clamp(0.86 - z2 / max(0.6, radiusX * 2.0), 0.16, 1.0);
+  // Stronger front/back depth falloff so the 3D loop reads immediately on first glance
+  float depthNorm = clamp(0.5 - z2 / max(0.45, radiusX * 1.65), 0.0, 1.0);
+  float depthAlpha = 0.18 + depthNorm * 0.82;
   v_alpha = clamp(
     depthAlpha * (layer > 0.5
-      ? 0.28 + u_energy * 0.18 + u_beat * 0.16
-      : 0.52 + sv * 0.3 + u_beat * 0.22) * fullScale,
+      ? 0.24 + u_energy * 0.16 + u_beat * 0.14
+      : 0.58 + sv * 0.28 + u_beat * 0.22) * fullScale,
     0.0,
-    0.92
+    0.94
   );
   vec3 dotCol = sampleDotColor(screenUv);
   v_color = (layer < 0.5 && (sv > 0.45 || u_beat > 0.38))
@@ -251,8 +253,8 @@ void main() {
     : mix(dotCol, vec3(1.0), layer < 0.5 ? 0.12 : 0.04);
 
   gl_Position = vec4(ndcX, ndcY, 0.0, 1.0);
-  float sizeBoost = layer < 0.5 ? (1.0 + sv * 0.65 + u_beat * 0.55) : (0.9 + u_high * 0.35);
-  gl_PointSize = max(1.5, baseSize * scale * sizeBoost * 2.25 * u_dpr);
+  float sizeBoost = layer < 0.5 ? (1.0 + sv * 0.55 + u_beat * 0.45) : (0.85 + u_high * 0.3);
+  gl_PointSize = max(1.5, baseSize * scale * sizeBoost * 2.35 * u_dpr);
 }
 `;
 
@@ -336,9 +338,9 @@ const SWARM_COUNT = 3200;
 const INK_DOT_COUNT = 90;
 const AUDIO_TEX_WIDTH = 48;
 const MEDIA_TEX_SIZE = 32;
-const MEDIA_SAMPLE_INTERVAL_MS = 280;
+const MEDIA_SAMPLE_INTERVAL_MS = 450;
 const INK_RENDER_SCALE = 0.5;
-const SWARM_RENDER_SCALE = 0.85;
+const SWARM_RENDER_SCALE = 0.7;
 
 export default function ParallelVisualizer({
   variant,
@@ -467,7 +469,7 @@ export default function ParallelVisualizer({
       audioTexDataRef.current
     );
 
-    // Tiny 32x32 RGBA texture sampled at ~3.5 fps from Kawarp's live canvas (no mipmaps, zero stall)
+    // Tiny 32x32 RGBA texture sampled at ~2.2 fps from Kawarp's live canvas (pre-allocated once for texSubImage2D)
     const mediaTex = gl.createTexture();
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, mediaTex);
@@ -479,12 +481,12 @@ export default function ParallelVisualizer({
       gl.TEXTURE_2D,
       0,
       gl.RGBA,
-      1,
-      1,
+      MEDIA_TEX_SIZE,
+      MEDIA_TEX_SIZE,
       0,
       gl.RGBA,
       gl.UNSIGNED_BYTE,
-      new Uint8Array([220, 226, 240, 255])
+      new Uint8Array(MEDIA_TEX_SIZE * MEDIA_TEX_SIZE * 4).fill(228)
     );
 
     if (!mediaCanvasRef.current) {
@@ -493,16 +495,15 @@ export default function ParallelVisualizer({
       mc.height = MEDIA_TEX_SIZE;
       mediaCanvasRef.current = mc;
     }
-    const mediaCtx = mediaCanvasRef.current.getContext("2d");
+    const mediaCtx = mediaCanvasRef.current.getContext("2d", { alpha: false });
 
     const uploadMedia = (src: HTMLCanvasElement | HTMLImageElement): boolean => {
       if (!mediaCtx || !mediaCanvasRef.current) return false;
       try {
-        mediaCtx.clearRect(0, 0, MEDIA_TEX_SIZE, MEDIA_TEX_SIZE);
         mediaCtx.drawImage(src, 0, 0, MEDIA_TEX_SIZE, MEDIA_TEX_SIZE);
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, mediaTex);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, mediaCanvasRef.current);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, mediaCanvasRef.current);
         return true;
       } catch {
         return false;
