@@ -355,66 +355,6 @@ void main() {
 }
 `;
 
-// Dedicated edge-traced contour shader: renders Sobel-extracted lines from the active cover/Canvas/video
-// as a glowing particle sketch pulsing outward along edge normals on beats.
-const EDGE_VERT_SRC = `
-attribute vec4 a_edge; // x=localX (-1..1), y=localY (-1..1), z=nx, w=ny
-attribute vec4 a_edgeColor; // rgb=pixel color, a=edge strength (0..1)
-
-uniform vec2 u_res;
-uniform float u_dpr;
-uniform float u_time;
-uniform float u_bass;
-uniform float u_high;
-uniform float u_energy;
-uniform float u_beat;
-uniform float u_full;
-uniform float u_centerX;
-uniform float u_videoMode;
-
-varying vec3 v_color;
-varying float v_alpha;
-varying float v_depth;
-
-void main() {
-  float aspect = u_res.x / max(1.0, u_res.y);
-  float strength = a_edgeColor.a;
-  vec2 normal = a_edge.zw;
-
-  // Organic traveling wave + kick-driven outward burst along the traced edge normal
-  float wave = sin(u_time * 1.6 + a_edge.x * 5.2 - a_edge.y * 3.8) * (0.008 + u_energy * 0.008);
-  float burst = (u_beat * 0.075 + u_bass * 0.028) * (0.45 + strength * 0.9);
-  vec2 pos = a_edge.xy + normal * (burst + wave);
-
-  // Project the traced contour across the widescreen stage (larger than the centered card)
-  // so edges appear clearly in the open left and right wings instead of hiding behind the artwork.
-  float halfH = 1.12 * (1.0 + u_bass * 0.04 + u_beat * 0.05);
-  float ndcSpanX = mix(0.86, 0.92, u_videoMode) * (1.0 + u_bass * 0.04 + u_beat * 0.05);
-  float ndcX = (u_centerX * 2.0 - 1.0) + pos.x * ndcSpanX;
-  float ndcY = pos.y * halfH;
-
-  // Boost dark/muted edge colors so silhouettes read cleanly against deep backdrops
-  vec3 col = a_edgeColor.rgb;
-  float mx = max(col.r, max(col.g, col.b));
-  if (mx < 0.88 && mx > 0.02) {
-    col *= 0.88 / mx;
-  } else if (mx <= 0.02) {
-    col = vec3(0.86, 0.92, 1.0);
-  }
-  float avg = (col.r + col.g + col.b) / 3.0;
-  col = clamp(avg + (col - avg) * 1.4, 0.0, 1.0);
-  v_color = mix(col, vec3(1.0, 0.98, 0.95), 0.28 + min(0.45, u_beat * 0.4 + strength * 0.22));
-
-  float fullScale = 0.65 + 0.35 * u_full;
-  v_depth = clamp(0.48 + strength * 0.5, 0.0, 1.0);
-  v_alpha = clamp((0.36 + strength * 0.46 + u_beat * 0.2 + u_high * 0.1) * fullScale, 0.0, 0.9);
-
-  gl_Position = vec4(ndcX, ndcY, 0.0, 1.0);
-  float pt = (2.1 + strength * 2.8 + u_beat * 1.6 + u_energy * 0.6) * u_dpr;
-  gl_PointSize = clamp(pt, 1.8, 10.0 * u_dpr);
-}
-`;
-
 const PARTICLE_FRAG_SRC = `
 precision mediump float;
 varying vec3 v_color;
@@ -511,9 +451,6 @@ function buildParticleData(count: number): Float32Array {
 }
 
 const SWARM_COUNT = 5400;
-const EDGE_GRID = 96;
-const EDGE_MAX_POINTS = 4200;
-const EDGE_VIDEO_INTERVAL_MS = 125; // ~8 fps Sobel tracing for moving video/Canvas
 const INK_DOT_COUNT = 90;
 const AUDIO_TEX_WIDTH = 48;
 const MEDIA_TEX_SIZE = 32;
@@ -521,115 +458,6 @@ const MEDIA_SAMPLE_INTERVAL_MS = 450;
 const INK_MEDIA_SAMPLE_INTERVAL_MS = 950;
 const INK_RENDER_SCALE = 0.42;
 const SWARM_RENDER_SCALE = 0.7;
-
-function extractEdgePoints(
-  src: HTMLVideoElement | HTMLImageElement,
-  canvas: HTMLCanvasElement,
-  ctx: CanvasRenderingContext2D,
-  outPos: Float32Array,
-  outCol: Float32Array
-): number {
-  const srcW = src instanceof HTMLVideoElement ? src.videoWidth : src.naturalWidth;
-  const srcH = src instanceof HTMLVideoElement ? src.videoHeight : src.naturalHeight;
-  if (srcW <= 0 || srcH <= 0) return 0;
-
-  let pixels: Uint8ClampedArray;
-  try {
-    ctx.drawImage(src, 0, 0, EDGE_GRID, EDGE_GRID);
-    pixels = ctx.getImageData(0, 0, EDGE_GRID, EDGE_GRID).data;
-  } catch {
-    return -1; // CORS tainted
-  }
-  const luma = new Float32Array(EDGE_GRID * EDGE_GRID);
-  for (let i = 0; i < EDGE_GRID * EDGE_GRID; i++) {
-    const p = i * 4;
-    luma[i] = (0.299 * pixels[p] + 0.587 * pixels[p + 1] + 0.114 * pixels[p + 2]) / 255;
-  }
-
-  // Sobel edge magnitudes across interior pixels
-  const mags = new Float32Array(EDGE_GRID * EDGE_GRID);
-  let maxMag = 0;
-  let sumMag = 0;
-  let cnt = 0;
-  for (let y = 1; y < EDGE_GRID - 1; y++) {
-    const row = y * EDGE_GRID;
-    for (let x = 1; x < EDGE_GRID - 1; x++) {
-      const idx = row + x;
-      const tl = luma[idx - EDGE_GRID - 1];
-      const tc = luma[idx - EDGE_GRID];
-      const tr = luma[idx - EDGE_GRID + 1];
-      const ml = luma[idx - 1];
-      const mr = luma[idx + 1];
-      const bl = luma[idx + EDGE_GRID - 1];
-      const bc = luma[idx + EDGE_GRID];
-      const br = luma[idx + EDGE_GRID + 1];
-      const gx = -tl - 2 * ml - bl + tr + 2 * mr + br;
-      const gy = -tl - 2 * tc - tr + bl + 2 * bc + br;
-      const m = Math.hypot(gx, gy);
-      mags[idx] = m;
-      if (m > maxMag) maxMag = m;
-      sumMag += m;
-      cnt++;
-    }
-  }
-  if (maxMag < 0.06 || cnt === 0) return 0;
-
-  const meanMag = sumMag / cnt;
-  const threshold = Math.max(0.11, meanMag * 2.15);
-
-  // Normalize edge points across [-1, 1] so they span cleanly behind and past the artwork in both wings
-  const scaleX = 1;
-  const scaleY = 1;
-
-  // Deterministic stride selection so up to EDGE_MAX_POINTS evenly span the whole frame
-  const candidates: number[] = [];
-  for (let y = 1; y < EDGE_GRID - 1; y++) {
-    const row = y * EDGE_GRID;
-    for (let x = 1; x < EDGE_GRID - 1; x++) {
-      const idx = row + x;
-      if (mags[idx] >= threshold) {
-        candidates.push(idx);
-      }
-    }
-  }
-  if (candidates.length === 0) return 0;
-
-  const step = candidates.length > EDGE_MAX_POINTS ? candidates.length / EDGE_MAX_POINTS : 1;
-  let out = 0;
-  for (let ci = 0; ci < candidates.length && out < EDGE_MAX_POINTS; ci++) {
-    if (step > 1 && Math.floor(ci / step) === Math.floor((ci - 1) / step)) continue;
-    const idx = candidates[ci];
-    const x = idx % EDGE_GRID;
-    const y = (idx - x) / EDGE_GRID;
-    const tl = luma[idx - EDGE_GRID - 1];
-    const tc = luma[idx - EDGE_GRID];
-    const tr = luma[idx - EDGE_GRID + 1];
-    const ml = luma[idx - 1];
-    const mr = luma[idx + 1];
-    const bl = luma[idx + EDGE_GRID - 1];
-    const bc = luma[idx + EDGE_GRID];
-    const br = luma[idx + EDGE_GRID + 1];
-    const gx = -tl - 2 * ml - bl + tr + 2 * mr + br;
-    const gy = -tl - 2 * tc - tr + bl + 2 * bc + br;
-    const inv = 1 / Math.max(0.0001, mags[idx]);
-
-    const lx = ((x / (EDGE_GRID - 1)) * 2 - 1) * scaleX;
-    const ly = (1 - (y / (EDGE_GRID - 1)) * 2) * scaleY;
-    const p4 = out * 4;
-    outPos[p4] = lx;
-    outPos[p4 + 1] = ly;
-    outPos[p4 + 2] = gx * inv;
-    outPos[p4 + 3] = -gy * inv; // Flip Y into WebGL upward coords
-
-    const p = idx * 4;
-    outCol[p4] = pixels[p] / 255;
-    outCol[p4 + 1] = pixels[p + 1] / 255;
-    outCol[p4 + 2] = pixels[p + 2] / 255;
-    outCol[p4 + 3] = Math.min(1, mags[idx] / maxMag);
-    out++;
-  }
-  return out;
-}
 
 export default function ParallelVisualizer({
   variant,
@@ -644,16 +472,8 @@ export default function ParallelVisualizer({
 }: ParallelVisualizerProps) {
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const mediaCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const edgeCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const edgePosRef = useRef(new Float32Array(EDGE_MAX_POINTS * 4));
-  const edgeColRef = useRef(new Float32Array(EDGE_MAX_POINTS * 4));
-  const edgeCountRef = useRef(0);
-  const edgeSourceKeyRef = useRef<string>("");
-  const edgeTaintedRef = useRef(false);
   const artworkImgRef = useRef<HTMLImageElement | null>(null);
   const hasMediaRef = useRef(false);
-  const videoElRef = useRef<HTMLVideoElement | null>(videoElement ?? null);
-  videoElRef.current = videoElement ?? null;
   const bandsRef = useRef(createAudioBandsScratch());
   const spectrumRef = useRef(new Float32Array(AUDIO_TEX_WIDTH));
   const audioTexDataRef = useRef(new Uint8Array(AUDIO_TEX_WIDTH));
@@ -703,8 +523,6 @@ export default function ParallelVisualizer({
     img.onload = () => {
       if (!cancelled) {
         artworkImgRef.current = img;
-        edgeSourceKeyRef.current = "";
-        edgeTaintedRef.current = false;
       }
     };
     img.src = artworkUrl;
@@ -752,25 +570,6 @@ export default function ParallelVisualizer({
       gl.bindBuffer(gl.ARRAY_BUFFER, particleBuf);
       gl.bufferData(gl.ARRAY_BUFFER, particleDataRef.current, gl.STATIC_DRAW);
     }
-
-    const edgePosBuf = gl.createBuffer();
-    if (edgePosBuf) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, edgePosBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, edgePosRef.current, gl.DYNAMIC_DRAW);
-    }
-    const edgeColBuf = gl.createBuffer();
-    if (edgeColBuf) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, edgeColBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, edgeColRef.current, gl.DYNAMIC_DRAW);
-    }
-
-    if (!edgeCanvasRef.current) {
-      const ec = document.createElement("canvas");
-      ec.width = EDGE_GRID;
-      ec.height = EDGE_GRID;
-      edgeCanvasRef.current = ec;
-    }
-    const edgeCtx = edgeCanvasRef.current.getContext("2d", { willReadFrequently: true });
 
     // Tiny 48x1 LUMINANCE FFT spectrum texture (48 bytes per frame)
     const audioTex = gl.createTexture();
@@ -857,23 +656,6 @@ export default function ParallelVisualizer({
       : null;
 
     const pProgram = hasVertexTex ? linkProgram(gl, PARTICLE_VERT_SRC, PARTICLE_FRAG_SRC) : null;
-    const eProgram = linkProgram(gl, EDGE_VERT_SRC, PARTICLE_FRAG_SRC);
-    const eLocs = eProgram
-      ? {
-          aEdge: gl.getAttribLocation(eProgram, "a_edge"),
-          aEdgeColor: gl.getAttribLocation(eProgram, "a_edgeColor"),
-          uRes: gl.getUniformLocation(eProgram, "u_res"),
-          uDpr: gl.getUniformLocation(eProgram, "u_dpr"),
-          uTime: gl.getUniformLocation(eProgram, "u_time"),
-          uBass: gl.getUniformLocation(eProgram, "u_bass"),
-          uHigh: gl.getUniformLocation(eProgram, "u_high"),
-          uEnergy: gl.getUniformLocation(eProgram, "u_energy"),
-          uBeat: gl.getUniformLocation(eProgram, "u_beat"),
-          uFull: gl.getUniformLocation(eProgram, "u_full"),
-          uCenterX: gl.getUniformLocation(eProgram, "u_centerX"),
-          uVideoMode: gl.getUniformLocation(eProgram, "u_videoMode"),
-        }
-      : null;
     const pLocs = pProgram
       ? {
           aSeed: gl.getAttribLocation(pProgram, "a_seed"),
@@ -926,7 +708,6 @@ export default function ParallelVisualizer({
     let simTime = 0;
     let lastNow = performance.now();
     let lastMediaSampleMs = 0;
-    let lastEdgeSampleMs = 0;
     let smoothBass = 0;
     let smoothMid = 0;
     let smoothHigh = 0;
@@ -962,46 +743,6 @@ export default function ParallelVisualizer({
       }
 
       if (activeKey === "swarm") {
-        // Trace active frame edges (cover once; Canvas/video at ~8 fps) for the particle sketch overlay
-        if (edgeCtx && edgeCanvasRef.current && edgePosBuf && edgeColBuf && !edgeTaintedRef.current) {
-          const liveVideo = videoElRef.current;
-          const hasLiveVideo = Boolean(liveVideo && liveVideo.readyState >= 2 && liveVideo.videoWidth > 0);
-          if (hasLiveVideo && now - lastEdgeSampleMs >= EDGE_VIDEO_INTERVAL_MS) {
-            lastEdgeSampleMs = now;
-            const n = extractEdgePoints(liveVideo!, edgeCanvasRef.current, edgeCtx, edgePosRef.current, edgeColRef.current);
-            if (n < 0) {
-              edgeTaintedRef.current = true;
-              edgeCountRef.current = 0;
-            } else {
-              edgeCountRef.current = n;
-              if (n > 0) {
-                gl.bindBuffer(gl.ARRAY_BUFFER, edgePosBuf);
-                gl.bufferSubData(gl.ARRAY_BUFFER, 0, edgePosRef.current.subarray(0, n * 4));
-                gl.bindBuffer(gl.ARRAY_BUFFER, edgeColBuf);
-                gl.bufferSubData(gl.ARRAY_BUFFER, 0, edgeColRef.current.subarray(0, n * 4));
-              }
-            }
-          } else if (!hasLiveVideo && artworkImgRef.current) {
-            const artKey = artworkImgRef.current.src || "art";
-            if (edgeSourceKeyRef.current !== artKey) {
-              edgeSourceKeyRef.current = artKey;
-              const n = extractEdgePoints(artworkImgRef.current, edgeCanvasRef.current, edgeCtx, edgePosRef.current, edgeColRef.current);
-              if (n < 0) {
-                edgeTaintedRef.current = true;
-                edgeCountRef.current = 0;
-              } else {
-                edgeCountRef.current = n;
-                if (n > 0) {
-                  gl.bindBuffer(gl.ARRAY_BUFFER, edgePosBuf);
-                  gl.bufferSubData(gl.ARRAY_BUFFER, 0, edgePosRef.current.subarray(0, n * 4));
-                  gl.bindBuffer(gl.ARRAY_BUFFER, edgeColBuf);
-                  gl.bufferSubData(gl.ARRAY_BUFFER, 0, edgeColRef.current.subarray(0, n * 4));
-                }
-              }
-            }
-          }
-        }
-
         const spec = spectrumRef.current;
         sampleSpectrumBars(audioElement, playingNow, now, spec);
         const texBytes = audioTexDataRef.current;
@@ -1130,11 +871,8 @@ export default function ParallelVisualizer({
       window.removeEventListener("resize", onWindowResize);
       if (inkProgram) gl.deleteProgram(inkProgram);
       if (pProgram) gl.deleteProgram(pProgram);
-      if (eProgram) gl.deleteProgram(eProgram);
       if (quadBuf) gl.deleteBuffer(quadBuf);
       if (particleBuf) gl.deleteBuffer(particleBuf);
-      if (edgePosBuf) gl.deleteBuffer(edgePosBuf);
-      if (edgeColBuf) gl.deleteBuffer(edgeColBuf);
       if (audioTex) gl.deleteTexture(audioTex);
       if (mediaTex) gl.deleteTexture(mediaTex);
     };
