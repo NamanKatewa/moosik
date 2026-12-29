@@ -90,13 +90,13 @@ void main() {
   vec2 p = vec2((uv.x - u_centerX) * aspect, uv.y - 0.5);
 
   if (u_isSwarm > 0.5) {
-    // Deep stage spotlight behind Swarm: dark obsidian edges, breathing center behind the ribbon
+    // Open stage spotlight behind Swarm: lets live Kawarp colors shine like Room mode while keeping subtle edge depth
     float dist = length(p * vec2(0.92, 1.15));
-    float openRadius = 0.42 + u_bass * 0.08 + u_beat * 0.1;
-    float darkEdge = smoothstep(openRadius * 0.45, openRadius + 0.58, dist);
-    float ringDist = abs(dist - (0.48 + u_bass * 0.05 + u_beat * 0.06));
+    float openRadius = 0.52 + u_bass * 0.08 + u_beat * 0.1;
+    float darkEdge = smoothstep(openRadius * 0.55, openRadius + 0.65, dist);
+    float ringDist = abs(dist - (0.52 + u_bass * 0.05 + u_beat * 0.06));
     float sheen = exp(-(ringDist * ringDist) * 28.0) * (0.06 + u_beat * 0.14 + u_energy * 0.06);
-    float outAlpha = clamp(darkEdge * 0.86 + 0.18, 0.0, 0.92) * mix(0.72, 1.0, u_full);
+    float outAlpha = clamp(darkEdge * 0.46, 0.0, 0.48) * mix(0.75, 1.0, u_full);
     vec3 col = mix(vec3(0.01, 0.01, 0.015), vec3(0.92, 0.94, 1.0), sheen);
     gl_FragColor = vec4(col, outAlpha);
     return;

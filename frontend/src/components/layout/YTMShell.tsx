@@ -257,14 +257,14 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
                 ? roomMood === "dim"
                   ? 0.26
                   : roomMood === "swarm"
-                  ? 0.44
+                  ? 0.86
                   : roomMood === "ink"
                   ? 0.92
                   : 0.95
                 : roomMood === "dim"
                 ? 0.22
                 : roomMood === "swarm"
-                ? 0.3
+                ? 0.55
                 : roomMood === "ink"
                 ? 0.62
                 : 0.5
