@@ -271,22 +271,22 @@ void main() {
 
   // Stronger front/back depth falloff so the 3D loop reads immediately on first glance
   float depthNorm = clamp(0.5 - z2 / max(0.45, radiusX * 1.65), 0.0, 1.0);
-  float depthAlpha = 0.18 + depthNorm * 0.82;
+  float depthAlpha = 0.34 + depthNorm * 0.66;
   v_alpha = clamp(
     depthAlpha * (layer > 0.5
-      ? 0.24 + u_energy * 0.16 + u_beat * 0.14
-      : 0.58 + sv * 0.28 + u_beat * 0.22) * fullScale,
+      ? 0.4 + u_energy * 0.22 + u_beat * 0.2
+      : 0.8 + sv * 0.28 + u_beat * 0.24) * fullScale,
     0.0,
-    0.94
+    1.0
   );
   vec3 dotCol = sampleDotColor(screenUv);
-  v_color = (layer < 0.5 && (sv > 0.45 || u_beat > 0.38))
-    ? mix(dotCol, vec3(1.0), 0.32)
-    : mix(dotCol, vec3(1.0), layer < 0.5 ? 0.12 : 0.04);
+  v_color = (layer < 0.5 && (sv > 0.4 || u_beat > 0.32))
+    ? mix(dotCol, vec3(1.0), 0.46)
+    : mix(dotCol, vec3(1.0), layer < 0.5 ? 0.24 : 0.12);
 
   gl_Position = vec4(ndcX, ndcY, 0.0, 1.0);
-  float sizeBoost = layer < 0.5 ? (1.0 + sv * 0.55 + u_beat * 0.45) : (0.85 + u_high * 0.3);
-  gl_PointSize = max(1.5, baseSize * scale * sizeBoost * 2.35 * u_dpr);
+  float sizeBoost = layer < 0.5 ? (1.08 + sv * 0.6 + u_beat * 0.48) : (0.95 + u_high * 0.32);
+  gl_PointSize = max(1.8, baseSize * scale * sizeBoost * 2.9 * u_dpr);
 }
 `;
 
