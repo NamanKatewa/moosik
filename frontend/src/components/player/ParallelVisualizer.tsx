@@ -131,6 +131,7 @@ uniform float u_high;
 uniform float u_energy;
 uniform float u_beat;
 uniform float u_full;
+uniform float u_videoMode;
 uniform float u_centerX;
 uniform float u_leftFrac;
 uniform float u_isSwarm;
@@ -197,9 +198,10 @@ void main() {
   float sv = texture2D(u_audioTex, vec2(binNorm, 0.5)).r;
 
   float availFrac = max(0.2, 1.0 - u_leftFrac);
-  float radiusX = min(0.56, max(0.32 * availFrac * aspect, 0.38)) * (1.0 + u_bass * 0.05 + u_beat * 0.07);
-  float radiusZ = 0.32 * (1.0 + u_bass * 0.05 + u_beat * 0.06);
-  float tubeBase = (0.032 + u_bass * 0.02 + u_beat * 0.026);
+  float baseRadX = mix(max(0.46 * availFrac * aspect, 0.58), max(0.62 * availFrac * aspect, 0.78), u_videoMode);
+  float radiusX = min(mix(0.76, 0.96, u_videoMode), baseRadX) * (1.0 + u_bass * 0.05 + u_beat * 0.07);
+  float radiusZ = mix(0.44, 0.52, u_videoMode) * (1.0 + u_bass * 0.05 + u_beat * 0.06);
+  float tubeBase = mix(0.032, 0.036, u_videoMode) + u_bass * 0.02 + u_beat * 0.026;
 
   float twist = u * 2.0 + t * 1.25;
   float waveA = sin(u * 3.0 - t * 1.1) * (0.09 + u_mid * 0.13 + sv * 0.14);
@@ -211,12 +213,13 @@ void main() {
     ? tubeBase * (0.72 + spread * (0.42 + u_beat * 0.45 + u_energy * 0.3))
     : tubeBase * (0.34 + sv * 0.52 + spread * 0.28);
 
+  float vertSweep = mix(0.16, 0.24, u_videoMode);
   float x = (radiusX * rMult + cos(vAngle) * disperse) * cos(u);
   float z = (radiusZ * rMult + cos(vAngle) * disperse) * sin(u);
   float y = sin(vAngle) * disperse * (0.9 + u_high * 0.35)
-          + sin(u * 2.0 + t * 1.05) * (0.11 + u_bass * 0.09 + u_beat * 0.06);
+          + sin(u * 2.0 + t * 1.05) * (vertSweep + u_bass * 0.09 + u_beat * 0.06);
 
-  float rotX = 0.56 + sin(t * 0.48) * 0.12;
+  float rotX = mix(0.58, 0.68, u_videoMode) + sin(t * 0.48) * 0.11;
   float rotY = t * 0.3 + cos(t * 0.3) * 0.1;
 
   float cosY = cos(rotY);
@@ -233,8 +236,9 @@ void main() {
   float depth = max(0.35, fov + z2);
   float scale = fov / depth;
 
-  float ndcX = (u_centerX * 2.0 - 1.0) + (x1 * scale) / aspect * 1.48;
-  float ndcY = (y2 * scale) * 1.48;
+  float projScale = mix(1.66, 1.72, u_videoMode);
+  float ndcX = (u_centerX * 2.0 - 1.0) + (x1 * scale) / aspect * projScale;
+  float ndcY = (y2 * scale) * projScale;
   vec2 screenUv = vec2(ndcX * 0.5 + 0.5, ndcY * 0.5 + 0.5);
 
   // Stronger front/back depth falloff so the 3D loop reads immediately on first glance
@@ -345,6 +349,7 @@ const SWARM_RENDER_SCALE = 0.7;
 export default function ParallelVisualizer({
   variant,
   artworkUrl,
+  videoElement,
   getRoomCanvas,
   audioElement,
   isPlaying,
@@ -367,6 +372,8 @@ export default function ParallelVisualizer({
   isPlayingRef.current = isPlaying;
   const fullRef = useRef(fullVisualizer);
   fullRef.current = fullVisualizer;
+  const videoModeRef = useRef(Boolean(videoElement));
+  videoModeRef.current = Boolean(videoElement);
   const leftOffsetRef = useRef(leftOffsetPx);
   leftOffsetRef.current = leftOffsetPx;
 
@@ -545,6 +552,7 @@ export default function ParallelVisualizer({
           uEnergy: gl.getUniformLocation(pProgram, "u_energy"),
           uBeat: gl.getUniformLocation(pProgram, "u_beat"),
           uFull: gl.getUniformLocation(pProgram, "u_full"),
+          uVideoMode: gl.getUniformLocation(pProgram, "u_videoMode"),
           uCenterX: gl.getUniformLocation(pProgram, "u_centerX"),
           uLeftFrac: gl.getUniformLocation(pProgram, "u_leftFrac"),
           uIsSwarm: gl.getUniformLocation(pProgram, "u_isSwarm"),
@@ -588,6 +596,7 @@ export default function ParallelVisualizer({
     let smoothEnergy = 0;
     let smoothBeat = 0;
     let smoothFull = fullRef.current ? 1 : 0;
+    let smoothVideoMode = videoModeRef.current ? 1 : 0;
     let smoothLeftPx = leftOffsetRef.current;
     let rafId = 0;
 
@@ -648,6 +657,7 @@ export default function ParallelVisualizer({
       smoothEnergy += (tEnergy - smoothEnergy) * 0.18;
       smoothBeat = tBeat > smoothBeat ? tBeat : smoothBeat * 0.82;
       smoothFull += ((fullRef.current ? 1 : 0) - smoothFull) * 0.14;
+      smoothVideoMode += ((videoModeRef.current ? 1 : 0) - smoothVideoMode) * 0.08;
       smoothLeftPx += (leftOffsetRef.current - smoothLeftPx) * 0.16;
 
       const speedMult = playingNow
@@ -720,6 +730,7 @@ export default function ParallelVisualizer({
         gl.uniform1f(pLocs.uEnergy, smoothEnergy);
         gl.uniform1f(pLocs.uBeat, smoothBeat);
         gl.uniform1f(pLocs.uFull, smoothFull);
+        gl.uniform1f(pLocs.uVideoMode, smoothVideoMode);
         gl.uniform1f(pLocs.uCenterX, centerX);
         gl.uniform1f(pLocs.uLeftFrac, leftFrac);
         gl.uniform1f(pLocs.uIsSwarm, isSwarm ? 1.0 : 0.0);
