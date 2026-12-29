@@ -1217,8 +1217,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     if (!currentTrackReady) return;
 
-    const nextTrack = queue[currentIndex + 1] ?? null;
-    const nextTwoIds = queue.slice(currentIndex + 1, currentIndex + 3).map((t) => t.video_id);
+    const pickedShuffleIdx =
+      shuffle && prePickedShuffleIdxRef.current?.forIndex === currentIndex
+        ? prePickedShuffleIdxRef.current.nextIndex
+        : null;
+    const nextTrack =
+      (pickedShuffleIdx !== null ? queue[pickedShuffleIdx] : queue[currentIndex + 1]) ?? null;
+    const nextTwoIds = Array.from(
+      new Set(
+        [
+          ...(nextTrack ? [nextTrack.video_id] : []),
+          ...queue.slice(currentIndex + 1, currentIndex + 3).map((t) => t.video_id),
+        ].filter(Boolean)
+      )
+    );
     let cancelled = false;
     let phase3Timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -1270,7 +1282,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       // Wait briefly for next song's cover art before kicking off heavy video frame buffering.
       await Promise.race([
         Promise.all(artPromises),
-        new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+        new Promise<void>((resolve) => setTimeout(resolve, 500)),
       ]);
       if (cancelled) return;
 
@@ -1284,7 +1296,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     const startTimer = setTimeout(() => {
       void runPhase2And3();
-    }, 350);
+    }, 120);
 
     return () => {
       cancelled = true;

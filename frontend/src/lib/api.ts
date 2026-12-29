@@ -112,19 +112,43 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
 // --- Analytics Endpoints ---
 
 export async function getSummaryStats(timeframe: string = "all"): Promise<SummaryStats> {
-  return fetchJson<SummaryStats>(`/api/stats/summary?timeframe=${encodeURIComponent(timeframe)}`);
+  return cachedGet(
+    _statsCache,
+    `summary:${timeframe}`,
+    60_000,
+    64,
+    () => fetchJson<SummaryStats>(`/api/stats/summary?timeframe=${encodeURIComponent(timeframe)}`)
+  );
 }
 
 export async function getTopArtists(timeframe: string = "all", limit: number = 50): Promise<TopArtistItem[]> {
-  return fetchJson<TopArtistItem[]>(`/api/stats/top-artists?timeframe=${encodeURIComponent(timeframe)}&limit=${limit}`);
+  return cachedGet(
+    _statsCache,
+    `top-artists:${timeframe}:${limit}`,
+    60_000,
+    64,
+    () => fetchJson<TopArtistItem[]>(`/api/stats/top-artists?timeframe=${encodeURIComponent(timeframe)}&limit=${limit}`)
+  );
 }
 
 export async function getTopTracks(timeframe: string = "all", limit: number = 50): Promise<TopTrackItem[]> {
-  return fetchJson<TopTrackItem[]>(`/api/stats/top-tracks?timeframe=${encodeURIComponent(timeframe)}&limit=${limit}`);
+  return cachedGet(
+    _statsCache,
+    `top-tracks:${timeframe}:${limit}`,
+    60_000,
+    64,
+    () => fetchJson<TopTrackItem[]>(`/api/stats/top-tracks?timeframe=${encodeURIComponent(timeframe)}&limit=${limit}`)
+  );
 }
 
 export async function getTopGenres(timeframe: string = "all", limit: number = 20): Promise<TopGenreItem[]> {
-  return fetchJson<TopGenreItem[]>(`/api/stats/top-genres?timeframe=${encodeURIComponent(timeframe)}&limit=${limit}`);
+  return cachedGet(
+    _statsCache,
+    `top-genres:${timeframe}:${limit}`,
+    60_000,
+    64,
+    () => fetchJson<TopGenreItem[]>(`/api/stats/top-genres?timeframe=${encodeURIComponent(timeframe)}&limit=${limit}`)
+  );
 }
 
 export function getLocalTimezone(): string {
@@ -133,13 +157,26 @@ export function getLocalTimezone(): string {
 }
 
 export async function getBehaviorStats(timeframe: string = "all", tz: string = getLocalTimezone()): Promise<BehaviorResponse> {
-  return fetchJson<BehaviorResponse>(
-    `/api/stats/behavior?timeframe=${encodeURIComponent(timeframe)}&tz=${encodeURIComponent(tz)}`
+  return cachedGet(
+    _statsCache,
+    `behavior:${timeframe}:${tz}`,
+    60_000,
+    64,
+    () =>
+      fetchJson<BehaviorResponse>(
+        `/api/stats/behavior?timeframe=${encodeURIComponent(timeframe)}&tz=${encodeURIComponent(tz)}`
+      )
   );
 }
 
 export async function getTrends(timeframe: string = "all"): Promise<TrendItem[]> {
-  return fetchJson<TrendItem[]>(`/api/stats/trends?timeframe=${encodeURIComponent(timeframe)}`);
+  return cachedGet(
+    _statsCache,
+    `trends:${timeframe}`,
+    60_000,
+    64,
+    () => fetchJson<TrendItem[]>(`/api/stats/trends?timeframe=${encodeURIComponent(timeframe)}`)
+  );
 }
 
 export async function uploadExports(files: File[]): Promise<IngestResponse> {
@@ -963,6 +1000,16 @@ const _animatedArtworkCache = new Map<string, TimedEntry<PlayerAnimatedArtworkRe
 const _musicVideoCache = new Map<string, TimedEntry<PlayerMusicVideoResponse>>();
 const _rabbitHoleCache = new Map<string, TimedEntry<RabbitHoleResponse>>();
 const _momentMixtapeCache = new Map<string, TimedEntry<MomentMixtapeResponse>>();
+const _searchCache = new Map<string, TimedEntry<PlayerSearchResponse>>();
+const _historyCache = new Map<string, TimedEntry<PlayerTrackItem[]>>();
+const _statsCache = new Map<string, TimedEntry<any>>();
+
+export function peekPlayerHome(): PlayerHomeResponse | null {
+  if (_homeCache && Date.now() - _homeCache.ts < HOME_CLIENT_CACHE_MS) {
+    return _homeCache.data;
+  }
+  return null;
+}
 
 export function invalidatePlayerHomeCache(): void {
   _homeCache = null;
@@ -1013,7 +1060,13 @@ export async function getPlayerHome(
 }
 
 export async function getPlayerHistory(limit: number = 50, offset: number = 0): Promise<PlayerTrackItem[]> {
-  return fetchJson<PlayerTrackItem[]>(`/api/player/history?limit=${limit}&offset=${offset}`);
+  return cachedGet(
+    _historyCache,
+    `history:${limit}:${offset}`,
+    45_000,
+    12,
+    () => fetchJson<PlayerTrackItem[]>(`/api/player/history?limit=${limit}&offset=${offset}`)
+  );
 }
 
 export async function getPlayerExplore(country: string = "IN"): Promise<PlayerExploreResponse> {
@@ -1037,8 +1090,16 @@ export async function getMoodPlaylists(params: string): Promise<PlayerShelfItem[
 }
 
 export async function searchPlayer(q: string, filter: string = "all", limit: number = 20): Promise<PlayerSearchResponse> {
-  return fetchJson<PlayerSearchResponse>(
-    `/api/player/search?q=${encodeURIComponent(q)}&filter=${encodeURIComponent(filter)}&limit=${limit}`
+  const key = `search:${q.trim().toLowerCase()}:${filter}:${limit}`;
+  return cachedGet(
+    _searchCache,
+    key,
+    60_000,
+    48,
+    () =>
+      fetchJson<PlayerSearchResponse>(
+        `/api/player/search?q=${encodeURIComponent(q)}&filter=${encodeURIComponent(filter)}&limit=${limit}`
+      )
   );
 }
 

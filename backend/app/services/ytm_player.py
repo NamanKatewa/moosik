@@ -52,7 +52,7 @@ from .ytm_client import YTMService, optimize_thumb_url
 logger = logging.getLogger("moosik.ytm_player")
 
 _PUBLIC_YTM_CLIENT: Optional[YTMusic] = None
-_YTM_EXECUTOR = ThreadPoolExecutor(max_workers=6, thread_name_prefix="moosik-ytm")
+_YTM_EXECUTOR = ThreadPoolExecutor(max_workers=10, thread_name_prefix="moosik-ytm")
 
 # Stream cache: video_id -> dict(url, headers, content_type, content_length, ext, expires_at)
 _STREAM_CACHE: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()

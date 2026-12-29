@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Music2, Play, RotateCw } from "lucide-react";
-import { getArtworkSrc, getPlayerHome, PlayerHomeResponse } from "@/lib/api";
+import { getArtworkSrc, getPlayerHome, peekPlayerHome, PlayerHomeResponse } from "@/lib/api";
 import { usePlayer } from "@/components/player/PlayerContext";
 import { YTMShelfCard } from "@/components/ytm/YTMItems";
 import { useHomeSectionPaging } from "@/components/home/useHomeSectionPaging";
@@ -19,8 +19,8 @@ function hasHomeContent(res: PlayerHomeResponse | null | undefined): boolean {
 
 export default function HomePage() {
   const { playTrack, playList, currentTrack, isPlaying } = usePlayer();
-  const [data, setData] = useState<PlayerHomeResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<PlayerHomeResponse | null>(() => peekPlayerHome());
+  const [loading, setLoading] = useState(() => !peekPlayerHome());
   const [loadError, setLoadError] = useState(false);
   const [refreshingPicks, setRefreshingPicks] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
@@ -89,20 +89,23 @@ export default function HomePage() {
       });
 
     let warmupPoll: ReturnType<typeof setInterval> | null = null;
-    warmupPoll = setInterval(() => {
-      getPlayerHome({ fast: true, forceRefresh: true })
-        .then((res) => {
-          if (cancelled) return;
-          setData((current) => ({
-            ...res,
-            quick_picks: current?.quick_picks?.length ? current.quick_picks : res.quick_picks,
-          }));
-          if (res.ytm_shelves_ready) {
-            if (warmupPoll) clearInterval(warmupPoll);
-          }
-        })
-        .catch(() => {});
-    }, 2000);
+    const cachedHome = peekPlayerHome();
+    if (!cachedHome || !cachedHome.ytm_shelves_ready) {
+      warmupPoll = setInterval(() => {
+        getPlayerHome({ fast: true, forceRefresh: true })
+          .then((res) => {
+            if (cancelled) return;
+            setData((current) => ({
+              ...res,
+              quick_picks: current?.quick_picks?.length ? current.quick_picks : res.quick_picks,
+            }));
+            if (res.ytm_shelves_ready) {
+              if (warmupPoll) clearInterval(warmupPoll);
+            }
+          })
+          .catch(() => {});
+      }, 2000);
+    }
 
     return () => {
       cancelled = true;
