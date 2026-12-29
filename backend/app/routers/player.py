@@ -642,6 +642,8 @@ async def _proxy_range_stream(
     async def stream_body():
         nonlocal client, should_close, upstream_resp
         pos = req_start
+        retries = 0
+        max_retries = 2
         try:
             while True:
                 got_from_window = 0
@@ -659,13 +661,25 @@ async def _proxy_range_stream(
                         got_from_window += len(chunk)
                         pos += len(chunk)
                         yield chunk
+                except Exception as e:
+                    if client_end is None or pos > client_end or retries >= max_retries:
+                        logger.debug(f"{kind_label} stream ended early for {video_id} at byte {pos}: {e}")
+                        raise
+                    retries += 1
+                    logger.debug(f"{kind_label} stream retry {retries}/{max_retries} for {video_id} at byte {pos}: {e}")
                 finally:
                     await upstream_resp.aclose()
                     if should_close:
                         await client.aclose()
 
-                if not use_chunked_upstream or client_end is None or pos > client_end or got_from_window == 0:
+                if not use_chunked_upstream or client_end is None or pos > client_end:
                     return
+                if got_from_window == 0:
+                    if retries >= max_retries:
+                        raise RuntimeError(
+                            f"{kind_label} stream ended early for {video_id} at byte {pos}/{client_end}"
+                        )
+                    retries += 1
 
                 next_end = min(pos + _UPSTREAM_RANGE_CHUNK_BYTES - 1, client_end)
                 next_range = f"bytes={pos}-{next_end}"
@@ -688,12 +702,16 @@ async def _proxy_range_stream(
                         next_range, force_refresh=True, minimal_headers=True, exclude_fast=True
                     )
                 if upstream_resp.status_code >= 400:
+                    status = upstream_resp.status_code
                     await upstream_resp.aclose()
                     if should_close:
                         await client.aclose()
-                    return
+                    raise RuntimeError(
+                        f"Upstream {kind_label.lower()} error ({status}) for {video_id} at byte {pos}"
+                    )
         except Exception as e:
             logger.debug(f"{kind_label} stream ended early for {video_id} at byte {pos}: {e}")
+            raise
 
     return StreamingResponse(
         stream_body(),

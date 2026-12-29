@@ -755,12 +755,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const isSameRecordingVideo = useMemo(() => {
     if (!currentTrack || !activeMusicVideoId) return false;
-    if (studioAudioVideoId && studioAudioVideoId === activeMusicVideoId) return true;
-    const songDur = studioAudioDurationSec;
-    const mvDur = musicVideo?.duration_seconds || 0;
-    // Only treat as identical timing when durations match within 1s; even a 2-4s intro shifts lyrics noticeably.
-    return songDur > 0 && mvDur > 0 && Math.abs(songDur - mvDur) <= 1;
-  }, [currentTrack, activeMusicVideoId, studioAudioVideoId, studioAudioDurationSec, musicVideo?.duration_seconds]);
+    return Boolean(studioAudioVideoId && studioAudioVideoId === activeMusicVideoId);
+  }, [currentTrack, activeMusicVideoId, studioAudioVideoId]);
 
   const effectiveAudioVideoId = currentTrack
     ? playMode === "video" && activeMusicVideoId && !isSameRecordingVideo
@@ -1929,31 +1925,34 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const video = videoRef.current;
       if (!audio || !video || videoError || video.readyState < 2 || video.seeking) return;
 
+      const baseRate = audio.playbackRate || 1;
+
       if (!audio.paused && !pausedForVideoRef.current) {
         const rawDrift = audio.currentTime - video.currentTime;
         const absDrift = Math.abs(rawDrift);
         const nowMs = Date.now();
-        if (absDrift > 1.5 && video.readyState >= 3 && nowMs - lastVideoResyncAtRef.current > 2500) {
+        if (absDrift > 0.5 && video.readyState >= 3 && nowMs - lastVideoResyncAtRef.current > 1000) {
           lastVideoResyncAtRef.current = nowMs;
-          if (video.playbackRate !== 1) video.playbackRate = 1;
+          if (Math.abs(video.playbackRate - baseRate) > 0.005) video.playbackRate = baseRate;
           video.currentTime = audio.currentTime;
-        } else if (absDrift > 0.15 && video.readyState >= 3) {
-          // Gently slew playbackRate instead of hard-seeking so Chromium keeps its buffered frames.
-          const targetRate = rawDrift > 0 ? (absDrift > 0.6 ? 1.06 : 1.03) : (absDrift > 0.6 ? 0.94 : 0.97);
+        } else if (absDrift > 0.06 && video.readyState >= 3) {
+          // Gently slew playbackRate relative to audio.playbackRate so Chromium keeps its buffered frames.
+          const factor = absDrift > 0.25 ? 0.1 : absDrift > 0.12 ? 0.05 : 0.025;
+          const targetRate = rawDrift > 0 ? baseRate * (1 + factor) : baseRate * (1 - factor);
           if (Math.abs(video.playbackRate - targetRate) > 0.005) {
             video.playbackRate = targetRate;
           }
-        } else if (video.playbackRate !== 1) {
-          video.playbackRate = 1;
+        } else if (Math.abs(video.playbackRate - baseRate) > 0.005) {
+          video.playbackRate = baseRate;
         }
         if (video.paused && !videoBuffering) {
           video.play().catch(() => {});
         }
       } else if (audio.paused && !video.paused) {
-        if (video.playbackRate !== 1) video.playbackRate = 1;
+        if (Math.abs(video.playbackRate - baseRate) > 0.005) video.playbackRate = baseRate;
         video.pause();
       }
-    }, 350);
+    }, 150);
 
     return () => {
       clearInterval(syncInterval);
@@ -2016,13 +2015,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setVideoBuffering(false);
     setVideoError(null);
 
-    if (Math.abs(video.currentTime - audio.currentTime) > 1.5) {
-      const nowMs = Date.now();
-      if (nowMs - lastVideoResyncAtRef.current > 2500) {
-        lastVideoResyncAtRef.current = nowMs;
-        if (video.playbackRate !== 1) video.playbackRate = 1;
-        video.currentTime = audio.currentTime;
+    const baseRate = audio.playbackRate || 1;
+    const absDrift = Math.abs(video.currentTime - audio.currentTime);
+    const nowMs = Date.now();
+    const shouldSnap = pausedForVideoRef.current
+      ? absDrift > 0.08
+      : absDrift > 0.5 && nowMs - lastVideoResyncAtRef.current > 1000;
+    if (shouldSnap) {
+      lastVideoResyncAtRef.current = nowMs;
+      if (Math.abs(video.playbackRate - baseRate) > 0.005) {
+        video.playbackRate = baseRate;
       }
+      video.currentTime = audio.currentTime;
     }
 
     if (pausedForVideoRef.current) {
@@ -2210,7 +2214,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           .then(() => {
             setIsPlaying(true);
             if (playMode === "video" && video && video.readyState >= 1) {
-              if (Math.abs(video.currentTime - audio.currentTime) > 0.3) {
+              const baseRate = audio.playbackRate || 1;
+              if (Math.abs(video.playbackRate - baseRate) > 0.005) {
+                video.playbackRate = baseRate;
+              }
+              if (Math.abs(video.currentTime - audio.currentTime) > 0.15) {
                 video.currentTime = audio.currentTime;
               }
               video.play().catch(() => {});
@@ -3471,7 +3479,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 setIsBuffering(false);
                 setIsPlaying(true);
                 if (playMode === "video" && videoRef.current && videoRef.current.readyState >= 3) {
-                  if (Math.abs(videoRef.current.currentTime - e.currentTarget.currentTime) > 0.3) {
+                  const baseRate = e.currentTarget.playbackRate || 1;
+                  if (Math.abs(videoRef.current.playbackRate - baseRate) > 0.005) {
+                    videoRef.current.playbackRate = baseRate;
+                  }
+                  if (Math.abs(videoRef.current.currentTime - e.currentTarget.currentTime) > 0.15) {
                     videoRef.current.currentTime = e.currentTarget.currentTime;
                   }
                   videoRef.current.play().catch(() => {});
