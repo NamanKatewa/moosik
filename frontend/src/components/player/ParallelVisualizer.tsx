@@ -41,6 +41,8 @@ uniform float u_beat;
 uniform float u_full;
 uniform float u_centerX;
 uniform float u_isSwarm;
+uniform float u_hasMedia;
+uniform sampler2D u_mediaTex;
 
 float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -57,6 +59,17 @@ float noise(vec2 p) {
   float c = hash(i + vec2(0.0, 1.0));
   float d = hash(i + vec2(1.0, 1.0));
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float fbm2(vec2 p) {
+  float v = 0.0;
+  float a = 0.55;
+  mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
+  v += a * noise(p);
+  p = rot * p * 2.04;
+  a *= 0.45;
+  v += a * noise(p);
+  return v;
 }
 
 float fbm(vec2 p) {
@@ -93,26 +106,41 @@ void main() {
   vec2 sp = p * (1.85 - u_bass * 0.18);
   float t = u_time * 0.24;
 
-  vec2 q = vec2(fbm(sp + t * 0.32), fbm(sp + vec2(5.2, 1.3) - t * 0.26));
+  vec2 q = vec2(fbm2(sp + t * 0.32), fbm2(sp + vec2(5.2, 1.3) - t * 0.26));
   vec2 r = vec2(
-    fbm(sp + (2.4 + u_bass * 0.9 + u_beat * 0.7) * q + vec2(1.7, 9.2) + t * 0.22),
-    fbm(sp + (2.4 + u_mid * 0.8) * q + vec2(8.3, 2.8) - t * 0.2)
+    fbm2(sp + (2.4 + u_bass * 0.9 + u_beat * 0.7) * q + vec2(1.7, 9.2) + t * 0.22),
+    fbm2(sp + (2.4 + u_mid * 0.8) * q + vec2(8.3, 2.8) - t * 0.2)
   );
   float f = fbm(sp + (2.0 + u_beat * 0.75) * r);
 
-  // Carved opening mask: most of the screen is deep ink black, vivid color blooms through ridges
-  float opening = smoothstep(0.38, 0.68, f);
-  float inkAlpha = (1.0 - opening) * 0.9;
+  // Subtle center halo keeps the stage breathing behind the cover/video; kicks briefly part the ink.
+  float centerDist2 = dot(p * vec2(0.92, 1.12), p * vec2(0.92, 1.12));
+  float centerHalo = exp(-centerDist2 * 3.6) * 0.22;
+  float beatPart = u_beat * 0.11 + u_bass * 0.045;
 
-  // Crisp silky rim highlight tracing the liquid boundary between dark ink and glowing color
-  float rim = smoothstep(0.34, 0.46, f) * (1.0 - smoothstep(0.46, 0.58, f));
-  float wisp = rim * (0.28 + u_high * 0.26 + u_beat * 0.36);
+  // Carved opening mask: deep obsidian ink with vivid color blooming through ridges
+  float opening = smoothstep(0.38 - beatPart, 0.68 - beatPart, f + centerHalo);
+  float inkAlpha = (1.0 - opening) * 0.92;
+
+  // Silky rim highlight tinted with the track's live Kawarp palette
+  float rim = smoothstep(0.33 - beatPart, 0.45 - beatPart, f) * (1.0 - smoothstep(0.45 - beatPart, 0.58 - beatPart, f));
+  float wisp = rim * (0.28 + u_high * 0.24 + u_beat * 0.36);
+  vec3 rimCol = vec3(0.94, 0.95, 1.0);
+  if (u_hasMedia > 0.5 && wisp > 0.01) {
+    vec2 mc = clamp(vec2(uv.x, 1.0 - uv.y), 0.04, 0.96);
+    vec3 liveCol = texture2D(u_mediaTex, mc).rgb;
+    float mx = max(liveCol.r, max(liveCol.g, liveCol.b));
+    if (mx > 0.02) {
+      liveCol *= min(2.4, 0.95 / mx);
+    }
+    rimCol = mix(rimCol, clamp(liveCol, 0.0, 1.0), 0.68);
+  }
 
   vec2 d = (uv - vec2(u_centerX, 0.5)) * vec2(1.02, 1.02);
   float vig = smoothstep(0.34, 1.24, length(d));
   float outAlpha = clamp(inkAlpha + vig * 0.38, 0.0, 0.94) * mix(0.75, 1.0, u_full);
 
-  vec3 col = mix(vec3(0.008, 0.008, 0.012), vec3(0.95, 0.96, 1.0), wisp);
+  vec3 col = mix(vec3(0.004, 0.004, 0.007), rimCol, wisp);
   gl_FragColor = vec4(col, outAlpha);
 }
 `;
@@ -343,7 +371,8 @@ const INK_DOT_COUNT = 90;
 const AUDIO_TEX_WIDTH = 48;
 const MEDIA_TEX_SIZE = 32;
 const MEDIA_SAMPLE_INTERVAL_MS = 450;
-const INK_RENDER_SCALE = 0.5;
+const INK_MEDIA_SAMPLE_INTERVAL_MS = 950;
+const INK_RENDER_SCALE = 0.42;
 const SWARM_RENDER_SCALE = 0.7;
 
 export default function ParallelVisualizer({
@@ -535,6 +564,8 @@ export default function ParallelVisualizer({
           uFull: gl.getUniformLocation(inkProgram, "u_full"),
           uCenterX: gl.getUniformLocation(inkProgram, "u_centerX"),
           uIsSwarm: gl.getUniformLocation(inkProgram, "u_isSwarm"),
+          uHasMedia: gl.getUniformLocation(inkProgram, "u_hasMedia"),
+          uMediaTex: gl.getUniformLocation(inkProgram, "u_mediaTex"),
         }
       : null;
 
@@ -612,8 +643,9 @@ export default function ParallelVisualizer({
       const playingNow = isPlayingRef.current && !reducedMotion;
       const bands = sampleAudioBands(audioElement, playingNow, now, bandsRef.current);
 
-      // Refresh the tiny 32x32 dot-color field from Kawarp's live canvas every ~280ms
-      if (now - lastMediaSampleMs > MEDIA_SAMPLE_INTERVAL_MS) {
+      // Refresh the tiny 32x32 dot-color field from Kawarp's live canvas (slower in Ink for its subtle dust)
+      const sampleInterval = activeKey === "ink" ? INK_MEDIA_SAMPLE_INTERVAL_MS : MEDIA_SAMPLE_INTERVAL_MS;
+      if (now - lastMediaSampleMs > sampleInterval) {
         lastMediaSampleMs = now;
         const roomCanvas = getRoomCanvas?.() ?? null;
         if (roomCanvas && roomCanvas.width > 0 && roomCanvas.height > 0) {
@@ -696,6 +728,8 @@ export default function ParallelVisualizer({
         gl.uniform1f(inkLocs.uFull, smoothFull);
         gl.uniform1f(inkLocs.uCenterX, centerX);
         gl.uniform1f(inkLocs.uIsSwarm, activeKey === "swarm" ? 1.0 : 0.0);
+        gl.uniform1f(inkLocs.uHasMedia, hasMediaRef.current ? 1.0 : 0.0);
+        gl.uniform1i(inkLocs.uMediaTex, 1);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       }
 
