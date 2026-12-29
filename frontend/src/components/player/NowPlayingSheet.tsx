@@ -11,6 +11,7 @@ import BetterLyricsView from "./BetterLyricsView";
 import CustomVideoPlayer from "./CustomVideoPlayer";
 import { usePlayer, type MixArtworkPair } from "./PlayerContext";
 import MixArtworkTransition, { type MixArtPhase } from "./MixArtworkTransition";
+import SwarmEdgeOverlay from "./SwarmEdgeOverlay";
 import SwissPosterLyrics from "./SwissPosterLyrics";
 import TrackArtwork from "./TrackArtwork";
 import YouAndThisSongCard from "./YouAndThisSongCard";
@@ -37,6 +38,121 @@ function resolveShelfHref(item: PlayerShelfItem): string {
     return `/channel/${encodeURIComponent(item.browse_id)}`;
   }
   return "#";
+}
+
+function MixSwarmOverlay({
+  pair,
+  phase,
+  audioElement,
+  isPlaying,
+}: {
+  pair: MixArtworkPair;
+  phase: MixArtPhase;
+  audioElement: HTMLAudioElement | null;
+  isPlaying: boolean;
+}) {
+  const [spread, setSpread] = useState(false);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setSpread(true), 32);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  const layerStyle = (side: "outgoing" | "incoming"): React.CSSProperties => {
+    const base: React.CSSProperties = {
+      position: "absolute",
+      aspectRatio: "1 / 1",
+      overflow: "hidden",
+      borderRadius: 8,
+      transitionProperty: "left, top, width, transform, opacity",
+      transitionTimingFunction: "cubic-bezier(0.32, 0.72, 0, 1)",
+      willChange: "left, top, width, transform, opacity",
+    };
+    if (phase === "finish") {
+      return side === "outgoing"
+        ? {
+            ...base,
+            width: "46%",
+            left: "-146%",
+            top: "27%",
+            transform: "scale(0.9)",
+            opacity: 0,
+            transitionDuration: "840ms",
+          }
+        : {
+            ...base,
+            width: "100%",
+            left: "0%",
+            top: "0%",
+            transform: "scale(1)",
+            opacity: 1,
+            transitionDuration: "840ms",
+          };
+    }
+    if (!spread) {
+      return side === "outgoing"
+        ? {
+            ...base,
+            width: "100%",
+            left: "0%",
+            top: "0%",
+            transform: "scale(1)",
+            opacity: 1,
+            transitionDuration: "760ms",
+          }
+        : {
+            ...base,
+            width: "46%",
+            left: "146%",
+            top: "27%",
+            transform: "scale(0.9)",
+            opacity: 0,
+            transitionDuration: "760ms",
+          };
+    }
+    return {
+      ...base,
+      width: "46%",
+      left: side === "outgoing" ? "1%" : "53%",
+      top: "27%",
+      transform: "scale(1)",
+      opacity: 1,
+      transitionDuration: "760ms",
+    };
+  };
+
+  return (
+    <div className="pointer-events-none absolute inset-0 z-20 overflow-visible" aria-hidden="true">
+      <div style={layerStyle("outgoing")}>
+        <SwarmEdgeOverlay
+          artworkUrl={
+            pair.outgoing.artwork_url ? getArtworkSrc(pair.outgoing.artwork_url, { size: 240 }) : null
+          }
+          videoElement={null}
+          audioElement={audioElement}
+          isPlaying={isPlaying}
+          active={true}
+          gridSize={84}
+          maxResolution={420}
+          className="pointer-events-none h-full w-full rounded-lg"
+        />
+      </div>
+      <div style={layerStyle("incoming")}>
+        <SwarmEdgeOverlay
+          artworkUrl={
+            pair.incoming.artwork_url ? getArtworkSrc(pair.incoming.artwork_url, { size: 240 }) : null
+          }
+          videoElement={null}
+          audioElement={audioElement}
+          isPlaying={isPlaying}
+          active={true}
+          gridSize={84}
+          maxResolution={420}
+          className="pointer-events-none h-full w-full rounded-lg"
+        />
+      </div>
+    </div>
+  );
 }
 
 export default function NowPlayingSheet() {
@@ -900,6 +1016,33 @@ export default function NowPlayingSheet() {
                     onAspectChange={setCustomVideoAspect}
                   />
                 </div>
+
+                {roomMood === "swarm" && (
+                  <>
+                    <SwarmEdgeOverlay
+                      artworkUrl={
+                        currentTrack.artwork_url
+                          ? getArtworkSrc(currentTrack.artwork_url, { size: 240 })
+                          : null
+                      }
+                      videoElement={mixPhase && mixDuoPair ? null : backdropVideoElement}
+                      audioElement={showEmbedFallback ? null : audioElement}
+                      isPlaying={isPlaying}
+                      active={true}
+                      className={`pointer-events-none absolute inset-0 z-20 h-full w-full rounded-lg transition-opacity duration-200 ${
+                        mixPhase && mixDuoPair ? "opacity-0" : "opacity-100"
+                      }`}
+                    />
+                    {mixPhase && mixDuoPair && (
+                      <MixSwarmOverlay
+                        pair={mixDuoPair}
+                        phase={mixPhase}
+                        audioElement={showEmbedFallback ? null : audioElement}
+                        isPlaying={isPlaying}
+                      />
+                    )}
+                  </>
+                )}
               </div>
             )}
 
