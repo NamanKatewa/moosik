@@ -143,12 +143,24 @@ async function fetchAndDecodeAudio(
   // If partial decoding fails (e.g. MP4 moov atom at end), fall back to full fetch.
   const tryFetch = async (useRange: boolean): Promise<ArrayBuffer | null> => {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await fetch(analysisUrl, {
-        signal,
-        headers: useRange ? { Range: "bytes=0-1572863" } : undefined,
-      });
-      if (res.ok) {
-        return res.arrayBuffer();
+      if (signal?.aborted) return null;
+      const attemptCtrl = new AbortController();
+      const onParentAbort = () => attemptCtrl.abort();
+      signal?.addEventListener("abort", onParentAbort, { once: true });
+      const timeoutId = window.setTimeout(() => attemptCtrl.abort(), 15000);
+      try {
+        const res = await fetch(analysisUrl, {
+          signal: attemptCtrl.signal,
+          headers: useRange ? { Range: "bytes=0-1572863" } : undefined,
+        });
+        if (res.ok) {
+          return await res.arrayBuffer();
+        }
+      } catch {
+        if (signal?.aborted) return null;
+      } finally {
+        window.clearTimeout(timeoutId);
+        signal?.removeEventListener("abort", onParentAbort);
       }
       if (attempt === 0 && !signal?.aborted) {
         await new Promise((r) => setTimeout(r, 1200));

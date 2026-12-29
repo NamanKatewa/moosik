@@ -1087,7 +1087,7 @@ export default function PlayerBar() {
             onClick={(e) => { e.stopPropagation(); toggleAutoMix(); }}
             aria-label="Toggle auto beat-match mix"
             aria-pressed={autoMix}
-            title={autoMix && mixStatus.label ? `Auto Mix: ${mixStatus.label}` : "Auto Beat-Match Mix (Beta)"}
+            title="Auto Mix"
             style={
               mixAccent
                 ? {
@@ -1106,9 +1106,7 @@ export default function PlayerBar() {
             }`}
           >
             <Disc3 className={`h-3.5 w-3.5 ${autoMix && mixStatus.phase === "mixing" ? "animate-spin" : ""}`} />
-            <span>
-              {autoMix && mixStatus.label ? mixStatus.label : "Mix"}
-            </span>
+            <span>Mix</span>
           </button>
           <button
             onClick={(e) => { e.stopPropagation(); toggleFullscreenLocked(); }}

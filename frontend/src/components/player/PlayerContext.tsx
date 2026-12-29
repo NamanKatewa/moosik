@@ -2858,20 +2858,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     });
 
     const runAnalysis = async () => {
-      const [a, b] = await Promise.all([
-        analyzeTrackBeats(
-          currentTrack.video_id,
-          getPlayerStreamUrl(currentTrack.video_id),
-          currentTrack.duration_seconds ?? undefined,
-          abortCtrl.signal
-        ),
-        analyzeTrackBeats(
-          nextTrackItem.video_id,
-          getPlayerStreamUrl(nextTrackItem.video_id),
-          nextTrackItem.duration_seconds ?? undefined,
-          abortCtrl.signal
-        ),
-      ]);
+      let a: TrackBeatAnalysis | null = null;
+      let b: TrackBeatAnalysis | null = null;
+      try {
+        [a, b] = await Promise.all([
+          analyzeTrackBeats(
+            currentTrack.video_id,
+            getPlayerStreamUrl(currentTrack.video_id),
+            currentTrack.duration_seconds ?? undefined,
+            abortCtrl.signal
+          ),
+          analyzeTrackBeats(
+            nextTrackItem.video_id,
+            getPlayerStreamUrl(nextTrackItem.video_id),
+            nextTrackItem.duration_seconds ?? undefined,
+            abortCtrl.signal
+          ),
+        ]);
+      } catch {
+        // Fall back to a standard crossfade plan if analysis fails instead of sticking in "analyzing".
+      }
       if (abortCtrl.signal.aborted || triggered || mixTransitionRef.current.active) return;
       analysisA = a;
       analysisB = b;

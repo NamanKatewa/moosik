@@ -1127,14 +1127,9 @@ export default function NowPlayingSheet() {
                         <div className="mx-2 my-2 flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5">
                           <div className="min-w-0">
                             <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/45">Auto Mix</p>
-                            <p className="truncate text-xs text-white/80">{mixStatus.label || "Ready to mix"}</p>
-                            {(mixStatus.currentBpm || mixStatus.nextBpm) && (
-                              <p className="mt-0.5 text-[11px] tabular-nums text-white/45">
-                                {mixStatus.currentBpm ? `${Math.round(mixStatus.currentBpm)} BPM` : "?"}
-                                {" -> "}
-                                {mixStatus.nextBpm ? `${Math.round(mixStatus.nextBpm)} BPM` : "?"}
-                              </p>
-                            )}
+                            <p className="truncate text-xs text-white/80">
+                              {mixStatus.phase === "mixing" ? "Mixing..." : "Ready to mix"}
+                            </p>
                           </div>
                           <button
                             type="button"
