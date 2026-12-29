@@ -1880,44 +1880,96 @@ def get_mood_playlists(params: str) -> List[PlayerShelfItem]:
     return items
 
 
+_SEARCH_DERIVATIVE_RE = re.compile(
+    r"\b(?:karaoke|tribute|covers?|lullaby|lullabies|nightcore|slowed|reverb|sped up|8d|ringtone|workout|made popular by|originally performed by|instrumental|piano version|string quartet|rock version|metal cover|vocal version|remix|live|acoustic)\b",
+    re.IGNORECASE,
+)
+
+
 def _normalize_search_text(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
 
 
-def _track_search_rank(query: str, track: PlayerTrackItem, orig_idx: int) -> Tuple[int, int, int, int, int, int]:
+def _is_derivative_track(query_norm: str, track: PlayerTrackItem) -> bool:
+    haystack = " ".join(
+        p for p in (track.title or "", track.artist or "", track.album or "") if p
+    )
+    for m in _SEARCH_DERIVATIVE_RE.finditer(haystack):
+        term_norm = _normalize_search_text(m.group(0))
+        if term_norm and term_norm not in query_norm:
+            return True
+    return False
+
+
+def _artist_matches_preferred(track: PlayerTrackItem, preferred_artists: set) -> bool:
+    if not preferred_artists:
+        return False
+    t_artist = _normalize_search_text(track.artist)
+    if t_artist and t_artist in preferred_artists:
+        return True
+    for ref in track.artists or []:
+        raw_name = ref.get("name") if isinstance(ref, dict) else getattr(ref, "name", "")
+        name_norm = _normalize_search_text(raw_name or "")
+        if name_norm and name_norm in preferred_artists:
+            return True
+    return False
+
+
+def _track_search_rank(
+    query: str,
+    track: PlayerTrackItem,
+    orig_idx: int,
+    views: float = 0.0,
+    preferred_artists: Optional[set] = None,
+) -> Tuple[int, int, int, int, float, int, int]:
     q_norm = _normalize_search_text(query)
     if not q_norm:
-        return (0, 0, 0, 0, 0, orig_idx)
+        return (0, 0, 0, 0, -views, 0, orig_idx)
     t_norm = _normalize_search_text(track.title)
     a_norm = _normalize_search_text(track.artist)
     combined = f"{t_norm} {a_norm}".strip()
+    artist_title = f"{a_norm} {t_norm}".strip()
     q_tokens = q_norm.split()
     t_tokens = set(t_norm.split())
     c_tokens = set(combined.split())
 
-    exact_title = 1 if t_norm == q_norm else 0
+    exact_match = 1 if (t_norm == q_norm or combined == q_norm or artist_title == q_norm) else 0
     all_in_combined = 1 if all(tok in c_tokens for tok in q_tokens) else 0
-    exact_phrase_title = 1 if q_norm in t_norm else 0
-    title_starts = 1 if t_norm.startswith(q_norm) else 0
+    is_derivative = 1 if _is_derivative_track(q_norm, track) else 0
+    artist_match = 1 if (preferred_artists and _artist_matches_preferred(track, preferred_artists)) else 0
     matched_tokens = sum(1 for tok in q_tokens if tok in t_tokens) + sum(
         1 for tok in q_tokens if tok in c_tokens
     )
     return (
-        -exact_title,
+        -exact_match,
         -all_in_combined,
-        -exact_phrase_title,
-        -title_starts,
+        is_derivative,
+        -artist_match,
+        -views,
         -matched_tokens,
         orig_idx,
     )
 
 
-def _rerank_tracks_for_query(query: str, tracks: List[PlayerTrackItem], limit: int) -> List[PlayerTrackItem]:
+def _rerank_tracks_for_query(
+    query: str,
+    tracks: List[PlayerTrackItem],
+    limit: int,
+    views_by_id: Optional[Dict[str, float]] = None,
+    preferred_artists: Optional[set] = None,
+) -> List[PlayerTrackItem]:
     if not tracks:
         return []
+    views_map = views_by_id or {}
     ranked = sorted(
         enumerate(tracks),
-        key=lambda pair: _track_search_rank(query, pair[1], pair[0]),
+        key=lambda pair: _track_search_rank(
+            query,
+            pair[1],
+            pair[0],
+            views=views_map.get((pair[1].video_id or "").strip(), 0.0),
+            preferred_artists=preferred_artists,
+        ),
     )
     out: List[PlayerTrackItem] = []
     seen_ids: set = set()
@@ -1955,20 +2007,30 @@ def search_music(query: str, filter_type: str = "all", limit: int = 20) -> Playe
 
     if filter_type == "all":
         raw_future = _YTM_EXECUTOR.submit(ytm.search, query, limit=30)
-        songs_future = _YTM_EXECUTOR.submit(ytm.search, query, filter="songs", limit=24)
+        songs_future = _YTM_EXECUTOR.submit(ytm.search, query, filter="songs", limit=32)
         raw = raw_future.result()
         raw_songs = songs_future.result()
 
         song_candidates: List[PlayerTrackItem] = []
+        song_views: Dict[str, float] = {}
         for item in raw_songs or []:
             t = _normalize_track(item)
             if t:
                 song_candidates.append(t)
-        songs = _rerank_tracks_for_query(query, song_candidates, max(12, min(limit, 24)))
+                vid = (t.video_id or "").strip()
+                if vid:
+                    song_views[vid] = max(song_views.get(vid, 0.0), _parse_mv_views(item.get("views")))
 
         for item in raw or []:
             rtype = item.get("resultType")
-            if rtype == "album" and len(albums) < 8:
+            if rtype == "song":
+                t = _normalize_track(item)
+                if t:
+                    song_candidates.append(t)
+                    vid = (t.video_id or "").strip()
+                    if vid:
+                        song_views[vid] = max(song_views.get(vid, 0.0), _parse_mv_views(item.get("views")))
+            elif rtype == "album" and len(albums) < 8:
                 s = _normalize_shelf_item(item)
                 if s:
                     albums.append(s)
@@ -1996,22 +2058,58 @@ def search_music(query: str, filter_type: str = "all", limit: int = 20) -> Playe
                 })
                 if s:
                     artists.append(s)
+
+        preferred_artists = {
+            _normalize_search_text(a.title)
+            for a in artists[:2]
+            if _normalize_search_text(a.title)
+        }
+        top_artist_name = artists[0].title.strip() if artists and artists[0].title else ""
+        if top_artist_name:
+            top_artist_norm = _normalize_search_text(top_artist_name)
+            has_top_artist = any(
+                _artist_matches_preferred(t, {top_artist_norm}) for t in song_candidates
+            )
+            if not has_top_artist and top_artist_norm not in _normalize_search_text(query):
+                for item in ytm.search(f"{top_artist_name} {query}", filter="songs", limit=10) or []:
+                    t = _normalize_track(item)
+                    if t:
+                        song_candidates.append(t)
+                        vid = (t.video_id or "").strip()
+                        if vid:
+                            song_views[vid] = max(song_views.get(vid, 0.0), _parse_mv_views(item.get("views")))
+
+        songs = _rerank_tracks_for_query(
+            query,
+            song_candidates,
+            max(12, min(limit, 24)),
+            views_by_id=song_views,
+            preferred_artists=preferred_artists,
+        )
     elif filter_type == "songs":
-        fetch_limit = max(limit, 24)
+        fetch_limit = max(limit, 32)
         song_candidates: List[PlayerTrackItem] = []
+        song_views: Dict[str, float] = {}
         for item in ytm.search(query, filter="songs", limit=fetch_limit):
             t = _normalize_track(item)
             if t:
                 song_candidates.append(t)
-        songs = _rerank_tracks_for_query(query, song_candidates, limit)
+                vid = (t.video_id or "").strip()
+                if vid:
+                    song_views[vid] = max(song_views.get(vid, 0.0), _parse_mv_views(item.get("views")))
+        songs = _rerank_tracks_for_query(query, song_candidates, limit, views_by_id=song_views)
     elif filter_type == "videos":
-        fetch_limit = max(limit, 20)
+        fetch_limit = max(limit, 24)
         video_candidates: List[PlayerTrackItem] = []
+        video_views: Dict[str, float] = {}
         for item in ytm.search(query, filter="videos", limit=fetch_limit):
             t = _normalize_track(item)
             if t:
                 video_candidates.append(t)
-        videos = _rerank_tracks_for_query(query, video_candidates, limit)
+                vid = (t.video_id or "").strip()
+                if vid:
+                    video_views[vid] = max(video_views.get(vid, 0.0), _parse_mv_views(item.get("views")))
+        videos = _rerank_tracks_for_query(query, video_candidates, limit, views_by_id=video_views)
     elif filter_type == "albums":
         for item in ytm.search(query, filter="albums", limit=limit):
             s = _normalize_shelf_item({**item, "resultType": "album"})
