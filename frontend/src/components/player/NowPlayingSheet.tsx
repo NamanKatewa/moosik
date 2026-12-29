@@ -334,7 +334,7 @@ export default function NowPlayingSheet() {
           ? ["poster", "word", "line", "hide"]
           : ["poster", "line", "hide"];
         const current =
-          lyricsViewStyle === "word" && !hasWord ? "line" : lyricsViewStyle;
+          lyricsViewStyle === "word" && !hasWord ? "poster" : lyricsViewStyle;
         const idx = modes.indexOf(current);
         const base = idx === -1 ? 0 : idx;
         setGlobalLyricsViewStyle(modes[(base + delta + modes.length) % modes.length]);
@@ -504,10 +504,7 @@ export default function NowPlayingSheet() {
       style={{ visibility: sheetPaintHidden ? "hidden" : "visible", willChange: "transform" }}
     >
       {/* Room Mood Visual Backdrops are hosted persistently in YTMShell so opening/closing never recreates WebGL */}
-      {(lyricsViewStyle === "poster" ||
-        (lyricsViewStyle === "word" &&
-          Boolean(lyrics && (lyrics.sync_type === "richsync" || lyrics.has_word_sync)))) &&
-        currentTrack && (
+      {(lyricsViewStyle === "poster" || lyricsViewStyle === "word") && currentTrack && (
         <SwissPosterLyrics
           key={currentTrack.video_id}
           track={currentTrack}
@@ -522,7 +519,12 @@ export default function NowPlayingSheet() {
           getPlaybackTimeSec={getPlaybackTimeSec}
           autoSyncOffsetMs={showCustomVideo ? videoLyricsOffsetMs : 0}
           autoSyncSegments={showCustomVideo ? videoLyricsSegments : undefined}
-          granularity={lyricsViewStyle === "word" ? "word" : "line"}
+          granularity={
+            lyricsViewStyle === "word" &&
+            Boolean(lyrics && (lyrics.sync_type === "richsync" || lyrics.has_word_sync))
+              ? "word"
+              : "line"
+          }
         />
       )}
 
@@ -636,7 +638,7 @@ export default function NowPlayingSheet() {
                   }
                   const selected =
                     lyricsViewStyle === opt.id ||
-                    (lyricsViewStyle === "word" && !hasWord && opt.id === "line");
+                    (lyricsViewStyle === "word" && !hasWord && opt.id === "poster");
                   return (
                     <button
                       key={opt.id}
@@ -926,9 +928,7 @@ export default function NowPlayingSheet() {
 
         {/* Bottom Lyrics Strip (collapse poster spacer in fullscreen so artwork/video take the full viewport) */}
         {currentTrack &&
-          (lyricsViewStyle === "poster" ||
-          (lyricsViewStyle === "word" &&
-            Boolean(lyrics && (lyrics.sync_type === "richsync" || lyrics.has_word_sync))) ? (
+          (lyricsViewStyle === "poster" || lyricsViewStyle === "word" ? (
             <div
               className={`w-full max-w-3xl shrink-0 px-2 sm:px-16 transition-[min-height,padding] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${
                 nowPlayingFullscreen ? "min-h-0 pb-0" : "min-h-[88px] pb-2"

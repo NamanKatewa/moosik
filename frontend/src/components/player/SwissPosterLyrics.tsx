@@ -455,7 +455,9 @@ export default function SwissPosterLyrics({
               if (wordChanged) {
                 lastWordIdxRef.current = wIdx;
                 lastWordFillPctRef.current = -1;
-                setActiveWordIndex(wIdx);
+                if (!isWordMode) {
+                  setActiveWordIndex(wIdx);
+                }
               }
             } else {
               if (lastWordIdxRef.current !== -1) {
@@ -525,7 +527,7 @@ export default function SwissPosterLyrics({
                 font: chosenFont,
               };
               lastWordFillPctRef.current = -1;
-              setStamps((prev) => [...prev.slice(-4), newStamp]);
+              setStamps((prev) => [...prev.slice(-3), newStamp]);
             }
           }
         } else if (idx >= 0 && idx !== lastLineIdxRef.current) {
@@ -588,6 +590,7 @@ export default function SwissPosterLyrics({
     <div
       aria-hidden="true"
       className="pointer-events-none fixed inset-0 z-30 overflow-hidden select-none"
+      style={{ contain: "layout style" }}
     >
       {stamps.map((stamp, idx) => {
         const isCurrent = idx === stamps.length - 1;
@@ -636,7 +639,7 @@ export default function SwissPosterLyrics({
               lineHeight: stamp.font.lineHeight,
               textTransform: stamp.font.uppercase ? "uppercase" : "none",
               fontSize: `clamp(1.05rem, ${fontSizeVw.toFixed(2)}vw, 6.2rem)`,
-              filter: isCurrent ? undefined : backDist === 1 ? "blur(0.4px)" : "blur(1.2px)",
+              filter: isCurrent || isWordMode ? undefined : backDist === 1 ? "blur(0.4px)" : "blur(1.2px)",
               textShadow: isCurrent
                 ? `0 8px 32px rgba(0,0,0,0.85), 0 0 24px ${accentColor}55`
                 : "0 4px 16px rgba(0,0,0,0.5)",
