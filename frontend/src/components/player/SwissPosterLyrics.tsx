@@ -24,6 +24,7 @@ interface SwissPosterLyricsProps {
   getPlaybackTimeSec: () => number;
   autoSyncOffsetMs?: number;
   autoSyncSegments?: VideoAlignmentSegment[];
+  granularity?: "line" | "word";
 }
 
 interface PosterSlot {
@@ -157,6 +158,7 @@ interface StampedPhrase {
   id: string;
   text: string;
   parts: LyricWordPart[] | null;
+  wordIdx?: number;
   slotIndex: number;
   offsetX: number;
   offsetY: number;
@@ -208,7 +210,9 @@ export default function SwissPosterLyrics({
   getPlaybackTimeSec,
   autoSyncOffsetMs = 0,
   autoSyncSegments,
+  granularity = "line",
 }: SwissPosterLyricsProps) {
+  const isWordMode = granularity === "word";
   const [stamps, setStamps] = useState<StampedPhrase[]>([]);
   const [activeWordIndex, setActiveWordIndex] = useState(-1);
   const [colors, setColors] = useState<[Rgb, Rgb]>([DEFAULT_PRIMARY_RGB, DEFAULT_SECONDARY_RGB]);
@@ -220,6 +224,7 @@ export default function SwissPosterLyrics({
   const samplerCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastLineIdxRef = useRef<number>(-1);
   const lastWordIdxRef = useRef<number>(-1);
+  const lastWordStampKeyRef = useRef<string>("");
   const lastSlotIdxRef = useRef<number>(-1);
   const lastFontIdRef = useRef<string | null>(null);
   const activeSlotSetRef = useRef<number[]>([]);
@@ -227,6 +232,7 @@ export default function SwissPosterLyrics({
   const lastVideoSampleMsRef = useRef<number>(0);
   const lastPlainAdvanceMsRef = useRef<number>(0);
   const liveScaleRef = useRef<number>(1);
+  const rollingIntensityRef = useRef<number>(0);
   const liveTiltOffsetRef = useRef<number>(0);
   const lastTiltDirRef = useRef<1 | -1>(1);
   const isPlayingRef = useRef(isPlaying);
@@ -295,10 +301,11 @@ export default function SwissPosterLyrics({
     return [];
   }, [lyricsForTrack]);
 
-  // Reset stamps when track changes
+  // Reset stamps when track or granularity changes
   useEffect(() => {
     lastLineIdxRef.current = -1;
     lastWordIdxRef.current = -1;
+    lastWordStampKeyRef.current = "";
     activeSlotSetRef.current = [];
     setStamps([]);
     setActiveWordIndex(-1);
@@ -306,7 +313,7 @@ export default function SwissPosterLyrics({
     if (activeWordElRef.current) {
       activeWordElRef.current.style.setProperty("--poster-word-fill", "0%");
     }
-  }, [track.video_id]);
+  }, [track.video_id, isWordMode]);
 
   // Artwork color fallback (also re-runs when videoElement clears back to Cover mode)
   useEffect(() => {
@@ -362,11 +369,20 @@ export default function SwissPosterLyrics({
         }
       }
 
+      // Track a rolling section intensity (fast attack, slow ~1s decay) so lines stamped
+      // slightly between kicks still inherit the loudness of the verse vs chorus/drop.
+      const frameRawIntensity = playingNow
+        ? Math.min(1, bands.bass * 0.45 + bands.beat * 0.55 + bands.energy * 0.35)
+        : 0;
+      const intensityLerp = frameRawIntensity > rollingIntensityRef.current ? 0.32 : 0.045;
+      rollingIntensityRef.current +=
+        (frameRawIntensity - rollingIntensityRef.current) * intensityLerp;
+
       // Imperative 60fps beat, bass & high-frequency swell/tilt on the active poster stamp
       const targetScale = playingNow
-        ? 1 + bands.beat * 0.28 + bands.bass * 0.22 + bands.energy * 0.12
+        ? 1 + bands.beat * 0.34 + bands.bass * 0.24 + bands.energy * 0.14
         : 1;
-      const lerpRate = targetScale > liveScaleRef.current ? 0.38 : 0.14;
+      const lerpRate = targetScale > liveScaleRef.current ? 0.42 : 0.14;
       liveScaleRef.current += (targetScale - liveScaleRef.current) * lerpRate;
 
       const targetTiltOffset = playingNow
@@ -464,7 +480,55 @@ export default function SwissPosterLyrics({
           }
         }
 
-        if (idx >= 0 && idx !== lastLineIdxRef.current) {
+        if (isWordMode && idx >= 0 && lines[idx]?.parts?.length) {
+          const lineObj = lines[idx];
+          const wIdx = lastWordIdxRef.current;
+          if (wIdx >= 0) {
+            const wordText = (lineObj.parts?.[wIdx]?.text || "").trim();
+            const stampKey = `${idx}:${wIdx}`;
+            if (wordText && stampKey !== lastWordStampKeyRef.current) {
+              lastWordStampKeyRef.current = stampKey;
+              lastLineIdxRef.current = idx;
+              lastPlainAdvanceMsRef.current = now;
+              const occupied = new Set(activeSlotSetRef.current);
+              const freeSlots = POSTER_SLOTS.map((_, sIdx) => sIdx).filter((sIdx) => !occupied.has(sIdx));
+              const candidates =
+                freeSlots.length > 0
+                  ? freeSlots
+                  : POSTER_SLOTS.map((_, sIdx) => sIdx).filter((sIdx) => sIdx !== lastSlotIdxRef.current);
+              const chosenSlot = candidates[Math.floor(Math.random() * candidates.length)];
+              lastSlotIdxRef.current = chosenSlot;
+              activeSlotSetRef.current = [...activeSlotSetRef.current.slice(-4), chosenSlot];
+
+              const instantIntensity = Math.min(1, bands.bass * 0.45 + bands.beat * 0.55 + bands.energy * 0.35);
+              const rawIntensity = Math.max(instantIntensity, rollingIntensityRef.current);
+              const intensity = Math.min(1, Math.pow(rawIntensity, 0.92));
+              const vocalLevel = Math.min(1, bands.high * 0.55 + bands.mid * 0.45);
+              const chosenFont = pickPosterFont(intensity, vocalLevel, lastFontIdRef.current);
+              lastFontIdRef.current = chosenFont.id;
+              const nextDir: 1 | -1 = Math.random() < 0.8 ? (lastTiltDirRef.current === 1 ? -1 : 1) : lastTiltDirRef.current;
+              lastTiltDirRef.current = nextDir;
+              const tiltMagnitude = 2.5 + intensity * 8.5 + Math.random() * 2.5;
+              const randomTilt = nextDir * tiltMagnitude;
+              stampSeqRef.current += 1;
+              const newStamp: StampedPhrase = {
+                id: `${track.video_id}-w-${idx}-${wIdx}-${stampSeqRef.current}`,
+                text: wordText,
+                parts: null,
+                wordIdx: wIdx,
+                slotIndex: chosenSlot,
+                offsetX: (Math.random() - 0.5) * 4,
+                offsetY: (Math.random() - 0.5) * 6,
+                intensity,
+                tilt: randomTilt,
+                useSecondary: Math.random() < 0.45,
+                font: chosenFont,
+              };
+              lastWordFillPctRef.current = -1;
+              setStamps((prev) => [...prev.slice(-4), newStamp]);
+            }
+          }
+        } else if (idx >= 0 && idx !== lastLineIdxRef.current) {
           lastLineIdxRef.current = idx;
           lastPlainAdvanceMsRef.current = now;
           const lineObj = lines[idx];
@@ -479,8 +543,9 @@ export default function SwissPosterLyrics({
           lastSlotIdxRef.current = chosenSlot;
           activeSlotSetRef.current = [...activeSlotSetRef.current.slice(-2), chosenSlot];
 
-          const rawIntensity = Math.min(1, bands.bass * 0.48 + bands.beat * 0.42 + bands.energy * 0.32);
-          const intensity = Math.pow(rawIntensity, 1.35);
+          const instantIntensity = Math.min(1, bands.bass * 0.45 + bands.beat * 0.55 + bands.energy * 0.35);
+          const rawIntensity = Math.max(instantIntensity, rollingIntensityRef.current);
+          const intensity = Math.min(1, Math.pow(rawIntensity, 0.92));
           const vocalLevel = Math.min(1, bands.high * 0.55 + bands.mid * 0.45);
           const chosenFont = pickPosterFont(intensity, vocalLevel, lastFontIdRef.current);
           lastFontIdRef.current = chosenFont.id;
@@ -511,7 +576,7 @@ export default function SwissPosterLyrics({
 
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [active, tabVisible, audioElement, videoElement, getRoomCanvas, lines, lyricsForTrack?.synced_lines?.length, getPlaybackTimeSec, track.video_id]);
+  }, [active, tabVisible, audioElement, videoElement, getRoomCanvas, lines, lyricsForTrack?.synced_lines?.length, getPlaybackTimeSec, track.video_id, isWordMode]);
 
   if (loading || !lyricsForTrack || stamps.length === 0) return null;
 
@@ -528,10 +593,23 @@ export default function SwissPosterLyrics({
         const isCurrent = idx === stamps.length - 1;
         const slot = POSTER_SLOTS[stamp.slotIndex];
         const accentColor = stamp.useSecondary ? cssSecondary : cssPrimary;
-        const lengthFactor = Math.max(0.68, Math.min(1.22, 18 / Math.max(8, stamp.text.length)));
+        const lengthFactor = isWordMode
+          ? Math.max(0.72, Math.min(1.08, 9 / Math.max(5, stamp.text.length)))
+          : Math.max(0.68, Math.min(1.22, 18 / Math.max(8, stamp.text.length)));
         const fontSizeVw =
-          (1.25 + stamp.intensity * 3.5 + (isCurrent ? 0.35 : 0)) * lengthFactor * stamp.font.scale;
-        const opacity = isCurrent ? 0.98 : idx === stamps.length - 2 ? 0.20 : 0.08;
+          (isWordMode
+            ? 1.55 + stamp.intensity * 4.6 + (isCurrent ? 0.45 : 0)
+            : 1.1 + stamp.intensity * 4.4 + (isCurrent ? 0.35 : 0)) *
+          lengthFactor *
+          stamp.font.scale;
+        const backDist = stamps.length - 1 - idx;
+        const opacity = isCurrent
+          ? 0.98
+          : isWordMode
+            ? Math.max(0.06, 0.28 - (backDist - 1) * 0.08)
+            : idx === stamps.length - 2
+              ? 0.20
+              : 0.08;
         const nudgedStyle: React.CSSProperties = {
           ...(slot.style.top !== undefined
             ? { top: `calc(${slot.style.top} + ${stamp.offsetY.toFixed(1)}%)` }
@@ -558,7 +636,7 @@ export default function SwissPosterLyrics({
               lineHeight: stamp.font.lineHeight,
               textTransform: stamp.font.uppercase ? "uppercase" : "none",
               fontSize: `clamp(1.05rem, ${fontSizeVw.toFixed(2)}vw, 6.2rem)`,
-              filter: isCurrent ? undefined : idx === stamps.length - 2 ? "blur(0.4px)" : "blur(1.2px)",
+              filter: isCurrent ? undefined : backDist === 1 ? "blur(0.4px)" : "blur(1.2px)",
               textShadow: isCurrent
                 ? `0 8px 32px rgba(0,0,0,0.85), 0 0 24px ${accentColor}55`
                 : "0 4px 16px rgba(0,0,0,0.5)",
@@ -606,6 +684,7 @@ export default function SwissPosterLyrics({
             ) : isCurrent && lyricsForTrack?.synced_lines?.length ? (
               <span
                 ref={activeWordElRef}
+                data-word-idx={stamp.wordIdx !== undefined ? String(stamp.wordIdx) : undefined}
                 className="poster-word-fill"
                 style={{
                   color: "transparent",
