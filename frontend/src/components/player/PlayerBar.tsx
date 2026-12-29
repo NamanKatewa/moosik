@@ -216,7 +216,7 @@ function PlayerSeekBar({
   fullscreen?: boolean;
 }) {
   const { progress, duration } = usePlayerProgress();
-  const { audioElement, isPlaying, currentTrack, visualizerVideoElement, autoMix, mixStatus } = usePlayer();
+  const { audioElement, isPlaying, currentTrack, visualizerVideoElement, autoMix, mixStatus, mixArtworkPair } = usePlayer();
   const [roomMood] = useRoomMood();
   const pct = duration > 0 ? Math.min(100, (progress / duration) * 100) : 0;
   const artworkSrc = currentTrack?.artwork_url
@@ -262,7 +262,7 @@ function PlayerSeekBar({
   paletteRef.current = palette;
   fullscreenRef.current = fullscreen;
   autoMixRef.current = autoMix;
-  mixPhaseRef.current = mixStatus.phase;
+  mixPhaseRef.current = mixArtworkPair ? "mixing" : mixStatus.phase;
   roomMoodRef.current = roomMood;
   mixStartSecRef.current =
     typeof mixStatus.mixStartSec === "number" && Number.isFinite(mixStatus.mixStartSec)
@@ -815,6 +815,7 @@ export default function PlayerBar() {
     repeatMode,
     autoMix,
     mixStatus,
+    mixArtworkPair,
     nowPlayingOpen,
     nowPlayingFullscreen,
     fullscreenLocked,
@@ -841,7 +842,8 @@ export default function PlayerBar() {
     ? getArtworkSrc(currentTrack.artwork_url, { size: 64 }) ?? null
     : null;
   const mixPalette = useVisualizerPalette(mixArtworkSrc, visualizerVideoElement, Boolean(currentTrack));
-  const mixAccent = autoMix && mixStatus.phase === "mixing" ? (mixPalette[0] ?? null) : null;
+  const isMixingNow = autoMix && (mixStatus.phase === "mixing" || Boolean(mixArtworkPair));
+  const mixAccent = isMixingNow ? (mixPalette[0] ?? null) : null;
 
   if (!currentTrack && !resolvingQuery) return null;
 
@@ -1099,13 +1101,13 @@ export default function PlayerBar() {
             }
             className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium transition-all ${
               autoMix
-                ? mixStatus.phase === "mixing"
+                ? isMixingNow
                   ? ""
                   : "bg-white/20 text-white ring-1 ring-white/30"
                 : `${subtleText} hover:text-white hover:bg-white/15`
             }`}
           >
-            <Disc3 className={`h-3.5 w-3.5 ${autoMix && mixStatus.phase === "mixing" ? "animate-spin" : ""}`} />
+            <Disc3 className={`h-3.5 w-3.5 ${isMixingNow ? "animate-spin" : ""}`} />
             <span>Mix</span>
           </button>
           <button

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { BookmarkPlus, Disc3, ListMusic, ListPlus, Loader2, Minimize2, Music2, Play, Radio, Trash2, X } from "lucide-react";
-import { getArtworkSrc, PlayerShelfItem } from "@/lib/api";
+import { getArtworkSrc, getPlayerLyrics, PlayerLyricsResponse, PlayerShelfItem } from "@/lib/api";
 import type { DspPreset } from "@/lib/audioAnalyser";
 import { getNextRoomMood, ROOM_MOOD_OPTIONS, useRoomMood } from "@/lib/roomMood";
 import { useShortcuts } from "@/lib/shortcuts";
@@ -186,12 +186,44 @@ export default function NowPlayingSheet() {
   // the selected visual mode takes over again.
   const [mixDuoPair, setMixDuoPair] = useState<MixArtworkPair | null>(null);
   const [mixPhase, setMixPhase] = useState<MixArtPhase | null>(null);
+  const [mixOutgoingLyrics, setMixOutgoingLyrics] = useState<PlayerLyricsResponse | null>(null);
+  const [mixIncomingLyrics, setMixIncomingLyrics] = useState<PlayerLyricsResponse | null>(null);
+  const mixOutgoingClockRef = useRef<{ baseSec: number; startedAtMs: number }>({
+    baseSec: 0,
+    startedAtMs: 0,
+  });
+  const getOutgoingPlaybackTimeSec = useCallback(() => {
+    const c = mixOutgoingClockRef.current;
+    return c.baseSec + Math.max(0, (performance.now() - c.startedAtMs) / 1000);
+  }, []);
 
   useEffect(() => {
     if (mixArtworkPair) {
+      mixOutgoingClockRef.current = {
+        baseSec: getPlaybackTimeSec(),
+        startedAtMs: performance.now(),
+      };
       setMixDuoPair(mixArtworkPair);
       setMixPhase("split");
-      return;
+      setMixOutgoingLyrics(
+        lyrics && (!lyrics.video_id || lyrics.video_id === mixArtworkPair.outgoing.video_id)
+          ? lyrics
+          : null
+      );
+      setMixIncomingLyrics(null);
+      let cancelled = false;
+      void getPlayerLyrics(mixArtworkPair.incoming.video_id, {
+        title: mixArtworkPair.incoming.title,
+        artist: mixArtworkPair.incoming.artist,
+        durationSeconds: mixArtworkPair.incoming.duration_seconds,
+      })
+        .then((res) => {
+          if (!cancelled) setMixIncomingLyrics(res);
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
     }
     setMixPhase((prev) => (prev === "split" ? "finish" : prev));
   }, [mixArtworkPair]);
@@ -201,6 +233,8 @@ export default function NowPlayingSheet() {
     const t = window.setTimeout(() => {
       setMixPhase(null);
       setMixDuoPair(null);
+      setMixOutgoingLyrics(null);
+      setMixIncomingLyrics(null);
     }, 860);
     return () => window.clearTimeout(t);
   }, [mixPhase]);
@@ -505,27 +539,78 @@ export default function NowPlayingSheet() {
     >
       {/* Room Mood Visual Backdrops are hosted persistently in YTMShell so opening/closing never recreates WebGL */}
       {(lyricsViewStyle === "poster" || lyricsViewStyle === "word") && currentTrack && (
-        <SwissPosterLyrics
-          key={currentTrack.video_id}
-          track={currentTrack}
-          lyrics={lyrics}
-          loading={loadingLyrics}
-          artworkUrl={ambientArtwork}
-          videoElement={backdropVideoElement}
-          getRoomCanvas={getRoomCanvas}
-          audioElement={showEmbedFallback ? null : audioElement}
-          isPlaying={isPlaying}
-          active={sheetOpen}
-          getPlaybackTimeSec={getPlaybackTimeSec}
-          autoSyncOffsetMs={showCustomVideo ? videoLyricsOffsetMs : 0}
-          autoSyncSegments={showCustomVideo ? videoLyricsSegments : undefined}
-          granularity={
-            lyricsViewStyle === "word" &&
-            Boolean(lyrics && (lyrics.sync_type === "richsync" || lyrics.has_word_sync))
-              ? "word"
-              : "line"
-          }
-        />
+        <>
+          {mixPhase &&
+            mixDuoPair &&
+            mixOutgoingLyrics &&
+            currentTrack.video_id !== mixDuoPair.outgoing.video_id && (
+            <div
+              className={`pointer-events-none fixed inset-0 z-30 transition-opacity duration-500 ${
+                mixPhase === "finish" ? "opacity-0" : "opacity-65"
+              }`}
+            >
+              <SwissPosterLyrics
+                key={`out-${mixDuoPair.outgoing.video_id}`}
+                track={mixDuoPair.outgoing}
+                lyrics={mixOutgoingLyrics}
+                loading={false}
+                artworkUrl={ambientArtwork}
+                videoElement={null}
+                getRoomCanvas={getRoomCanvas}
+                audioElement={showEmbedFallback ? null : audioElement}
+                isPlaying={isPlaying}
+                active={sheetOpen}
+                getPlaybackTimeSec={getOutgoingPlaybackTimeSec}
+                granularity={
+                  lyricsViewStyle === "word" &&
+                  Boolean(
+                    mixOutgoingLyrics.sync_type === "richsync" || mixOutgoingLyrics.has_word_sync
+                  )
+                    ? "word"
+                    : "line"
+                }
+              />
+            </div>
+          )}
+          <div className="pointer-events-none fixed inset-0 z-30">
+            {(() => {
+              const incomingActiveLyrics =
+                mixPhase &&
+                mixDuoPair &&
+                currentTrack.video_id === mixDuoPair.incoming.video_id &&
+                mixIncomingLyrics
+                  ? mixIncomingLyrics
+                  : lyrics;
+              return (
+                <SwissPosterLyrics
+                  key={currentTrack.video_id}
+                  track={currentTrack}
+                  lyrics={incomingActiveLyrics}
+                  loading={loadingLyrics && !(mixPhase && mixIncomingLyrics)}
+                  artworkUrl={ambientArtwork}
+                  videoElement={backdropVideoElement}
+                  getRoomCanvas={getRoomCanvas}
+                  audioElement={showEmbedFallback ? null : audioElement}
+                  isPlaying={isPlaying}
+                  active={sheetOpen}
+                  getPlaybackTimeSec={getPlaybackTimeSec}
+                  autoSyncOffsetMs={showCustomVideo ? videoLyricsOffsetMs : 0}
+                  autoSyncSegments={showCustomVideo ? videoLyricsSegments : undefined}
+                  granularity={
+                    lyricsViewStyle === "word" &&
+                    Boolean(
+                      incomingActiveLyrics &&
+                        (incomingActiveLyrics.sync_type === "richsync" ||
+                          incomingActiveLyrics.has_word_sync)
+                    )
+                      ? "word"
+                      : "line"
+                  }
+                />
+              );
+            })()}
+          </div>
+        </>
       )}
 
       <div
@@ -936,11 +1021,7 @@ export default function NowPlayingSheet() {
               aria-hidden="true"
             />
           ) : (
-            <div
-              className={`w-full max-w-3xl shrink-0 pb-2 px-2 sm:px-16 transition-opacity duration-300 ${
-                mixPhase ? "opacity-0 pointer-events-none" : "opacity-100"
-              }`}
-            >
+            <div className="w-full max-w-3xl shrink-0 pb-2 px-2 sm:px-16 transition-opacity duration-300 opacity-100">
               <BetterLyricsView
                 key={currentTrack.video_id}
                 videoId={currentTrack.video_id}
