@@ -517,7 +517,7 @@ class TestLyricsAndVideo(unittest.TestCase):
         from sqlalchemy.orm import sessionmaker
         from app.database import Base
         from app.models import Stream, TrackMetadata
-        from app.services.wrapped_enrichment import make_track_meta_key
+        from app.services.metadata_helpers import make_track_meta_key
         from app.services.ytm_player import get_quick_picks_from_db
 
         engine = create_engine("sqlite:///:memory:")
@@ -576,7 +576,7 @@ class TestLyricsAndVideo(unittest.TestCase):
         from app.database import Base
         from app.models import Stream, TrackMetadata
         from app.services import ytm_player
-        from app.services.wrapped_enrichment import make_track_meta_key
+        from app.services.metadata_helpers import make_track_meta_key
 
         engine = create_engine("sqlite:///:memory:")
         Base.metadata.create_all(bind=engine)

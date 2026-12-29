@@ -256,19 +256,43 @@ _YTDLP_FAST_EXTRACTOR_ARGS = {
         "skip": ["webpage", "dash", "hls", "translated_subs"],
     }
 }
+_YTDLP_WEB_EXTRACTOR_ARGS = {
+    "youtube": {
+        "player_client": ["web"],
+        "skip": ["dash", "hls", "translated_subs"],
+    }
+}
 
 
-def _ytdlp_extract(url: str, fmt: str, exclude_fast: bool = False) -> Dict[str, Any]:
-    """Extract info with yt-dlp using the single-client fast path, falling back to full extract if needed."""
-    attempts = (
-        ((None, False), (None, True))
-        if exclude_fast
-        else (
+def _ytdlp_extract(
+    url: str,
+    fmt: str,
+    exclude_fast: bool = False,
+    prefer_web: bool = False,
+) -> Dict[str, Any]:
+    """Extract info with yt-dlp.
+
+    Audio defaults to the web client (reliable 206, no wasted tv_downgraded 403).
+    Video keeps tv_downgraded first so 1080p avc1 stays available, then falls back.
+    """
+    if exclude_fast:
+        attempts = (
+            ((_YTDLP_WEB_EXTRACTOR_ARGS, False), (None, False), (None, True))
+            if prefer_web
+            else ((None, False), (_YTDLP_WEB_EXTRACTOR_ARGS, False), (None, True))
+        )
+    elif prefer_web:
+        attempts = (
+            (_YTDLP_WEB_EXTRACTOR_ARGS, False),
+            (None, False),
+            (None, True),
+        )
+    else:
+        attempts = (
             (_YTDLP_FAST_EXTRACTOR_ARGS, False),
             (None, False),
             (None, True),
         )
-    )
     last_exc: Optional[StreamUnavailableError] = None
     for extractor_args, refresh_cookies in attempts:
         if refresh_cookies:
@@ -2717,18 +2741,19 @@ def _cache_formats_from_info(video_id: str, info: Dict[str, Any], expires_at: fl
 
 
 def _extract_ytdlp_stream_sync(video_id: str, exclude_fast: bool = False) -> Dict[str, Any]:
-    # Use www.youtube.com instead of music.youtube.com to avoid the extra web_music client + second node run.
+    # Use www.youtube.com with the web client: tv_downgraded consistently 403s audio without PO tokens.
     url = f"https://www.youtube.com/watch?v={video_id}"
     info = _ytdlp_extract(
         url,
         "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
         exclude_fast=exclude_fast,
+        prefer_web=True,
     )
     stream_url = info.get("url")
     if not stream_url:
         raise StreamUnavailableError("No audio stream URL extracted.", "youtube_format")
     ext = info.get("ext") or "m4a"
-    content_type = "audio/mp4" if ext == "m4a" else ("audio/webm" if ext == "webm" else "audio/mpeg")
+    content_type = "audio/mp4" if ext in ("m4a", "mp4") else ("audio/webm" if ext == "webm" else "audio/mpeg")
     content_length = info.get("filesize") or info.get("filesize_approx")
     expires_at = time.time() + STREAM_CACHE_TTL_SECONDS
     _cache_formats_from_info(video_id, info, expires_at)
@@ -2786,7 +2811,9 @@ def _normalize_video_quality(quality: int) -> int:
     return 1080
 
 
-def _extract_ytdlp_video_sync(video_id: str, quality: int = 720) -> Dict[str, Any]:
+def _extract_ytdlp_video_sync(
+    video_id: str, quality: int = 720, exclude_fast: bool = False
+) -> Dict[str, Any]:
     q = _normalize_video_quality(quality)
     fmt = (
         f"bestvideo[ext=mp4][vcodec^=avc1][height<={q}][protocol^=http]/"
@@ -2796,7 +2823,7 @@ def _extract_ytdlp_video_sync(video_id: str, quality: int = 720) -> Dict[str, An
         f"best[height<={q}]/best"
     )
     url = f"https://www.youtube.com/watch?v={video_id}"
-    info = _ytdlp_extract(url, fmt)
+    info = _ytdlp_extract(url, fmt, exclude_fast=exclude_fast)
     stream_url = info.get("url")
     if not stream_url:
         raise StreamUnavailableError("No video stream URL extracted.", "youtube_format")
@@ -2821,7 +2848,10 @@ def _extract_ytdlp_video_sync(video_id: str, quality: int = 720) -> Dict[str, An
 
 
 async def resolve_video_info(
-    video_id: str, quality: int = 720, force_refresh: bool = False
+    video_id: str,
+    quality: int = 720,
+    force_refresh: bool = False,
+    exclude_fast: bool = False,
 ) -> Dict[str, Any]:
     q = _normalize_video_quality(quality)
     key = (video_id, q)
@@ -2839,7 +2869,7 @@ async def resolve_video_info(
             if cached and cached["expires_at"] > time.time():
                 _VIDEO_CACHE.move_to_end(key)
                 return cached
-        info = await asyncio.to_thread(_extract_ytdlp_video_sync, video_id, q)
+        info = await asyncio.to_thread(_extract_ytdlp_video_sync, video_id, q, exclude_fast)
         _lru_put(_VIDEO_CACHE, key, info, MAX_STREAM_CACHE_ITEMS)
         return info
 

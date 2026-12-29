@@ -1210,10 +1210,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    const currentTrackReady =
-      !isBuffering &&
-      !loadingLyrics &&
-      !loadingMusicVideo;
+    // Don't block next-track preloading on lyrics once current audio is playing.
+    const currentTrackReady = !isBuffering;
 
     if (!currentTrackReady) return;
 
@@ -1317,14 +1315,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   ]);
 
   // Kick off the current track's yt-dlp video extraction as soon as its official MV id is known
-  // (without waiting for lyrics or next-track cover art). One video extraction warms both caches.
+  // (yielding to active audio buffering in song mode). One video extraction warms both caches.
   useEffect(() => {
     if (!activeMusicVideoId || videoError) return;
+    if (playMode !== "video" && isBuffering) return;
     void prefetchPlayerStreams([], {
       videoIds: [activeMusicVideoId],
       quality: videoQuality,
     });
-  }, [activeMusicVideoId, videoQuality, videoError]);
+  }, [activeMusicVideoId, videoQuality, videoError, playMode, isBuffering]);
 
   // In video mode, resolve and buffer the next official video's audio + opening frames early
   // so video-to-video transitions don't sit blank waiting for the next video to load.
@@ -1410,7 +1409,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setVideoPreloadReady(false);
   }, [currentTrack?.video_id, currentIndex, setProgressSafe, setDurationSafe]);
 
-  // Load optional player metadata only while its feature is visible or requested.
+  // Load lyrics after initial audio buffering settles (capped at 1.5s so slow/failing
+  // streams don't leave lyrics stalled).
   useEffect(() => {
     const track = currentTrack;
     if (!track) {
@@ -1422,18 +1422,30 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     let cancelled = false;
-    setLoadingLyrics(true);
-    getPlayerLyrics(track.video_id, {
-      browseId: lyricsBrowseMapRef.current.get(track.video_id) || null,
-      title: track.title,
-      artist: track.artist,
-      durationSeconds: track.duration_seconds,
-    })
-      .then((res) => { if (!cancelled) setLyrics(res); })
-      .catch(() => { if (!cancelled) setLyrics(null); })
-      .finally(() => { if (!cancelled) setLoadingLyrics(false); });
-    return () => { cancelled = true; };
-  }, [currentTrack?.video_id, lyrics?.video_id]);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const run = () => {
+      if (cancelled) return;
+      setLoadingLyrics(true);
+      getPlayerLyrics(track.video_id, {
+        browseId: lyricsBrowseMapRef.current.get(track.video_id) || null,
+        title: track.title,
+        artist: track.artist,
+        durationSeconds: track.duration_seconds,
+      })
+        .then((res) => { if (!cancelled) setLyrics(res); })
+        .catch(() => { if (!cancelled) setLyrics(null); })
+        .finally(() => { if (!cancelled) setLoadingLyrics(false); });
+    };
+    if (isBuffering) {
+      timer = setTimeout(run, 1500);
+    } else {
+      run();
+    }
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [currentTrack?.video_id, lyrics?.video_id, isBuffering]);
 
   // Poll while background Demucs + stable-ts auto-sync is running and hot-swap when ready.
   useEffect(() => {
@@ -1482,25 +1494,37 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const track = currentTrack;
     if (!track || musicVideo?.video_id === track.video_id) return;
     let cancelled = false;
-    setLoadingMusicVideo(true);
-    getMusicVideo(track.video_id, {
-      title: track.title,
-      artist: track.artist,
-      durationSeconds: track.duration_seconds,
-    })
-      .then((res) => {
-        if (cancelled) return;
-        setMusicVideo(res);
-        if (!res.available) setPlayModeState((prev) => (prev === "video" ? "song" : prev));
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const run = () => {
+      if (cancelled) return;
+      setLoadingMusicVideo(true);
+      getMusicVideo(track.video_id, {
+        title: track.title,
+        artist: track.artist,
+        durationSeconds: track.duration_seconds,
       })
-      .catch(() => {
-        if (cancelled) return;
-        setMusicVideo({ video_id: track.video_id, available: false });
-        setPlayModeState((prev) => (prev === "video" ? "song" : prev));
-      })
-      .finally(() => { if (!cancelled) setLoadingMusicVideo(false); });
-    return () => { cancelled = true; };
-  }, [currentTrack, musicVideo?.video_id]);
+        .then((res) => {
+          if (cancelled) return;
+          setMusicVideo(res);
+          if (!res.available) setPlayModeState((prev) => (prev === "video" ? "song" : prev));
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setMusicVideo({ video_id: track.video_id, available: false });
+          setPlayModeState((prev) => (prev === "video" ? "song" : prev));
+        })
+        .finally(() => { if (!cancelled) setLoadingMusicVideo(false); });
+    };
+    if (playMode !== "video" && isBuffering) {
+      timer = setTimeout(run, 1500);
+    } else {
+      run();
+    }
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [currentTrack, musicVideo?.video_id, playMode, isBuffering]);
 
   // Automatically detect the audio offset when video mode swaps to the music video's own audio.
   useEffect(() => {

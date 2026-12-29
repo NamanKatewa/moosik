@@ -552,11 +552,13 @@ async def _proxy_range_stream(
             # googlevideo sometimes rejects browser navigation headers (Accept: text/html, Sec-Fetch-Mode).
             upstream_headers = {"Accept-Encoding": "identity"}
         else:
-            upstream_headers = dict(info.get("headers") or {})
-            # Range offsets and Content-Length must refer to the same uncompressed bytes.
-            for header in list(upstream_headers):
-                if header.lower() == "accept-encoding":
-                    del upstream_headers[header]
+            upstream_headers = {}
+            for header, value in (info.get("headers") or {}).items():
+                low = header.lower()
+                # Strip navigation/compression headers that trigger 403s or break byte-range offsets.
+                if low == "accept-encoding" or low == "accept" or low.startswith("sec-fetch-"):
+                    continue
+                upstream_headers[header] = value
             upstream_headers["Accept-Encoding"] = "identity"
         if byte_range:
             upstream_headers["Range"] = byte_range
@@ -755,8 +757,8 @@ async def player_stream_video(
     return await _proxy_range_stream(
         video_id=video_id,
         request=request,
-        resolver=lambda force_refresh=False: resolve_video_info(
-            video_id, quality=quality, force_refresh=force_refresh
+        resolver=lambda force_refresh=False, exclude_fast=False: resolve_video_info(
+            video_id, quality=quality, force_refresh=force_refresh, exclude_fast=exclude_fast
         ),
         invalidator=lambda: invalidate_video_cache(video_id, quality=quality),
         default_mime="video/mp4",
