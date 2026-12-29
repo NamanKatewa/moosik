@@ -10,6 +10,7 @@ interface SwarmEdgeOverlayProps {
   audioElement: HTMLAudioElement | null;
   isPlaying: boolean;
   active: boolean;
+  loading?: boolean;
   gridSize?: number;
   maxResolution?: number;
   className?: string;
@@ -191,11 +192,14 @@ export default function SwarmEdgeOverlay({
   audioElement,
   isPlaying,
   active,
+  loading = false,
   gridSize = 112,
   maxResolution = 640,
   className,
 }: SwarmEdgeOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const loadingRef = useRef(loading);
+  loadingRef.current = loading;
   const gridSizeRef = useRef(gridSize);
   gridSizeRef.current = gridSize;
   const maxResRef = useRef(maxResolution);
@@ -461,7 +465,7 @@ export default function SwarmEdgeOverlay({
       gl.uniform1f(uEnergy, smoothEnergy);
       gl.uniform1f(uBeat, smoothBeat);
       gl.uniform1f(uHueStep, hueStep);
-      gl.uniform1f(uHasTex, hasTex ? 1.0 : 0.0);
+      gl.uniform1f(uHasTex, hasTex && !loadingRef.current ? 1.0 : 0.0);
       gl.uniform1f(uGridY, gridSizeRef.current);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
 

@@ -40,13 +40,11 @@ function resolveShelfHref(item: PlayerShelfItem): string {
   return "#";
 }
 
-function MixSwarmOverlay({
-  pair,
+function MixSwarmBorders({
   phase,
   audioElement,
   isPlaying,
 }: {
-  pair: MixArtworkPair;
   phase: MixArtPhase;
   audioElement: HTMLAudioElement | null;
   isPlaying: boolean;
@@ -58,57 +56,25 @@ function MixSwarmOverlay({
     return () => window.clearTimeout(t);
   }, []);
 
-  const layerStyle = (side: "outgoing" | "incoming"): React.CSSProperties => {
+  const ringStyle = (side: "outgoing" | "incoming"): React.CSSProperties => {
     const base: React.CSSProperties = {
       position: "absolute",
       aspectRatio: "1 / 1",
-      overflow: "hidden",
       borderRadius: 8,
+      overflow: "hidden",
       transitionProperty: "left, top, width, transform, opacity",
       transitionTimingFunction: "cubic-bezier(0.32, 0.72, 0, 1)",
       willChange: "left, top, width, transform, opacity",
     };
     if (phase === "finish") {
       return side === "outgoing"
-        ? {
-            ...base,
-            width: "46%",
-            left: "-146%",
-            top: "27%",
-            transform: "scale(0.9)",
-            opacity: 0,
-            transitionDuration: "840ms",
-          }
-        : {
-            ...base,
-            width: "100%",
-            left: "0%",
-            top: "0%",
-            transform: "scale(1)",
-            opacity: 1,
-            transitionDuration: "840ms",
-          };
+        ? { ...base, width: "46%", left: "-146%", top: "27%", transform: "scale(0.9)", opacity: 0, transitionDuration: "840ms" }
+        : { ...base, width: "100%", left: "0%", top: "0%", transform: "scale(1)", opacity: 1, transitionDuration: "840ms" };
     }
     if (!spread) {
       return side === "outgoing"
-        ? {
-            ...base,
-            width: "100%",
-            left: "0%",
-            top: "0%",
-            transform: "scale(1)",
-            opacity: 1,
-            transitionDuration: "760ms",
-          }
-        : {
-            ...base,
-            width: "46%",
-            left: "146%",
-            top: "27%",
-            transform: "scale(0.9)",
-            opacity: 0,
-            transitionDuration: "760ms",
-          };
+        ? { ...base, width: "100%", left: "0%", top: "0%", transform: "scale(1)", opacity: 1, transitionDuration: "760ms" }
+        : { ...base, width: "46%", left: "146%", top: "27%", transform: "scale(0.9)", opacity: 0, transitionDuration: "760ms" };
     }
     return {
       ...base,
@@ -123,31 +89,27 @@ function MixSwarmOverlay({
 
   return (
     <div className="pointer-events-none absolute inset-0 z-20 overflow-visible" aria-hidden="true">
-      <div style={layerStyle("outgoing")}>
+      <div style={ringStyle("outgoing")}>
         <SwarmEdgeOverlay
-          artworkUrl={
-            pair.outgoing.artwork_url ? getArtworkSrc(pair.outgoing.artwork_url, { size: 240 }) : null
-          }
+          artworkUrl={null}
           videoElement={null}
           audioElement={audioElement}
           isPlaying={isPlaying}
           active={true}
-          gridSize={84}
-          maxResolution={420}
+          loading={true}
+          maxResolution={360}
           className="pointer-events-none h-full w-full rounded-lg"
         />
       </div>
-      <div style={layerStyle("incoming")}>
+      <div style={ringStyle("incoming")}>
         <SwarmEdgeOverlay
-          artworkUrl={
-            pair.incoming.artwork_url ? getArtworkSrc(pair.incoming.artwork_url, { size: 240 }) : null
-          }
+          artworkUrl={null}
           videoElement={null}
           audioElement={audioElement}
           isPlaying={isPlaying}
           active={true}
-          gridSize={84}
-          maxResolution={420}
+          loading={true}
+          maxResolution={360}
           className="pointer-events-none h-full w-full rounded-lg"
         />
       </div>
@@ -1034,8 +996,7 @@ export default function NowPlayingSheet() {
                       }`}
                     />
                     {mixPhase && mixDuoPair && (
-                      <MixSwarmOverlay
-                        pair={mixDuoPair}
+                      <MixSwarmBorders
                         phase={mixPhase}
                         audioElement={showEmbedFallback ? null : audioElement}
                         isPlaying={isPlaying}
