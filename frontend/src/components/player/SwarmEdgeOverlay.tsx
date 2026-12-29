@@ -111,37 +111,31 @@ void main() {
     return;
   }
 
-  float dist = length(local);
-  float dotRadius = 0.16 + mask * 0.19;
-  float core = smoothstep(dotRadius, dotRadius * 0.28, dist);
-  float halo = exp(-dist * dist * 26.0) * 0.42;
+  // Break out of the rigid pixel grid with subtle per-dot organic drift so dots feel like a living swarm
+  float cellHash = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+  float cellHash2 = fract(sin(dot(cell, vec2(269.5, 183.3))) * 43758.5453);
+  float driftAmp = 0.22 + u_energy * 0.1 + u_beat * 0.14;
+  vec2 dotOffset = vec2(
+    sin(u_time * (1.2 + cellHash * 1.4) + cellHash2 * 6.28318),
+    cos(u_time * (1.1 + cellHash2 * 1.3) + cellHash * 6.28318)
+  ) * driftAmp;
+
+  float dist = length(local - dotOffset);
+  float dotRadius = 0.15 + mask * 0.18 + u_beat * 0.04;
+  float core = smoothstep(dotRadius, dotRadius * 0.26, dist);
+  float halo = exp(-dist * dist * 24.0) * 0.44;
   float dotMask = clamp(core + halo, 0.0, 1.0);
   if (dotMask < 0.02) {
     gl_FragColor = vec4(0.0);
     return;
   }
 
-  // Shuffle ONLY the artwork/video's own real pixel colors among the dots
-  float cellHash = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
-  float cellHash2 = fract(sin(dot(cell, vec2(269.5, 183.3))) * 43758.5453);
-  float beatSlot = floor(u_hueStep * 1.4);
-  float wavePhase = cellUv.x * 4.5 + cellUv.y * 3.5 - u_time * (1.4 + u_mid * 1.6);
-  vec2 shuffleOffset = vec2(
-    sin(beatSlot * 2.13 + cellHash * 6.28318 + wavePhase),
-    cos(beatSlot * 1.71 + cellHash2 * 6.28318 - wavePhase)
-  ) * (0.24 + u_energy * 0.2 + u_beat * 0.22);
-  vec2 colorCellUv = fract(cellUv + shuffleOffset);
-  vec2 colorUv = vec2(u_crop.z + colorCellUv.x * innerW, u_crop.x + colorCellUv.y * innerH);
-
-  vec3 srcCol = texture2D(u_tex, colorUv).rgb;
+  // Keep each dot's own real pixel color from the artwork/video (no color shifting)
+  vec3 srcCol = texture2D(u_tex, suv).rgb;
   float mx = max(srcCol.r, max(srcCol.g, srcCol.b));
-  vec3 realCol = mx > 0.03 ? srcCol * min(2.4, 0.92 / mx) : vec3(0.85);
-  realCol = clamp(realCol, 0.0, 1.0);
+  vec3 finalCol = clamp(mx > 0.03 ? srcCol * min(2.4, 0.92 / mx) : vec3(0.85), 0.0, 1.0);
 
-  float boost = 1.0 + u_beat * 0.28 + u_high * 0.1;
-  vec3 finalCol = clamp(realCol * boost, 0.0, 1.0);
-
-  float alpha = clamp(dotMask * mask * (0.9 + u_beat * 0.16 + u_energy * 0.08), 0.0, 1.0);
+  float alpha = clamp(dotMask * mask * 0.92, 0.0, 1.0);
   gl_FragColor = vec4(finalCol, alpha);
 }
 `;

@@ -60,8 +60,8 @@ function MixSwarmBorders({
     const base: React.CSSProperties = {
       position: "absolute",
       aspectRatio: "1 / 1",
-      borderRadius: 8,
-      overflow: "hidden",
+      borderRadius: 12,
+      overflow: "visible",
       transitionProperty: "left, top, width, transform, opacity",
       transitionTimingFunction: "cubic-bezier(0.32, 0.72, 0, 1)",
       willChange: "left, top, width, transform, opacity",
@@ -90,28 +90,32 @@ function MixSwarmBorders({
   return (
     <div className="pointer-events-none absolute inset-0 z-20 overflow-visible" aria-hidden="true">
       <div style={ringStyle("outgoing")}>
-        <SwarmEdgeOverlay
-          artworkUrl={null}
-          videoElement={null}
-          audioElement={audioElement}
-          isPlaying={isPlaying}
-          active={true}
-          loading={true}
-          maxResolution={360}
-          className="pointer-events-none h-full w-full rounded-lg"
-        />
+        <div className="pointer-events-none absolute -inset-[8px] rounded-[12px]">
+          <SwarmEdgeOverlay
+            artworkUrl={null}
+            videoElement={null}
+            audioElement={audioElement}
+            isPlaying={isPlaying}
+            active={true}
+            loading={true}
+            maxResolution={360}
+            className="pointer-events-none h-full w-full rounded-[12px]"
+          />
+        </div>
       </div>
       <div style={ringStyle("incoming")}>
-        <SwarmEdgeOverlay
-          artworkUrl={null}
-          videoElement={null}
-          audioElement={audioElement}
-          isPlaying={isPlaying}
-          active={true}
-          loading={true}
-          maxResolution={360}
-          className="pointer-events-none h-full w-full rounded-lg"
-        />
+        <div className="pointer-events-none absolute -inset-[8px] rounded-[12px]">
+          <SwarmEdgeOverlay
+            artworkUrl={null}
+            videoElement={null}
+            audioElement={audioElement}
+            isPlaying={isPlaying}
+            active={true}
+            loading={true}
+            maxResolution={360}
+            className="pointer-events-none h-full w-full rounded-[12px]"
+          />
+        </div>
       </div>
     </div>
   );
@@ -264,6 +268,21 @@ export default function NowPlayingSheet() {
   // the selected visual mode takes over again.
   const [mixDuoPair, setMixDuoPair] = useState<MixArtworkPair | null>(null);
   const [mixPhase, setMixPhase] = useState<MixArtPhase | null>(null);
+  const swarmAnimRef = useRef<HTMLDivElement | null>(null);
+  const lastSwarmTrackIdRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const vid = currentTrack?.video_id ?? null;
+    if (!vid) return;
+    if (lastSwarmTrackIdRef.current && lastSwarmTrackIdRef.current !== vid && !mixPhase) {
+      const el = swarmAnimRef.current;
+      if (el) {
+        el.classList.remove("track-artwork-enter");
+        void el.offsetWidth;
+        el.classList.add("track-artwork-enter");
+      }
+    }
+    lastSwarmTrackIdRef.current = vid;
+  }, [currentTrack?.video_id, mixPhase]);
   const [mixOutgoingLyrics, setMixOutgoingLyrics] = useState<PlayerLyricsResponse | null>(null);
   const [mixIncomingLyrics, setMixIncomingLyrics] = useState<PlayerLyricsResponse | null>(null);
   const mixOutgoingClockRef = useRef<{ baseSec: number; startedAtMs: number }>({
@@ -981,20 +1000,27 @@ export default function NowPlayingSheet() {
 
                 {roomMood === "swarm" && (
                   <>
-                    <SwarmEdgeOverlay
-                      artworkUrl={
-                        currentTrack.artwork_url
-                          ? getArtworkSrc(currentTrack.artwork_url, { size: 240 })
-                          : null
-                      }
-                      videoElement={mixPhase && mixDuoPair ? null : backdropVideoElement}
-                      audioElement={showEmbedFallback ? null : audioElement}
-                      isPlaying={isPlaying}
-                      active={true}
-                      className={`pointer-events-none absolute inset-0 z-20 h-full w-full rounded-lg transition-opacity duration-200 ${
+                    <div
+                      data-direction={trackTransitionDir}
+                      className={`pointer-events-none absolute inset-0 z-20 track-artwork-stage transition-opacity duration-200 ${
                         mixPhase && mixDuoPair ? "opacity-0" : "opacity-100"
                       }`}
-                    />
+                    >
+                      <div ref={swarmAnimRef} className="track-artwork-layer rounded-lg">
+                        <SwarmEdgeOverlay
+                          artworkUrl={
+                            currentTrack.artwork_url
+                              ? getArtworkSrc(currentTrack.artwork_url, { size: 240 })
+                              : null
+                          }
+                          videoElement={mixPhase && mixDuoPair ? null : backdropVideoElement}
+                          audioElement={showEmbedFallback ? null : audioElement}
+                          isPlaying={isPlaying}
+                          active={true}
+                          className="pointer-events-none h-full w-full rounded-lg"
+                        />
+                      </div>
+                    </div>
                     {mixPhase && mixDuoPair && (
                       <MixSwarmBorders
                         phase={mixPhase}
