@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, Loader2, Music2, Plus, Sparkles, X } from "lucide-react";
@@ -81,7 +82,7 @@ export default function PlaylistModals() {
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [anyModalOpen, closePlaylistModals]);
 
-  if (!anyModalOpen) return null;
+  if (!anyModalOpen || typeof document === "undefined") return null;
 
   const handleFormSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -170,7 +171,7 @@ export default function PlaylistModals() {
     }
   };
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
       onClick={closePlaylistModals}
@@ -345,6 +346,7 @@ export default function PlaylistModals() {
                             <img
                               src={getArtworkSrc(pl.thumbnail_url, { size: 160 })}
                               alt={pl.title}
+                              loading="lazy"
                               decoding="async"
                               className="h-full w-full object-cover"
                             />
@@ -394,6 +396,7 @@ export default function PlaylistModals() {
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

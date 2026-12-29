@@ -668,7 +668,7 @@ export default function YTMShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       )}
-      {(newPlaylistModalOpen || editPlaylistTarget || saveTrackTarget) && <PlaylistModals />}
+      <PlaylistModals />
       <OnboardingDialog />
       <LyricsSyncSetupModal />
       <PlayerBar />
